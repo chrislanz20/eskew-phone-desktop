@@ -31,7 +31,7 @@ export const COMMANDS = {
   "leave-page": "drop", // the page's own "leave?", for a trip that was already on its way
   "close-second": "drop", // its window is one of those being asked about
   dial: "drop",
-  "sign-out": "drop",
+  "sign-out": "drop-quit", // pressed again while signing out, the new press is the one that counts
   // The right-click menu. Cut, Copy and Paste go where the keyboard is: the cover.
   spelling: "drop",
   "open-link": "drop",

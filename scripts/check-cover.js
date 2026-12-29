@@ -17,7 +17,7 @@
 //   M  a page that crashed is mended once nothing is about to end, every window of them
 //   D  what a person presses while all is covered does nothing, then or later
 //   S  somebody who only ever says yes gets there
-// Eleven days are written out: the orders the ninth to the twelfth reviews found. Then every
+// Fourteen days are written out: the orders the ninth to the twelfth reviews found. Then every
 // command in src/commands.ts is pressed under every cover there is.
 "use strict";
 const path = require("path"), Module = require("module"), { EventEmitter } = require("events");
@@ -257,6 +257,8 @@ class Day {
 
   /** `old`: how it was pressed before there was a gate (07d02be). */
   cmd(name, about, old) { if (this.shell.command) this.shell.command(name, about); else old(); }
+  /** main.ts "eskew:before-sign-out". */
+  pressSignOut() { return !this.shell.may || this.shell.may("sign-out") ? this.shell.okToSignOut() : Promise.resolve(false); }
   trayReload() { this.cmd("tray-reload", null, () => this.phone.reload()); }
   /** All that a press could have moved, on any page and off them. Where the keyboard is may change: a cover has it. */
   moved() {
@@ -308,7 +310,7 @@ class Day {
       save: () => { if (!typed.hung) typed.words = []; },
       quit: () => this.end("Close anyway", () => new Promise((r) => setTimeout(r, this.one([0, 700, 3000])))),
       restart: () => this.end("Restart now"), reset: () => this.end("Reset now", () => new Promise((r) => setTimeout(r, 400))),
-      signOut: () => { const go = this.shell.okToSignOut(); void go.then((ok) => { if (!ok || this.over) return; try { this.pages().slice(1).forEach((p) => this.lost(p, p.words)); } catch { return; } this.shell.showCases("hide"); this.pages().slice(1).forEach((p) => (p.words = [])); this.shell.signOutOver(); if (this.wantsCases !== false) this.shell.showCases("show"); }); },
+      signOut: () => { const go = this.pressSignOut(); void go.then((ok) => { if (!ok || this.over) return; try { this.pages().slice(1).forEach((p) => this.lost(p, p.words)); } catch { return; } this.shell.showCases("hide"); this.pages().slice(1).forEach((p) => (p.words = [])); this.shell.signOutOver(); if (this.wantsCases !== false) this.shell.showCases("show"); }); },
       reload: () => { focusedWindow = this.win; this.pressedUnder("the bar's Reload", () => this.shell.press("reload")); },
       trayReload: () => this.pressedUnder("the tray's Reload", () => this.trayReload()),
       callsToFile: () => this.pressedUnder("Calls to file", () => this.shell.press("calls-to-file")),
@@ -386,6 +388,15 @@ const WRITTEN = {
     d.r = () => 0.5; await d.open(); d.shell.setPanel("open"); d.cases.hung = true; d.shell.press("calls-to-file"); await pass(200); d.type(d.phone); d.end("Close anyway"); await pass(6000);
     if (!d.asking()) throw new Broken("D", "it never asked"); d.press(false); await pass(500); d.wake(d.cases); await pass(3000); d.check(); if (d.cases.clicks) throw new Broken("D", "it was kept until the cover was off");
     d.shell.press("calls-to-file"); await pass(100); if (d.cases.clicks !== 1) throw new Broken("D", "pressed again it does nothing"); },
+  "Sign out with no case page open, the phone's own sign-out fails, pressed again": async (d) => {
+    d.r = () => 0.5; await d.open(true); if ((await d.pressSignOut()) !== true) throw new Broken("D", "the first press got no yes");
+    if (d.shell.locked) throw new Broken("D", "nothing is covered, and everything pressed is dropped");
+    if ((await d.pressSignOut()) !== true) throw new Broken("D", "the second press does nothing"); },
+  "Sign out over a case page, the phone's own sign-out fails, pressed again": async (d) => {
+    d.r = () => 0.5; await d.open(); for (const n of ["first", "second"]) { const go = d.pressSignOut(); await pass(3000); if ((await go) !== true) throw new Broken("D", `the ${n} press got no yes`); } },
+  "Quit, and a Sign out pressed before the cover is heard late": async (d) => {
+    d.r = () => 0.5; await d.open(); d.cases.hung = true; d.end("Close anyway"); await pass(300); const g = d.shell.going; const go = d.pressSignOut(); await pass(10);
+    if (d.shell.going !== g || (await go) !== false) throw new Broken("D", "it took the place of Quit"); },
   "two windows crash while the app is quitting, and it stays": async (d) => {
     d.r = () => 0.5; await d.open(); d.second(); d.second(); d.type(d.phone); d.cases.hung = true; d.end("Close anyway"); await pass(300);
     d.children.forEach((w) => w.webContents.dies(true)); await pass(3000); d.wake(d.cases); d.press(false); await pass(100); d.check(); await pass(9000); },
@@ -407,8 +418,8 @@ async function table(run) {
       d.r = () => 0.5; await d.open(); d.shell.setPanel("open"); await cover(d); focusedWindow = d.win; d.phone.focus();
       if (!d.shell.locked) throw new Broken("D", "nothing is covered: this proves nothing");
       const g = d.shell.going, may = d.shell.may(name);
-      if (may !== (how === "works")) throw new Broken("D", `the gate says ${may}`);
-      if (how !== "works") {
+      if (may !== (how === "works" || (how === "drop-quit" && under === "Sign out"))) throw new Broken("D", `the gate says ${may}`);
+      if (!may) {
         d.pressedUnder(name, () => d.shell.command(name, ABOUT(d, name))); if (d.failed) throw d.failed;
         const kept = [d.dials, d.outside, d.cases?.clicks, d.shell.panel].join(); // nor when the covers come off
         const loads = []; for (const p of d.pages()) p.on("did-start-navigation", (e) => loads.push([p, e.url]));
@@ -432,6 +443,6 @@ async function table(run) {
   for (let s = FIRST; s < FIRST + DAYS; s++) await run(`seed ${s}`, s, (d) => d.live());
   const n = Object.values(broke).reduce((a, b) => a + b.length, 0) + (NO_TABLE ? 1 : 0);
   for (const [rule, list] of Object.entries(broke).sort()) console.log(`BROKEN ${rule}, ${list.length} days. First: ${list[0]}`);
-  console.log(`check-cover: 11 written days and ${DAYS} days of ${STEPS} steps, ${n} broken. ${JSON.stringify(seen)}`);
+  console.log(`check-cover: 14 written days and ${DAYS} days of ${STEPS} steps, ${n} broken. ${JSON.stringify(seen)}`);
   process.exit(n ? 1 : 0);
 })();

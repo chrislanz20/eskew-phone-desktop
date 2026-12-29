@@ -539,6 +539,7 @@ export class OneShell {
       false = dropped: nothing keeps it for later. */
   may(name: Command): boolean {
     const how = COMMANDS[name];
+    if (how === "drop-quit" && this.going?.kind === "out") return true;
     const covered = this.locked || (how === "drop-page" && !!this.casesPage?.why.size);
     if (!covered || how === "works") return true;
     log.info(`[one] ${name} pressed under a cover: dropped`);
@@ -980,7 +981,8 @@ export class OneShell {
 
   /** Before Sign out. true = go ahead. Asks only about typing in Cases. null = the
       question left the bar with no answer: the phone page is still asking it. */
-  okToSignOut(): Promise<boolean | null> {
+  async okToSignOut(): Promise<boolean | null> {
+    if (!this.casePages().length) return true; // nothing to ask about, cover or hold
     return this.go({
       kind: "out",
       pages: () => this.casePages(),
