@@ -21,7 +21,11 @@ import {
 } from "./recovery";
 import { log } from "./logger";
 import { handleIncomingCall } from "./incoming-call";
-import { attachContextMenu, installApplicationMenu } from "./edit-menu";
+import { OneShell } from "./one-shell";
+import { mayReloadPhone, maySwap, parseSwitch } from "./one-window";
+import { readSavedSwitch, saveSwitch } from "./one-switch";
+import { attachContextMenu, installApplicationMenu, type OneWindowMenu } from "./edit-menu";
+import { hasUnsavedTyping } from "./page-watch";
 import {
   DIAL_SCHEME,
   dialLinkFromArgv,
@@ -73,6 +77,19 @@ const SINGLE_INSTANCE = app.requestSingleInstanceLock();
 
 let mainWindow: BrowserWindow | null = null;
 let isQuitting = false;
+
+// Cases and phone in one window (Dec 2026), for a person whose switch is on.
+// null = the switch is off, and every line below behaves as it always has: the
+// window's own page IS the phone site. With it on, the phone site is a view
+// inside the window, and phonePage() is how the rest of this file finds it.
+let one: OneShell | null = null;
+let closeApproved = false;
+let askingToClose = false;
+let swapping = false;
+
+function phonePage(win: BrowserWindow): Electron.WebContents {
+  return one && one.win === win ? one.phone.webContents : win.webContents;
+}
 // Set when the renderer crashes or did-fail-load fires, so we know the next
 // successful did-finish-load is a recovery and don't treat a benign in-app
 // navigation as one.
@@ -119,7 +136,8 @@ function loadConnectionError(
   const qs = params.toString();
   const fileUrl = `file://${ERROR_PAGE}${qs ? `?${qs}` : ""}`;
   isShowingErrorPage = true;
-  win.loadURL(fileUrl).catch(() => {
+  one?.setPhoneStatus("offline");
+  phonePage(win).loadURL(fileUrl).catch(() => {
     // If we can't even load the local error file, the install is broken;
     // there's nothing useful left to do from this process.
     log.error("[main] failed to load connection-error.html");
@@ -156,7 +174,7 @@ function armLoadHangTimer(win: BrowserWindow): void {
 function loadAppUrl(win: BrowserWindow, url: string = APP_URL): void {
   isShowingErrorPage = false;
   armLoadHangTimer(win);
-  win.loadURL(url).catch(() => {
+  phonePage(win).loadURL(url).catch(() => {
     // The did-fail-load handler is the canonical recovery path. swallow here.
   });
 }
@@ -185,7 +203,7 @@ let recovering = false;
 // and a brand-colored header, so it clears the threshold easily.
 async function looksBlack(win: BrowserWindow): Promise<boolean> {
   try {
-    const img = await win.webContents.capturePage();
+    const img = await phonePage(win).capturePage();
     const { width, height } = img.getSize();
     if (width === 0 || height === 0) return true;
     const bmp = img.toBitmap(); // BGRA, length = width*height*4
@@ -234,7 +252,13 @@ function scheduleHealthCheck(win: BrowserWindow, delayMs = HEALTH_CHECK_DELAY_MS
     healthCheckTimer = null;
     if (recovering || isShowingErrorPage || win.isDestroyed()) return;
     // Only judge the real app — never the local error page.
-    if (!win.webContents.getURL().startsWith(APP_URL)) return;
+    if (!phonePage(win).getURL().startsWith(APP_URL)) return;
+    // A closed phone panel is off the screen, so its picture proves nothing.
+    // Look again once it is open; never reload it for a picture nobody sees.
+    if (one && !(one.isPhoneOnScreen() && win.isVisible() && !win.isMinimized())) {
+      scheduleHealthCheck(win, HEALTH_RECHECK_DURING_CALL_MS);
+      return;
+    }
 
     if (!(await looksBlack(win))) {
       log.info("[main] health check: render OK");
@@ -281,14 +305,14 @@ function recover(win: BrowserWindow, reason: string): void {
     // case this reload itself never finishes (isShowingErrorPage is already
     // false here, since we only reach recover() while the real app is loaded).
     armLoadHangTimer(win);
-    win.webContents.reloadIgnoringCache();
+    phonePage(win).reloadIgnoringCache();
     recovering = false;
     return;
   }
   if (attempt === 1) {
     // A blank PWA shell: drop the service worker + cache storage, then reload.
     // Login (cookies/localStorage) is intentionally preserved.
-    const ses = win.webContents.session;
+    const ses = phonePage(win).session;
     ses
       .clearStorageData({ storages: ["serviceworkers", "cachestorage", "shadercache"] })
       .catch(() => undefined)
@@ -346,6 +370,7 @@ function handleDialLink(raw: string, source: string): void {
         return;
       }
       bringToFront();
+      one?.setPanel(one.isWide() ? "wide" : "open", { focus: true });
       return;
     }
     log.warn(`[main] ignored an ${DIAL_SCHEME}: link that is not a valid dial or open link (${source})`);
@@ -367,6 +392,8 @@ function openDial(req: DialRequest): void {
   }
   const win = mainWindow;
   if (win.isMinimized()) win.restore();
+  // The person pressed Call: the phone's own confirm gets the keyboard.
+  one?.setPanel(one.isWide() ? "wide" : "open", { focus: true });
   win.show();
   win.focus();
   if (process.platform === "darwin") app.focus({ steal: true });
@@ -387,7 +414,7 @@ function openDial(req: DialRequest): void {
       JSON.stringify(req.number) +
       (req.name ? ",name:" + JSON.stringify(req.name) : "") +
       ",autoCall:true}}));return true})()";
-    win.webContents
+    phonePage(win)
       .executeJavaScript(js)
       .then((delivered: unknown) => {
         if (delivered === true) {
@@ -419,9 +446,9 @@ const DASHBOARD_SECTIONS = new Set([
 ]);
 
 function isDashboardPageLoaded(win: BrowserWindow): boolean {
-  if (isShowingErrorPage || win.webContents.isLoading()) return false;
+  if (isShowingErrorPage || phonePage(win).isLoading()) return false;
   try {
-    const u = new URL(win.webContents.getURL());
+    const u = new URL(phonePage(win).getURL());
     if (u.origin !== new URL(APP_URL).origin) return false;
     return DASHBOARD_SECTIONS.has(u.pathname.split("/")[1] ?? "");
   } catch {
@@ -452,14 +479,18 @@ if (!SINGLE_INSTANCE) {
   });
 }
 
-function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
+function createMainWindow(
+  initialUrl: string = APP_URL,
+  show: "normally" | "quietly" | "hidden" = "normally"
+): BrowserWindow {
+  const casesOn = readSavedSwitch();
   const win = new BrowserWindow({
     width: 1280,
     height: 800,
     minWidth: 900,
     minHeight: 600,
     title: "Eskew Phone",
-    backgroundColor: "#0b1220",
+    backgroundColor: casesOn ? "#f6f6f6" : "#0b1220",
     show: false,
     autoHideMenuBar: true,
     // Embed the macOS traffic lights INSIDE the app's top bar so we get back
@@ -467,8 +498,13 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
     // app's purple header has plenty of padding for the lights to sit cleanly
     // in the top-left.
     titleBarStyle: "hiddenInset",
-    trafficLightPosition: { x: 16, y: 18 },
-    webPreferences: {
+    trafficLightPosition: casesOn ? { x: 16, y: 13 } : { x: 16, y: 18 },
+    webPreferences: casesOn ? {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      preload: path.join(__dirname, "shell-preload.js"),
+    } : {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -479,10 +515,16 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
     },
   });
 
+  one = casesOn
+    ? new OneShell(win, { isCallActive, dial: openDial, showWindow, installUpdate: () => void applyUpdate() })
+    : null;
+  installApplicationMenu(app.getName(), one ? oneWindowMenu(one) : undefined);
+  const page = phonePage(win);
+
   // Auto-grant mic / notifications / media for eskewphone.info — Twilio Voice
   // browser SDK needs these on every load and we don't want a prompt to break
   // a ringing call.
-  const ses = win.webContents.session;
+  const ses = page.session;
   ses.setPermissionRequestHandler((_wc, permission, callback, details) => {
     const url = details?.requestingUrl ?? "";
     const allowedHosts = ["eskewphone.info"];
@@ -518,13 +560,15 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
 
   // Set a desktop user-agent suffix so the Next.js app can detect the
   // wrapper if it ever needs to (e.g. to hide the iOS-app banner).
-  const ua = win.webContents.getUserAgent() + ` EskewPhoneDesktop/${app.getVersion()}`;
-  win.webContents.setUserAgent(ua);
+  const ua = page.getUserAgent() + ` EskewPhoneDesktop/${app.getVersion()}`;
+  page.setUserAgent(ua);
 
   loadAppUrl(win, initialUrl);
 
   win.once("ready-to-show", () => {
-    win.show();
+    if (show === "hidden") return;
+    if (show === "quietly") win.showInactive();
+    else win.show();
   });
 
   // Inject a CSS rule that makes the app's top bar draggable. The web app
@@ -561,20 +605,20 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
       z-index: 9999;
     }
   `;
-  win.webContents.on("did-finish-load", () => {
-    log.info(`[main] did-finish-load: ${stripQuery(win.webContents.getURL())}`);
+  page.on("did-finish-load", () => {
+    log.info(`[main] did-finish-load: ${stripQuery(page.getURL())}`);
     clearLoadHangTimer();
-    win.webContents.insertCSS(DRAG_CSS).catch(() => undefined);
+    if (!one) page.insertCSS(DRAG_CSS).catch(() => undefined);
     // Confirm the page actually painted real content (catches the black-screen
     // case that loads "successfully" but renders blank).
     scheduleHealthCheck(win);
   });
-  win.webContents.on("did-navigate-in-page", () => {
-    win.webContents.insertCSS(DRAG_CSS).catch(() => undefined);
+  page.on("did-navigate-in-page", () => {
+    if (!one) page.insertCSS(DRAG_CSS).catch(() => undefined);
   });
 
   // Open external links in the default browser instead of new Electron windows.
-  win.webContents.setWindowOpenHandler(({ url }) => {
+  if (!one) page.setWindowOpenHandler(({ url }) => {
     if (url.startsWith("http://") || url.startsWith("https://")) {
       const u = new URL(url);
       if (u.hostname !== "eskewphone.info") {
@@ -618,7 +662,7 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
   // Replace the black screen with a branded retry page on any non-aborted
   // load failure (network down, Vercel hiccup, eskewphone.info DNS issue).
   // The error page auto-retries every 8s and exposes a manual Retry button.
-  win.webContents.on(
+  page.on(
     "did-fail-load",
     (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
       // ERR_ABORTED (-3) fires on every normal in-app navigation. Don't swap.
@@ -660,7 +704,7 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
   // error page. NEVER deferred for a live call: the renderer owns the Twilio
   // connection, so if it's gone the call is already gone — waiting would just
   // leave the staffer staring at a dead window.
-  win.webContents.on("render-process-gone", (_event, details) => {
+  page.on("render-process-gone", (_event, details) => {
     log.error(
       `[main] render-process-gone: reason=${details.reason} callActive=${isCallActive()}`
     );
@@ -689,19 +733,25 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
       unresponsiveDeferral = null;
     }
   }
-  win.webContents.on("unresponsive", () => {
+  page.on("unresponsive", () => {
     if (isCallActive()) {
       log.warn(
         "[main] webContents went unresponsive during an active call — deferring recovery 60s"
       );
       suppressedDuringCall = true;
       clearUnresponsiveDeferral();
-      unresponsiveDeferral = setTimeout(() => {
+      const recoverLater = (): void => {
         unresponsiveDeferral = null;
         if (win.isDestroyed()) return;
+        if (one && isCallActive()) {
+          clearUnresponsiveDeferral();
+          unresponsiveDeferral = setTimeout(recoverLater, UNRESPONSIVE_DEFER_MS);
+          return;
+        }
         log.warn("[main] still unresponsive after deferral — recovering anyway");
         recover(win, "App stopped responding");
-      }, UNRESPONSIVE_DEFER_MS);
+      };
+      unresponsiveDeferral = setTimeout(recoverLater, UNRESPONSIVE_DEFER_MS);
       return;
     }
     log.warn("[main] webContents went unresponsive");
@@ -711,7 +761,7 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
   // The renderer came back on its own — stand down any deferred recovery so a
   // transient stall (big transcript render, GC pause) doesn't get "fixed" with
   // a reload a minute after it resolved itself.
-  win.webContents.on("responsive", () => {
+  page.on("responsive", () => {
     if (unresponsiveDeferral) {
       clearUnresponsiveDeferral();
       log.info("[main] webContents responsive again — cancelled deferred recovery");
@@ -722,7 +772,7 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
   // (beforeunload). Electron's default is to cancel the unload SILENTLY, so a
   // Call link, the tray Reload or a quit would just do nothing. Ask the person
   // instead; the default button keeps them on the call.
-  win.webContents.on("will-prevent-unload", (event) => {
+  page.on("will-prevent-unload", (event) => {
     if (win.isDestroyed()) return;
     // A sheet on a hidden or minimized window is never seen.
     if (win.isMinimized()) win.restore();
@@ -749,6 +799,7 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
     // refused. Undo it, or the next click on the window's X really quits
     // instead of hiding to the tray, and the phone stops ringing.
     isQuitting = false;
+    closeApproved = false;
     // The page stays put, so the load we may have started will never finish —
     // don't let the hang backstop read that as a stuck load and reload.
     clearLoadHangTimer();
@@ -757,7 +808,7 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
   // Right-click Cut/Copy/Paste. Electron ships no default context menu, so
   // without this a right-click in any text field does nothing at all — which
   // is how staff ended up unable to paste a password into the login form.
-  attachContextMenu(win);
+  if (!one) attachContextMenu(win); // the one-window app gives each site its own
 
   return win;
 }
@@ -797,7 +848,9 @@ export function quitApp(): void {
 // Apply a downloaded update NOW. Must enter quitting mode first — otherwise the
 // window 'close' handler (which hides to the tray) would swallow the quit and
 // the installer would never run. quitAndInstall then exits + installs + relaunch.
-function applyUpdate(): void {
+async function applyUpdate(): Promise<void> {
+  if (one && !(await one.okToClose("Restart now"))) return;
+  closeApproved = true;
   log.info("[main] applying downloaded update");
   isQuitting = true;
   installDownloadedUpdate();
@@ -807,10 +860,15 @@ function applyUpdate(): void {
 // "Restart to update" item) and pop a clickable notification so staff can apply
 // it in one click between calls — instead of waiting for a full quit a tray app
 // rarely gets. (The update still also installs on the next real quit.)
-function onUpdateReady(version: string): void {
+export function onUpdateReady(version: string): void {
   log.info(`[main] update downloaded: v${version}`);
   // Surface the persistent "Restart to update" tray item first…
   updateTrayMenu(getMainWindow());
+  // One window: the offer waits in the top bar, so no box takes the keyboard.
+  if (one) {
+    one.offerUpdate();
+    return;
+  }
   // …then pop an UNMISSABLE one-click dialog. Staff should never need to hunt
   // for the system tray to apply a fix. Standalone (no parent window) so it shows
   // even when the app is hidden in the tray. Non-blocking; "Later" defers and the
@@ -828,11 +886,94 @@ function onUpdateReady(version: string): void {
       noLink: true,
     })
     .then(({ response }) => {
-      if (response === 0) applyUpdate();
+      if (response === 0) void applyUpdate();
     })
     .catch(() => {
       /* dialog failed — the tray "Restart to update" item still offers it */
     });
+}
+
+// ---------------------------------------------------------------------------
+// Cases and phone in one window
+// ---------------------------------------------------------------------------
+
+function oneWindowMenu(o: OneShell): OneWindowMenu {
+  return {
+    active: () => (o.win.isDestroyed() ? null : o.active()),
+    reload: () => void o.reloadActive(),
+    back: () => o.back(),
+    forward: () => o.forward(),
+    phone: () => o.press("phone"),
+  };
+}
+
+// Wake: the phone page still needs its fresh start, but it waits for a live call
+// to end and for typed words to be sent or cleared.
+let reloadWaiting = false;
+async function reloadPhoneWhenFree(): Promise<void> {
+  if (reloadWaiting) return;
+  reloadWaiting = true;
+  try {
+    for (let first = true; ; first = false) {
+      const o = one;
+      if (!o || o.win.isDestroyed()) return;
+      if (mayReloadPhone({ callActive: isCallActive(), typed: await o.phoneTyped() }) && !isCallActive()) {
+        log.info("[main] system resumed — reloading the phone");
+        o.phone.webContents.reloadIgnoringCache();
+        return;
+      }
+      if (first) log.info("[main] system resumed — phone reload waits for a call or typed text");
+      await new Promise((r) => setTimeout(r, 5000));
+    }
+  } finally {
+    reloadWaiting = false;
+  }
+}
+
+// The switch changed. The window has to be rebuilt, which loads the phone page
+// again, so it waits until nothing can be interrupted: no call, nothing typed,
+// and nobody using the window. It is also picked up at the next start.
+let swapTimer: NodeJS.Timeout | null = null;
+function watchForSwap(): void {
+  const wanted = (): boolean => readSavedSwitch() !== (one !== null);
+  if (swapTimer || !wanted()) return;
+  swapTimer = setInterval(async () => {
+    const win = mainWindow;
+    if (!wanted() || !win || win.isDestroyed()) {
+      if (swapTimer) clearInterval(swapTimer);
+      swapTimer = null;
+      return;
+    }
+    if (swapping || isQuitting) return;
+    const typed = one ? await one.unsaved() : await hasUnsavedTyping(win.webContents, true);
+    const free = maySwap({
+      callActive: isCallActive(),
+      typed,
+      focused: win.isFocused(),
+      idleSeconds: powerMonitor.getSystemIdleTime(),
+    });
+    if (free && wanted() && win === mainWindow && !win.isDestroyed()) rebuildWindow(win);
+  }, 5000);
+}
+
+function rebuildWindow(old: BrowserWindow): void {
+  swapping = true;
+  log.info(`[main] one-window switch is now ${readSavedSwitch() ? "on" : "off"} — rebuilding the window`);
+  const bounds = old.getNormalBounds();
+  const state = { visible: old.isVisible(), max: old.isMaximized(), min: old.isMinimized() };
+  clearHealthCheck();
+  clearLoadHangTimer();
+  // The old phone page is gone before the new one loads: never two ringers.
+  one?.dispose();
+  one = null;
+  old.destroy();
+  const win = createMainWindow(APP_URL, state.visible && !state.min ? "quietly" : "hidden");
+  mainWindow = win;
+  win.setBounds(bounds);
+  if (state.max) win.maximize();
+  if (state.min) win.minimize();
+  updateTrayMenu(win);
+  swapping = false;
 }
 
 app.whenReady().then(() => {
@@ -845,7 +986,7 @@ app.whenReady().then(() => {
   // Pin the standard edit roles (and therefore the Ctrl/Cmd+V accelerators)
   // rather than trusting Electron's default menu to be there. The menu bar
   // stays hidden via `autoHideMenuBar`, so nothing changes visually.
-  installApplicationMenu(app.getName());
+  // (createMainWindow installs it.)
 
   // If the previous session ended uncleanly (a crash or a black-screen
   // recovery relaunch), wipe the GPU/shader caches now — before any window
@@ -929,6 +1070,10 @@ app.whenReady().then(() => {
     onHide: hideWindow,
     onQuit: quitApp,
     onReload: () => {
+      if (one) {
+        void one.reloadPhone();
+        return;
+      }
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.reload();
       }
@@ -937,7 +1082,7 @@ app.whenReady().then(() => {
       // Same path as the error page's Reset & Reload button.
       ipcMain.emit("eskew:reset-reload");
     },
-    onInstallUpdate: applyUpdate,
+    onInstallUpdate: () => void applyUpdate(),
     getWindow: getMainWindow,
   });
 
@@ -966,7 +1111,9 @@ app.whenReady().then(() => {
       relaunchWithCacheWipe();
       return;
     }
-    const ses = mainWindow.webContents.session;
+    if (one && !(await one.okToClose("Reset now"))) return;
+    if (mainWindow.isDestroyed()) return;
+    const ses = phonePage(mainWindow).session;
     try {
       await ses.clearStorageData({
         storages: ["serviceworkers", "cachestorage", "shadercache"],
@@ -1016,6 +1163,7 @@ app.whenReady().then(() => {
     (_event, info: unknown) => {
       const win = mainWindow;
       if (!win || win.isDestroyed()) return;
+      one?.onRing();
       // Whether the window jumps to the front is the person's own setting
       // ("Bring the phone app to the front when it rings"); see incoming-call.ts.
       handleIncomingCall(win, info, {
@@ -1029,6 +1177,7 @@ app.whenReady().then(() => {
   // Call answered / rejected / cancelled — stop the taskbar flash. (Windows
   // also stops flashing on its own once the window gains focus.)
   ipcMain.on("eskew:call-ended", () => {
+    one?.onRingOver();
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.flashFrame(false);
     }
@@ -1046,6 +1195,7 @@ app.whenReady().then(() => {
     const wasActive = callActiveFlag;
     callActiveFlag = next;
     if (next) callActiveAt = Date.now();
+    if (next !== wasActive) one?.onCallActive(next);
     if (wasActive === next) return;
     log.info(`[main] call-active: ${next}`);
     // Call just ended: if any soft recovery was held back while it was live,
@@ -1060,6 +1210,33 @@ app.whenReady().then(() => {
     }
   });
 
+  // The person's switch, and the top bar and case pages of the one-window app.
+  // Each message is believed only from the page it belongs to.
+  ipcMain.on("eskew:cases-on", (event, value: unknown) => {
+    const win = mainWindow;
+    if (!win || win.isDestroyed() || event.sender !== phonePage(win)) return;
+    if (!event.senderFrame || event.senderFrame.origin !== APP_URL) return;
+    const on = parseSwitch(value);
+    if (on === null) return;
+    saveSwitch(on);
+    watchForSwap();
+  });
+  ipcMain.on("shell:ready", (e) => {
+    if (one && e.sender === one.win.webContents) one.ready();
+  });
+  ipcMain.on("shell:press", (e, id: unknown) => {
+    if (one && e.sender === one.win.webContents && typeof id === "string") one.press(id);
+  });
+  ipcMain.on("cases:phone-item", (e) => {
+    if (one?.isCasePage(e.sender)) one.phoneItem(e.sender);
+  });
+  ipcMain.on("cases:call-link", (e, url: unknown) => {
+    if (one?.isCasePage(e.sender) && typeof url === "string") one.callLink(url);
+  });
+  ipcMain.on("cases:no-phone-item", (e) => {
+    if (one?.isCasePage(e.sender)) one.noPhoneItem();
+  });
+
   // Reload the web app on wake — Twilio Voice WebSocket usually drops during
   // sleep and the Next.js app's auto-reconnect is unreliable. But the reload
   // is UNCONDITIONAL and wake events also fire on lid jiggles / display sleep
@@ -1067,6 +1244,10 @@ app.whenReady().then(() => {
   // here is what kills it. Skip while a call is live; the post-call health
   // check re-evaluates the window once it's safe.
   powerMonitor.on("resume", () => {
+    if (one) {
+      void reloadPhoneWhenFree();
+      return;
+    }
     if (isCallActive()) {
       log.warn("[main] system resumed during an active call — skipping wake reload");
       suppressedDuringCall = true;
@@ -1105,7 +1286,24 @@ app.whenReady().then(() => {
   });
 });
 
-app.on("before-quit", () => {
+app.on("before-quit", (event) => {
+  // One window: closing for good asks first when a call is live or something
+  // typed would be lost. Closing the window only hides it, as always.
+  if (one && !closeApproved) {
+    event.preventDefault();
+    isQuitting = false;
+    if (askingToClose) return;
+    askingToClose = true;
+    void one
+      .okToClose("Close anyway")
+      .then((ok) => {
+        if (!ok) return;
+        closeApproved = true;
+        app.quit();
+      })
+      .finally(() => (askingToClose = false));
+    return;
+  }
   isQuitting = true;
   // A clean quit (tray Quit / Cmd+Q / OS shutdown) normally clears the
   // running-flag so the next launch skips the cache wipe. But if recovery was
@@ -1125,6 +1323,7 @@ app.on("before-quit", () => {
 // We never call app.quit() here, which keeps the Electron event loop running
 // (Electron only exits when the last window closes AND no quit was requested).
 app.on("window-all-closed", () => {
+  if (swapping) return; // the window is being rebuilt, not closed
   if (process.platform !== "darwin") {
     app.quit();
   }

@@ -1,0 +1,750 @@
+// The one-window app: the case site filling the window, the phone site in a
+// panel on the right, and one thin bar above both. Built only for a person whose
+// switch is on; without it none of this runs and the app is what it always was.
+//
+// The BrowserWindow's own page is the bar (assets/shell.html), full size behind
+// everything. The two sites are separate views on top of it, each with its own
+// login storage. All the rules live in one-window.ts; this file carries them out.
+
+import {
+  app,
+  BrowserWindow,
+  Notification,
+  nativeTheme,
+  session,
+  shell,
+  systemPreferences,
+  WebContentsView,
+  type Session,
+  type WebContents,
+} from "electron";
+import * as fs from "fs";
+import * as path from "path";
+import { openInChrome } from "./chrome";
+import { type DialRequest } from "./dial-link";
+import { attachContextMenu } from "./edit-menu";
+import { log } from "./logger";
+import {
+  CASES_ORIGIN,
+  freeName,
+  isCasesUrl,
+  isPhoneUrl,
+  layout,
+  leaveQuestion,
+  PHONE_ORIGIN,
+  redirectTarget,
+  routeFromCases,
+  routeFromPhone,
+  type Panel,
+} from "./one-window";
+import { hasUnsavedTyping, watchTyping } from "./page-watch";
+
+const CASES_PARTITION = "persist:eskewos";
+const ASSETS = path.join(__dirname, "..", "assets");
+const CASES_MESSAGE = path.join(ASSETS, "cases-message.html");
+const RETRY_LINK = "eskewapp://retry";
+const PAPER = "#f6f6f6"; // the case site's own page colour
+const LOAD_TIMEOUT_MS = 25000;
+const SLIDE_MS = 150;
+
+export type PhoneStatus = "ok" | "ringing" | "call" | "signin" | "offline";
+
+export interface ShellDeps {
+  isCallActive(): boolean;
+  /** Offer a number through the phone site's own confirm. */
+  dial(req: DialRequest): void;
+  showWindow(): void;
+  installUpdate(): void;
+}
+
+type Notice = { text: string; yes?: string; no?: string; tone: "ask" | "info"; done: (yes: boolean) => void };
+
+export class OneShell {
+  readonly phone: WebContentsView;
+  readonly cases: WebContentsView;
+  private panel: Panel = "closed";
+  private phoneStatus: PhoneStatus = "ok";
+  private lastFocused: "cases" | "phone" = "cases";
+  private casesUrl = CASES_ORIGIN;
+  private casesLoading = false;
+  private showingMessage = false;
+  private crashes = 0;
+  private loadTimer: NodeJS.Timeout | null = null;
+  private slideTimer: NodeJS.Timeout | null = null;
+  private signinTimer: NodeJS.Timeout | null = null;
+  private ask: Notice | null = null;
+  private info: Notice | null = null;
+  private infoTimer: NodeJS.Timeout | null = null;
+  private updateReady = false;
+  /** The person said "leave" to the question; the next unload may go ahead. */
+  private mayLeave = false;
+  /** Where the page was going when it was stopped, to finish the trip on "leave". */
+  private pending: (() => void) | null = null;
+  private lastOpened = { url: "", at: 0 };
+  private readonly caseWindows = new Set<BrowserWindow>();
+
+  constructor(readonly win: BrowserWindow, private readonly deps: ShellDeps) {
+    this.phone = new WebContentsView({
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        partition: "persist:eskewphone",
+        backgroundThrottling: false,
+        preload: path.join(__dirname, "preload.js"),
+      },
+    });
+    this.phone.setBackgroundColor("#171b22"); // the phone site's own dark: no white on open
+    this.cases = new WebContentsView({ webPreferences: this.casesPrefs() });
+    this.cases.setBackgroundColor(PAPER);
+    win.contentView.addChildView(this.cases);
+    win.contentView.addChildView(this.phone);
+
+    configureCasesSession(session.fromPartition(CASES_PARTITION), this);
+    this.setUpPhone();
+    this.setUpCases();
+
+    win.loadFile(path.join(ASSETS, "shell.html")).catch(() => log.error("[one] the top bar did not load"));
+    win.on("resize", () => this.place());
+    win.on("focus", () => this.focusLast());
+    // Mouse back/forward buttons (Windows) move the case, like a browser.
+    win.on("app-command", (_e, cmd) => {
+      if (cmd === "browser-backward") this.back();
+      if (cmd === "browser-forward") this.forward();
+    });
+    this.place();
+    this.loadCases(this.casesUrl);
+  }
+
+  private casesPrefs(): Electron.WebPreferences {
+    return {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      partition: CASES_PARTITION,
+      preload: path.join(__dirname, "cases-preload.js"),
+      plugins: true, // the PDF viewer inside document previews
+      spellcheck: true,
+    };
+  }
+
+  // ---- Placing ------------------------------------------------------------
+
+  private place(): void {
+    if (this.win.isDestroyed()) return;
+    if (this.slideTimer) clearInterval(this.slideTimer);
+    this.slideTimer = null;
+    const [w, h] = this.win.getContentSize();
+    const at = layout(w, h, this.panel);
+    this.cases.setBounds(at.cases);
+    this.phone.setBounds(at.phone);
+    this.push();
+  }
+
+  setPanel(next: Panel, opts: { focus?: boolean } = {}): void {
+    const was = this.panel;
+    this.panel = next;
+    if (next !== "closed" && opts.focus) {
+      this.lastFocused = "phone";
+      this.phone.webContents.focus();
+    }
+    if (next === "closed" && this.lastFocused === "phone") {
+      this.lastFocused = "cases";
+      this.focusLast();
+    }
+    if (was === next) return;
+    const slides = (was === "closed" && next === "open") || (was === "open" && next === "closed");
+    if (!slides || !this.win.isVisible() || this.win.isMinimized() || !richAnimation()) {
+      this.place();
+      return;
+    }
+    // The panel slides over the case; the case is resized once, at the end when
+    // opening and at the start when closing, so nothing is ever left uncovered.
+    const [w, h] = this.win.getContentSize();
+    const end = layout(w, h, next);
+    const from = this.phone.getBounds().x;
+    if (next === "closed") this.cases.setBounds(end.cases);
+    this.push();
+    if (this.slideTimer) clearInterval(this.slideTimer);
+    const t0 = Date.now();
+    this.slideTimer = setInterval(() => {
+      if (this.win.isDestroyed()) return this.dispose();
+      const t = Math.min(1, (Date.now() - t0) / SLIDE_MS);
+      if (t >= 1) return this.place();
+      const eased = 1 - (1 - t) ** 3;
+      this.phone.setBounds({ ...end.phone, x: Math.round(from + (end.phone.x - from) * eased) });
+    }, 12);
+  }
+
+  isWide(): boolean {
+    return this.panel === "wide";
+  }
+
+  isPhoneOnScreen(): boolean {
+    return this.panel !== "closed";
+  }
+
+  /** Put the keyboard back where the person had it. */
+  private focusLast(): void {
+    if (this.win.isDestroyed() || !this.win.isFocused()) return;
+    const wc = this.active();
+    if (!wc.isDestroyed() && !wc.isFocused()) wc.focus();
+  }
+
+  /** The page the person is working in: menu items and shortcuts act on it. */
+  active(): WebContents {
+    return this.lastFocused === "phone" && this.panel !== "closed" ? this.phone.webContents : this.cases.webContents;
+  }
+
+  // ---- Calls --------------------------------------------------------------
+
+  /** A call is ringing: the panel opens by itself. The keyboard stays put. */
+  onRing(): void {
+    this.phoneStatus = "ringing";
+    if (this.panel === "closed") this.setPanel("open");
+    else this.push();
+  }
+
+  onRingOver(): void {
+    if (this.phoneStatus === "ringing") this.setPhoneStatus(this.deps.isCallActive() ? "call" : "ok");
+  }
+
+  onCallActive(active: boolean): void {
+    if (active && this.phoneStatus !== "ringing") this.setPhoneStatus("call");
+    if (!active) this.setPhoneStatus("ok");
+  }
+
+  setPhoneStatus(s: PhoneStatus): void {
+    this.phoneStatus = s;
+    this.push();
+  }
+
+  // ---- The phone site -----------------------------------------------------
+
+  private setUpPhone(): void {
+    const wc = this.phone.webContents;
+    watchTyping(wc);
+    attachContextMenu(this.win, wc);
+    wc.on("focus", () => (this.lastFocused = "phone"));
+    wc.setWindowOpenHandler(({ url }) => {
+      this.followFromPhone(url);
+      return { action: "deny" };
+    });
+    wc.on("will-navigate", (e) => {
+      if (isPhoneUrl(e.url)) return;
+      e.preventDefault();
+      this.followFromPhone(e.url);
+    });
+    // The bar is the handle that moves the window. A page's own drag areas would
+    // swallow clicks, and its top bar no longer needs room for the Mac's buttons.
+    wc.on("did-finish-load", () => {
+      wc.insertCSS(
+        "*,*::before,*::after{-webkit-app-region:no-drag!important}.side-app-bar{padding-left:16px!important}"
+      ).catch(() => undefined);
+      this.checkSignIn();
+    });
+    wc.on("did-navigate-in-page", (_e, _url, main) => main && this.checkSignIn());
+  }
+
+  /** Signed out of the phone means no calls ring here, so it must be seen. */
+  private checkSignIn(): void {
+    const signedOut = (): boolean => {
+      try {
+        const u = new URL(this.phone.webContents.getURL());
+        return u.origin === PHONE_ORIGIN && u.pathname.split("/")[1] === "login";
+      } catch {
+        return false;
+      }
+    };
+    if (!isPhoneUrl(this.phone.webContents.getURL())) return; // the "can't reach" page
+    if (this.signinTimer) clearTimeout(this.signinTimer);
+    if (!signedOut()) {
+      if (this.phoneStatus === "signin" || this.phoneStatus === "offline") this.setPhoneStatus("ok");
+      return;
+    }
+    this.signinTimer = setTimeout(() => {
+      if (this.win.isDestroyed() || !signedOut()) return;
+      this.setPhoneStatus("signin");
+      if (this.panel === "closed") this.setPanel("open");
+    }, 1500);
+  }
+
+  private followFromPhone(url: string): void {
+    const r = routeFromPhone(url);
+    if (r.to === "cases") void this.openCase(url);
+    else if (r.to === "browser") openOutside(r.url);
+  }
+
+  /** "Open case" in the phone: the case shows on the left. */
+  async openCase(url: string): Promise<void> {
+    if (!isCasesUrl(url)) return;
+    // The phone site asks twice when its first try gives it no window back, and
+    // people double click. One press, one page.
+    const now = Date.now();
+    if (this.lastOpened.url === url && now - this.lastOpened.at < 1500) return;
+    this.lastOpened = { url, at: now };
+    if (this.panel === "wide") this.setPanel("open");
+    if (this.cases.webContents.getURL() !== url) {
+      if (!(await this.okToLeaveCase("Open the other case? Typing here isn't saved.", "Open it"))) return;
+      this.loadCases(url);
+    }
+    this.lastFocused = "cases";
+    this.focusLast();
+  }
+
+  // ---- The case site ------------------------------------------------------
+
+  private setUpCases(): void {
+    const wc = this.cases.webContents;
+    wc.on("focus", () => (this.lastFocused = "cases"));
+    this.applyCaseRules(wc, this.win);
+
+    wc.on("did-start-loading", () => this.setLoading(true));
+    wc.on("did-stop-loading", () => {
+      this.stopLoadTimer();
+      this.setLoading(false);
+    });
+    wc.on("did-navigate", (_e, url) => this.sawCaseUrl(url));
+    wc.on("did-navigate-in-page", (_e, url, main) => main && this.sawCaseUrl(url));
+    wc.on("did-finish-load", () => {
+      if (isCasesUrl(wc.getURL())) setTimeout(() => (this.crashes = 0), 30000).unref();
+    });
+    wc.on("did-fail-load", (_e, code, desc, url, main) => {
+      if (main) this.mayLeave = false;
+      if (code === -3 || !main || this.showingMessage || !isCasesUrl(url)) return;
+      log.error(`[one] cases did-fail-load ${code} ${desc}`);
+      this.casesUrl = url;
+      this.showCasesMessage("offline");
+    });
+    wc.on("render-process-gone", (_e, d) => {
+      log.error(`[one] cases page gone: ${d.reason}`);
+      if (d.reason === "clean-exit" || this.win.isDestroyed()) return;
+      if (this.crashes++ < 1) this.loadCases(this.casesUrl);
+      else this.showCasesMessage("stopped");
+    });
+    wc.on("unresponsive", () => {
+      log.warn("[one] cases page not answering");
+      void this.askInBar("Cases stopped answering.", "Reload Cases", "Wait").then((yes) => {
+        if (yes && !wc.isDestroyed()) wc.forcefullyCrashRenderer();
+      });
+    });
+    wc.on("responsive", () => {
+      if (this.ask?.text === "Cases stopped answering.") this.answer(false);
+    });
+  }
+
+  /** The rules every case page gets, in the main window or a second one. */
+  private applyCaseRules(wc: WebContents, owner: BrowserWindow): void {
+    watchTyping(wc);
+    attachContextMenu(owner, wc);
+    wc.setUserAgent(`${wc.getUserAgent()} EskewPhoneDesktop/${app.getVersion()}`);
+
+    wc.setWindowOpenHandler(({ url }) => {
+      if (url === "" || url.startsWith("about:")) {
+        // The case site opens an empty tab and fills it in later (Word, card
+        // pages). Refused, it falls back to a plain link, which lands below.
+        return { action: "deny" };
+      }
+      if (isCasesUrl(url) || url.startsWith(`blob:${CASES_ORIGIN}/`)) {
+        return {
+          action: "allow",
+          overrideBrowserWindowOptions: {
+            width: 1100,
+            height: 800,
+            title: "Cases",
+            autoHideMenuBar: true,
+            backgroundColor: PAPER,
+            webPreferences: this.casesPrefs(),
+          },
+        };
+      }
+      this.followFromCases(url);
+      return { action: "deny" };
+    });
+
+    let startedAt = "";
+    wc.on("will-navigate", (e) => {
+      if (this.showingMessage && e.url.startsWith(RETRY_LINK)) {
+        e.preventDefault();
+        this.loadCases(this.casesUrl);
+        return;
+      }
+      if (isCasesUrl(e.url)) {
+        startedAt = e.url;
+        const next = e.url;
+        this.pending = () => this.loadCases(next);
+        return;
+      }
+      e.preventDefault();
+      if (!e.url.startsWith("file:")) this.followFromCases(e.url); // file: = something dropped on the page
+    });
+    wc.on("will-redirect", (e) => {
+      if (!e.isMainFrame || isCasesUrl(e.url)) return;
+      e.preventDefault();
+      this.followFromCases(redirectTarget(startedAt, e.url), true);
+    });
+
+    // The page would lose something typed. Electron refuses the move without a
+    // word; ask instead, without a box that could sit on top of a ringing call.
+    wc.on("will-prevent-unload", (e) => {
+      if (this.mayLeave) {
+        e.preventDefault();
+        return;
+      }
+      if (wc !== this.cases.webContents) {
+        void this.askInBar("The second Cases window has typing that isn't saved.", "Close it", "Keep it").then((yes) => {
+          if (yes && !owner.isDestroyed()) owner.destroy();
+        });
+        return;
+      }
+      const go = this.pending ?? (() => this.loadCases(this.casesUrl));
+      void this.askInBar("Leave this page? Typing here isn't saved.", "Leave", "Stay").then((yes) => {
+        if (!yes || wc.isDestroyed()) return;
+        this.mayLeave = true;
+        go();
+      });
+    });
+
+    wc.on("did-create-window", (child) => {
+      this.caseWindows.add(child);
+      child.on("closed", () => this.caseWindows.delete(child));
+      this.applyCaseRules(child.webContents, child);
+    });
+  }
+
+  private followFromCases(url: string, redirected = false): void {
+    const r = routeFromCases(url);
+    switch (r.to) {
+      case "dial":
+        this.deps.dial(r.req);
+        return;
+      case "panel":
+        this.setPanel(this.isWide() ? "wide" : "open", { focus: true });
+        return;
+      case "cannot-dial":
+        this.setPanel(this.isWide() ? "wide" : "open", { focus: true });
+        this.tell("That number can't be called from a link. Type it in Phone.");
+        return;
+      case "browser":
+        openOutside(r.url);
+        return;
+      case "cases":
+        if (redirected) openOutside(url);
+        return;
+      default:
+        log.info("[one] refused a link from a case page");
+    }
+  }
+
+  private sawCaseUrl(url: string): void {
+    this.mayLeave = false;
+    this.pending = null;
+    if (isCasesUrl(url)) {
+      this.casesUrl = url;
+      this.showingMessage = false;
+    }
+    this.push();
+  }
+
+  private loadCases(url: string): void {
+    this.showingMessage = false;
+    this.mayLeave = true;
+    this.stopLoadTimer();
+    this.loadTimer = setTimeout(() => {
+      this.loadTimer = null;
+      if (!this.win.isDestroyed()) this.showCasesMessage("slow");
+    }, LOAD_TIMEOUT_MS);
+    this.cases.webContents.loadURL(url).catch(() => undefined); // did-fail-load handles it
+  }
+
+  private stopLoadTimer(): void {
+    if (this.loadTimer) clearTimeout(this.loadTimer);
+    this.loadTimer = null;
+  }
+
+  private showCasesMessage(why: "offline" | "slow" | "stopped"): void {
+    this.stopLoadTimer();
+    this.showingMessage = true;
+    this.mayLeave = true;
+    this.cases.webContents.loadFile(CASES_MESSAGE, { search: why }).catch(() => log.error("[one] cases message did not load"));
+    this.push();
+  }
+
+  private setLoading(on: boolean): void {
+    this.casesLoading = on;
+    this.push();
+  }
+
+  back(): void {
+    const h = this.cases.webContents.navigationHistory;
+    if (!h.canGoBack()) return;
+    this.pending = () => h.goBack();
+    h.goBack();
+  }
+
+  forward(): void {
+    const h = this.cases.webContents.navigationHistory;
+    if (!h.canGoForward()) return;
+    this.pending = () => h.goForward();
+    h.goForward();
+  }
+
+  async reloadActive(): Promise<void> {
+    if (this.active() === this.phone.webContents) return this.reloadPhone();
+    await this.reloadCases();
+  }
+
+  private async reloadCases(): Promise<void> {
+    if (await this.okToLeaveCase("Reload Cases? Typing here isn't saved.", "Reload")) this.loadCases(this.casesUrl);
+  }
+
+  /** Reload pressed by a person (menu, tray). Never during a call. */
+  async reloadPhone(): Promise<void> {
+    if (this.deps.isCallActive()) {
+      this.tell("You're on a call. Reload the phone after you hang up.");
+      return;
+    }
+    const wc = this.phone.webContents;
+    if ((await hasUnsavedTyping(wc, true)) && !(await this.askInBar("Reload the phone? Typing there isn't sent.", "Reload", "Stay"))) return;
+    if (!wc.isDestroyed() && !this.deps.isCallActive()) wc.reload();
+  }
+
+  private async okToLeaveCase(text: string, yes: string): Promise<boolean> {
+    if (!(await hasUnsavedTyping(this.cases.webContents, true))) return true;
+    return this.askInBar(text, yes, "Stay");
+  }
+
+  // ---- Closing, updating, switching off -------------------------------------
+
+  async phoneTyped(): Promise<boolean> {
+    return hasUnsavedTyping(this.phone.webContents, false);
+  }
+
+  async unsaved(): Promise<boolean> {
+    const pages = [this.cases.webContents, ...[...this.caseWindows].map((w) => w.webContents)];
+    const answers = await Promise.all([this.phoneTyped(), ...pages.map((wc) => hasUnsavedTyping(wc, true))]);
+    return answers.some(Boolean);
+  }
+
+  /** Before the app closes, restarts or updates: ask if something would be lost. */
+  async okToClose(yes: string): Promise<boolean> {
+    const q = leaveQuestion({ callActive: this.deps.isCallActive(), typed: await this.unsaved() });
+    return q === null || this.askInBar(q, yes, "Keep it open");
+  }
+
+  // ---- The bar --------------------------------------------------------------
+
+  /** A question in the bar. Nothing is covered or locked while it waits. */
+  askInBar(text: string, yes: string, no: string): Promise<boolean> {
+    this.ask?.done(false);
+    this.deps.showWindow();
+    return new Promise((resolve) => {
+      this.ask = { text, yes, no, tone: "ask", done: resolve };
+      this.push();
+    });
+  }
+
+  private answer(yes: boolean): void {
+    const a = this.ask;
+    this.ask = null;
+    this.push();
+    a?.done(yes);
+  }
+
+  private tell(text: string, yes?: string, onYes?: () => void): void {
+    if (this.infoTimer) clearTimeout(this.infoTimer);
+    this.info = { text, yes, tone: "info", done: (y) => y && onYes?.() };
+    this.infoTimer = setTimeout(() => {
+      this.info = null;
+      this.push();
+    }, 9000);
+    this.push();
+  }
+
+  offerUpdate(): void {
+    this.updateReady = true;
+    this.push();
+  }
+
+  downloaded(file: string | null): void {
+    if (!file) return this.tell("That file didn't finish saving. Try it again.");
+    this.tell(`Saved ${path.basename(file)} to Downloads.`, "Show it", () => shell.showItemInFolder(file));
+  }
+
+  press(id: string): void {
+    switch (id) {
+      case "phone":
+        this.setPanel(this.panel === "closed" ? "open" : "closed");
+        break;
+      case "close":
+        this.setPanel("closed");
+        break;
+      case "wide":
+        this.setPanel("wide", { focus: true });
+        return;
+      case "narrow":
+        this.setPanel("open");
+        this.lastFocused = "cases";
+        break;
+      case "calls-to-file":
+        if (this.panel === "wide") this.setPanel("open");
+        this.cases.webContents.send("cases:calls-to-file");
+        this.lastFocused = "cases";
+        break;
+      case "back":
+        this.back();
+        break;
+      case "forward":
+        this.forward();
+        break;
+      case "reload":
+        void this.reloadCases();
+        break;
+      case "chrome":
+        openInChrome(this.casesUrl);
+        break;
+      case "yes":
+      case "no":
+        this.pressNotice(id === "yes");
+        break;
+    }
+    this.focusLast();
+  }
+
+  private pressNotice(yes: boolean): void {
+    if (this.ask) return this.answer(yes);
+    if (this.info) {
+      const i = this.info;
+      this.info = null;
+      this.push();
+      return i.done(yes);
+    }
+    if (this.updateReady) {
+      this.updateReady = false; // "Later": it still installs on the next quit, and stays in the tray menu
+      this.push();
+      if (yes) this.deps.installUpdate();
+    }
+  }
+
+  isCasePage(wc: WebContents): boolean {
+    return wc === this.cases.webContents || [...this.caseWindows].some((w) => !w.isDestroyed() && w.webContents === wc);
+  }
+
+  /** "Phone" pressed in the case site's own menu: opens it, pressed again closes it. */
+  phoneItem(from: WebContents): void {
+    if (from !== this.cases.webContents) {
+      this.deps.showWindow();
+      this.setPanel(this.isWide() ? "wide" : "open");
+      return;
+    }
+    this.press("phone");
+  }
+
+  callLink(url: string): void {
+    if (/^(eskewphone|tel):/i.test(url)) this.followFromCases(url);
+  }
+
+  noPhoneItem(): void {
+    this.tell("Sign in to Cases first, then press Calls to file.");
+  }
+
+  private push(): void {
+    if (this.win.isDestroyed()) return;
+    const h = this.cases.webContents.navigationHistory;
+    const [w] = this.win.getContentSize();
+    const n =
+      this.ask ??
+      this.info ??
+      (this.updateReady ? { text: "An update is ready. It takes a few seconds.", yes: "Restart now", no: "Later", tone: "info" as const } : null);
+    this.win.webContents.send("shell:state", {
+      mac: process.platform === "darwin" && !this.win.isFullScreen(),
+      panel: this.panel,
+      panelW: layout(w, 0, "open").phone.width,
+      phone: this.phoneStatus,
+      loading: this.casesLoading,
+      canBack: h.canGoBack() && !this.showingMessage,
+      canForward: h.canGoForward() && !this.showingMessage,
+      notice: n ? { text: n.text, yes: n.yes, no: n.no, tone: n.tone } : null,
+    });
+  }
+
+  ready(): void {
+    this.push();
+  }
+
+  /** Take everything down with the window (the switch changed). */
+  dispose(): void {
+    for (const t of [this.slideTimer, this.loadTimer, this.signinTimer, this.infoTimer]) if (t) clearTimeout(t);
+    this.slideTimer = null;
+    for (const w of this.caseWindows) if (!w.isDestroyed()) w.destroy();
+    for (const v of [this.phone, this.cases]) if (!v.webContents.isDestroyed()) v.webContents.close();
+  }
+
+  get callActive(): boolean {
+    return this.deps.isCallActive();
+  }
+}
+
+function richAnimation(): boolean {
+  if (nativeTheme.shouldUseHighContrastColors) return false;
+  return systemPreferences.getAnimationSettings().shouldRenderRichAnimation;
+}
+
+function openOutside(url: string): void {
+  if (/^(https?|mailto):/i.test(url)) shell.openExternal(url).catch(() => undefined);
+}
+
+// ---------------------------------------------------------------------------
+// The case site's own login storage, permissions and downloads
+// ---------------------------------------------------------------------------
+
+let current: OneShell | null = null;
+let configured = false;
+
+function configureCasesSession(ses: Session, shellNow: OneShell): void {
+  current = shellNow;
+  if (configured) return;
+  configured = true;
+
+  // The microphone is for voice notes only, and never while a call is ringing
+  // or live. Electron grants everything when no handler is set, so this is what
+  // keeps the rest off.
+  const allowed = (permission: string, media: readonly string[] | undefined): boolean => {
+    if (permission === "media") return !!media && media.length > 0 && media.every((m) => m === "audio") && !current?.callActive;
+    return ["notifications", "clipboard-sanitized-write", "fullscreen"].includes(permission);
+  };
+  ses.setPermissionRequestHandler((_wc, permission, callback, details) => {
+    const media = "mediaTypes" in details ? details.mediaTypes : undefined;
+    callback(isCasesUrl(details.requestingUrl) && allowed(permission, media));
+  });
+  ses.setPermissionCheckHandler((_wc, permission, origin, details) =>
+    isCasesUrl(origin) && allowed(permission, details.mediaType ? [details.mediaType] : undefined)
+  );
+  ses.setDevicePermissionHandler(() => false);
+
+  // One ringer: the phone site can never load inside a case page.
+  ses.webRequest.onBeforeRequest({ urls: [`${PHONE_ORIGIN}/*`] }, (d, cb) =>
+    cb({ cancel: d.resourceType === "mainFrame" || d.resourceType === "subFrame" })
+  );
+
+  // Straight to Downloads, like Chrome: a "save as" box would lock the window,
+  // and a call could be ringing behind it.
+  ses.on("will-download", (_e, item, wc) => {
+    const dir = app.getPath("downloads");
+    const file = path.join(dir, freeName(item.getFilename(), (n) => fs.existsSync(path.join(dir, n))));
+    item.setSavePath(file);
+    // A download opened in its own window leaves that window empty: close it.
+    const owner = wc ? BrowserWindow.fromWebContents(wc) : null;
+    if (owner && owner !== current?.win && !wc.getURL().startsWith("https:")) owner.close();
+    item.once("done", (_ev, state) => {
+      if (state === "cancelled") return;
+      log.info(`[one] download ${state}`);
+      current?.downloaded(state === "completed" ? file : null);
+      if (state === "completed" && current && !current.win.isFocused() && Notification.isSupported()) {
+        const n = new Notification({ title: "Saved to Downloads", body: path.basename(file), silent: true });
+        n.on("click", () => shell.showItemInFolder(file));
+        n.show();
+      }
+    });
+  });
+}

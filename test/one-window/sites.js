@@ -1,0 +1,100 @@
+// Two made-up sites for testing the desktop app. Nothing here is real: no
+// client, no number, no login. One plays the phone site, one the case site.
+"use strict";
+const https = require("https");
+
+const PHONE = (path, on) => `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Eskew Phone</title>
+<style>
+*{box-sizing:border-box}body{margin:0;height:100vh;display:flex;flex-direction:column;font:14px -apple-system,"Segoe UI",sans-serif;background:#eef0f5;color:#111827;overflow:hidden}
+.side-app-bar{height:68px;background:#171b22;color:#fff;display:flex;align-items:center;gap:10px;padding:0 20px 0 88px;flex:none}
+.logo{width:32px;height:32px;border-radius:8px;background:#fff2;display:grid;place-items:center;font-weight:700}
+.dial{flex:1;background:#262b34;border:0;border-radius:8px;height:36px;color:#fff;padding:0 12px;min-width:0}
+main{flex:1;display:flex;min-height:0}nav.rail{display:none;width:100px;background:#171b22}
+.list{flex:1;overflow:auto}.row{background:#fff;border-bottom:1px solid #e5e7eb;padding:12px 16px}.row b{display:block}.row span{color:#6b7280;font-size:12px}
+.send{display:flex;gap:8px;padding:10px;background:#fff;border-top:1px solid #e5e7eb}.send textarea{flex:1;height:40px;border:1px solid #d1d5db;border-radius:8px;padding:8px;font:inherit}
+.tabs{display:flex;background:#171b22;color:#fff9;flex:none}.tabs a{flex:1;text-align:center;padding:14px 0;font-size:12px}
+@media(min-width:768px){nav.rail{display:block}.tabs{display:none}}
+#ring,#confirm{display:none;position:fixed;inset:0;background:#171b22;color:#fff;flex-direction:column;align-items:center;justify-content:center;gap:14px;z-index:5}
+#confirm{background:#0008}#confirm div{background:#fff;color:#111827;border-radius:14px;padding:22px;text-align:center}
+button{font:inherit;border:0;border-radius:99px;padding:12px 22px;color:#fff;background:#1f9d57}.no{background:#b42a12}
+</style>
+<header class="side-app-bar"><div class=logo>E</div><input class=dial placeholder="Name or number"></header>
+<main><nav class=rail></nav><div class=list>${["Pat Sample|Missed, 2:14 PM", "Robin Example|Answered, 6 min", "Sam Placeholder|Voicemail, 0:41", "Front Desk Test|Answered, 1 min", "Jamie Madeup|Missed, Friday"].map((r) => { const [a, b] = r.split("|"); return `<div class=row><b>${a}</b><span>${b}</span></div>`; }).join("")}
+<div class=row><a id=opencase target=_blank rel=noopener href="https://eskew-os.vercel.app/matters/TEST-2">Open case</a> <a id=outside target=_blank href="https://example.com/x">Other site</a> <a id=self target=_blank href="/messages">Phone in a new window</a></div></div></main>
+<div class=send><textarea id=text placeholder="Text message"></textarea></div><div class=tabs><a>Calls</a><a>Texts</a><a>Chat</a><a>More</a></div>
+<div id=ring><h2>Pat Sample</h2><div id=what>Incoming call</div><div id=live></div><div><button id=answer>Answer</button> <button class=no id=end>Decline</button></div></div>
+<div id=confirm><div><b id=who></b><p><button id=callnow>Call</button></p></div></div>
+<script>
+window.born = Math.random().toString(36).slice(2);
+if (location.pathname === "/") history.replaceState(null, "", "/calls");
+window.dials = []; window.placed = 0;
+const d = window.eskewDesktop;
+const $ = (i) => document.getElementById(i);
+if (${JSON.stringify(on)} !== null) d && d.setCasesOn && d.setCasesOn(${JSON.stringify(on)});
+if (location.pathname !== "/login") {
+  window.__eskewDialReady = true;
+  addEventListener("eskew:dial", (e) => { dials.push(e.detail); $("who").textContent = "Call " + (e.detail.name || "") + " " + e.detail.number + "?"; $("confirm").style.display = "flex"; });
+}
+const q = new URLSearchParams(location.search); if (q.get("dial")) dials.push({ number: q.get("dial"), name: q.get("name"), page: true });
+$("callnow").onclick = () => placed++;
+let ctx, an, osc, beat; const guard = (e) => { e.preventDefault(); e.returnValue = ""; };
+window.sound = () => { if (!an) return { state: "none", t: 0, level: 0 }; const b = new Float32Array(an.fftSize); an.getFloatTimeDomainData(b); return { state: ctx.state, t: ctx.currentTime, level: Math.max(...b.map(Math.abs)) }; };
+window.ring = (toFront) => {
+  ctx = new AudioContext(); an = ctx.createAnalyser(); osc = ctx.createOscillator(); osc.connect(an); an.connect(ctx.destination); osc.start();
+  $("ring").style.display = "flex"; $("what").textContent = "Incoming call"; $("answer").style.display = ""; $("end").textContent = "Decline";
+  addEventListener("beforeunload", guard);
+  d && d.setCallActive(true); beat = setInterval(() => d && d.setCallActive(true), 30000);
+  d && d.incomingCall({ from: "+13175550100", callerName: "Pat Sample", bringToFront: toFront });
+  $("answer").focus();
+};
+$("answer").onclick = () => { $("what").textContent = "On a call"; $("answer").style.display = "none"; $("end").textContent = "End"; $("live").textContent = "Mute   Hold   Transfer"; d && d.callEnded(); };
+$("end").onclick = () => { $("ring").style.display = "none"; removeEventListener("beforeunload", guard); clearInterval(beat); osc && osc.stop(); d && d.callEnded(); d && d.setCallActive(false); };
+</script>`;
+
+const CASES = (path) => `<!doctype html><html><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Cases</title>
+<style>
+:root{--paper:#f6f6f6;--line:#e3e3e3;--ink:#241f1b;--soft:#4d453e;--brick:#771605}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:14px -apple-system,"Segoe UI",sans-serif}
+aside{position:fixed;inset:0 auto 0 0;width:248px;border-right:1px solid var(--line);padding:18px 12px;background:var(--paper)}
+aside h1{font-size:15px;margin:0 8px 16px}aside h1 small{display:block;font-weight:400;font-size:12px;color:var(--soft)}
+aside a{display:flex;justify-content:space-between;padding:8px 12px;border-radius:8px;color:inherit;text-decoration:none;font-weight:500}aside a.on{background:#fff;color:var(--brick)}
+aside i{font-style:normal;background:#ececec;border-radius:9px;padding:1px 7px;font-size:12px}
+.top{height:66px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;padding:0 24px}.top input{flex:1;max-width:420px;height:36px;border:1px solid #8a8a8a;border-radius:8px;padding:0 12px;font:inherit}
+.top b{background:var(--brick);color:#fff;border-radius:8px;padding:9px 13px;margin-left:auto}
+.body{margin-left:248px}section{padding:24px;max-width:900px}.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:16px}
+textarea{width:100%;height:110px;border:1px solid #8a8a8a;border-radius:8px;padding:10px;font:inherit}.links a,.links button{margin-right:14px;color:var(--brick);font:inherit;background:none;border:0;text-decoration:underline}
+@media(max-width:1023px){aside{transform:translateX(-100%)}.body{margin-left:0}}
+</style>
+<aside><h1>Practice Firm<small>Case Management</small></h1><nav>${[["/", "Dashboard"], ["/matters", "Cases"], ["/tasks", "Tasks"], ["/calendar", "Calendar"], ["/contacts", "Contacts"], ["/phone-notes", "Phone"], ["/billing", "Billing & Trust"], ["/documents", "Documents"]].map(([h, l]) => `<a href="${h}">${l}${l === "Phone" ? "<i>3</i>" : ""}</a>`).join("")}</nav></aside>
+<div class=body><div class=top><input id=search placeholder="Search clients, cases, dates"><b>New lead</b></div>
+<section><h2 id=title></h2><div class=card><p><b>Pat Sample</b><br>Test case, made up for this check</p>
+<div class=links><a id=call href="eskewphone://dial?number=3175550100&name=Pat+Sample">Call</a><a id=badcall href="eskewphone://dial?number=911">911 link</a><a id=tel911 href="tel:911">tel 911</a><a id=openphone href="eskewphone://open">Open phone app</a><a id=webphone target=eskew-phone href="https://eskewphone.info/calls?dial=3175550100">Web phone</a><a id=second target=_blank href="/matters/TEST-9">New window</a><a id=file href="/file.csv" download>Download</a><a id=attach href="/file.csv">Attachment</a><a id=outside target=_blank href="https://example.com/court">Court site</a><a id=leave href="/billing" data-hard>Full page link</a><button onclick="print()">Print</button><input type=file id=up></div></div>
+<div class=card><b>Note</b><p><textarea id=note placeholder="Type a note" spellcheck=true></textarea></p></div></section></div>
+<script>
+window.born = Math.random().toString(36).slice(2);
+const show = () => { document.getElementById("title").textContent = location.pathname; document.querySelectorAll("aside a").forEach((a) => a.classList.toggle("on", a.getAttribute("href") === location.pathname)); };
+document.querySelectorAll("aside a").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); history.pushState(null, "", a.getAttribute("href")); show(); }));
+addEventListener("popstate", show); show();
+const note = document.getElementById("note");
+addEventListener("beforeunload", (e) => { if (note.value) { e.preventDefault(); e.returnValue = ""; } });
+</script></html>`;
+
+/** `state` steers the sites while a test runs. */
+exports.start = async (cert, state) => {
+  const listen = (handler) => new Promise((r) => { const s = https.createServer(cert, handler); s.listen(0, "127.0.0.1", () => r(s)); });
+  const html = (res, body) => { res.writeHead(200, { "content-type": "text/html" }); res.end(body); };
+  const phone = await listen((req, res) => {
+    state.phoneLoads.push(req.url);
+    if (state.phoneDown) return req.socket.destroy();
+    html(res, PHONE(req.url, state.on));
+  });
+  const cases = await listen((req, res) => {
+    if (state.casesDown) return req.socket.destroy();
+    if (state.casesSlow) return; // never answers
+    if (req.url === "/file.csv") { res.writeHead(200, { "content-type": "text/csv", "content-disposition": 'attachment; filename="one-window-test.csv"' }); return res.end("made,up\n1,2\n"); }
+    if (req.url === "/favicon.ico") return res.writeHead(404).end();
+    state.casesLoads.push(req.url);
+    html(res, CASES(req.url));
+  });
+  return { phonePort: phone.address().port, casesPort: cases.address().port, stop: () => [phone, cases].forEach((s) => { s.closeAllConnections(); s.close(); }) };
+};

@@ -14,6 +14,8 @@
     "build:ts": "tsc -p tsconfig.json",
     "check:dial-link": "npm run build:ts && node scripts/check-dial-link.js",
     "check:ring-focus": "npm run build:ts && node scripts/check-ring-focus.js",
+    "check:one-window": "npm run build:ts && node scripts/check-one-window.js",
+    "test:one-window": "npm run build:ts && node test/one-window/run.js",
     "dev": "npm run build:ts && electron .",
     "start": "electron .",
     "build:mac": "npm run clean && npm run build:ts && electron-builder --mac --publish never",

@@ -20,6 +20,10 @@ contextBridge.exposeInMainWorld("eskewDesktop", {
   // call-unaware. NOT the same as callEnded above, which only means "ringing
   // stopped" and fires even when the call was just answered.
   setCallActive: (active: boolean) => ipcRenderer.send("eskew:call-active", active),
+  // The person's own "cases and phone in one window" switch, sent whenever the
+  // web app reads their profile, and false when they sign out. Only a literal
+  // true or false counts; a web app that never calls this changes nothing.
+  setCasesOn: (on: boolean) => ipcRenderer.send("eskew:cases-on", on),
   retryConnect: () => ipcRenderer.send("eskew:retry-connect"),
   resetReload: () => ipcRenderer.send("eskew:reset-reload"),
   quit: () => ipcRenderer.send("eskew:quit"),

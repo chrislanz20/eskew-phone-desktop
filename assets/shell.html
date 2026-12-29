@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+    <title>Eskew Phone</title>
+    <style>
+      /* Left half: the case site's paper, ink and brick. Right half: the phone
+         site's charcoal. Each part of the bar belongs to the page under it. */
+      :root { --paper: #f6f6f6; --line: #e3e3e3; --ink: #241f1b; --soft: #4d453e; --brick: #771605; --coal: #171b22; --coal-line: #262b34; }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; overflow: hidden; background: var(--paper); font: 13px/1 -apple-system, "Segoe UI", system-ui, sans-serif; color: var(--ink); user-select: none; cursor: default; }
+      #bar { position: absolute; inset: 0 0 auto 0; height: 40px; display: flex; -webkit-app-region: drag; }
+      #left { flex: 1; min-width: 0; display: flex; align-items: center; gap: 2px; padding: 0 10px 0 8px; border-bottom: 1px solid var(--line); }
+      .mac #left, .mac.wide #right { padding-left: 82px; }
+      #right { display: none; align-items: center; gap: 2px; padding: 0 8px 0 16px; background: var(--coal); color: #fff; border-bottom: 1px solid var(--coal-line); }
+      .open #right { display: flex; flex: none; }
+      .wide #left { display: none; }
+      .wide #right { display: flex; flex: 1; width: auto !important; }
+      button { -webkit-app-region: no-drag; font: inherit; font-weight: 500; color: inherit; background: none; border: 0; border-radius: 6px; height: 28px; padding: 0 9px; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+      button.icon { width: 30px; padding: 0; justify-content: center; }
+      #left button:hover:enabled { background: #e9e8e7; }
+      #right button:hover { background: #2b313b; }
+      button:disabled { color: #b9b4b0; }
+      button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+      svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+      .grow { flex: 1; }
+      .title { font-weight: 600; }
+      .open #phone { display: none; }
+      .dot { width: 8px; height: 8px; border-radius: 50%; display: none; }
+      [data-phone="ringing"] .dot, [data-phone="call"] .dot { display: block; background: #1f9d57; }
+      [data-phone="signin"] .dot, [data-phone="offline"] .dot { display: block; background: #d97706; }
+      #narrow { display: none; }
+      .wide #narrow { display: inline-flex; }
+      .wide #wide, .wide #close, .wide #phone-title { display: none; }
+      #notice { display: none; position: absolute; inset: 0 0 auto 0; height: 40px; align-items: center; gap: 8px; padding: 0 12px; background: var(--ink); color: #fff; -webkit-app-region: drag; }
+      .mac #notice { padding-left: 82px; }
+      .notice #notice { display: flex; }
+      #notice.ask { background: var(--brick); }
+      #notice span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; line-height: 1.4; }
+      #notice button { border: 1px solid rgba(255, 255, 255, 0.45); }
+      #notice button:hover { background: rgba(255, 255, 255, 0.14); }
+      #notice .main { background: #fff; color: var(--ink); border-color: #fff; }
+      #notice .main:hover { background: #ece9e6; }
+      #loading { display: none; position: absolute; top: 38px; left: 0; height: 2px; width: 30%; background: var(--brick); animation: go 1.1s ease-in-out infinite; }
+      .loading:not(.wide) #loading { display: block; }
+      @keyframes go { from { left: -30%; } to { left: 100%; } }
+      @media (prefers-reduced-motion: reduce) { #loading { animation: none; width: 100%; } }
+    </style>
+  </head>
+  <body>
+    <div id="bar">
+      <div id="left">
+        <button class="icon" data-id="back" title="Back" aria-label="Back"><svg viewBox="0 0 16 16"><path d="M10 3 5 8l5 5" /></svg></button>
+        <button class="icon" data-id="forward" title="Forward" aria-label="Forward"><svg viewBox="0 0 16 16"><path d="m6 3 5 5-5 5" /></svg></button>
+        <button class="icon" data-id="reload" title="Reload Cases" aria-label="Reload Cases"><svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v2.7h-2.7" /></svg></button>
+        <span class="grow"></span>
+        <button data-id="chrome" title="Open this page in Chrome">Open in Chrome<svg viewBox="0 0 16 16"><path d="M9 3h4v4M13 3 7.5 8.5M12 9.5V12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h2.5" /></svg></button>
+        <button data-id="phone" id="phone"><i class="dot"></i><svg viewBox="0 0 16 16"><path d="M5.3 2.5H3.6C3 2.5 2.5 3 2.5 3.7c.3 5.2 4.6 9.500 9.800 9.800.7 0 1.200-.5 1.200-1.100v-1.700l-2.800-1.200-1.200 1.500a8 8 0 0 1-4.500-4.500l1.500-1.200z" /></svg><span id="phone-label">Phone</span></button>
+      </div>
+      <div id="right">
+        <button data-id="narrow" id="narrow"><svg viewBox="0 0 16 16"><path d="M10 3 5 8l5 5" /></svg>Back to Cases</button>
+        <span class="title" id="phone-title">Phone</span>
+        <span class="grow"></span>
+        <button data-id="calls-to-file">Calls to file</button>
+        <button class="icon" data-id="wide" id="wide" title="Open the phone full size" aria-label="Open the phone full size"><svg viewBox="0 0 16 16"><path d="M9.500 2.500h4v4M6.500 13.500h-4v-4M13.500 2.500l-4.500 4.500M2.500 13.500 7 9" /></svg></button>
+        <button class="icon" data-id="close" id="close" title="Close the phone" aria-label="Close the phone"><svg viewBox="0 0 16 16"><path d="m6 3 5 5-5 5M13.500 3v10" /></svg></button>
+      </div>
+    </div>
+    <div id="loading"></div>
+    <div id="notice" role="alert"><span id="words"></span><span class="grow"></span><button data-id="no" id="no"></button><button data-id="yes" id="yes" class="main"></button></div>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const labels = { ok: "Phone", ringing: "Ringing", call: "On a call", signin: "Sign in to Phone", offline: "Phone is offline" };
+      document.addEventListener("click", (e) => {
+        const b = e.target.closest("button");
+        if (b) window.shell.press(b.dataset.id);
+      });
+      window.shell.onState((s) => {
+        const c = document.body.classList;
+        c.toggle("mac", s.mac);
+        c.toggle("open", s.panel === "open");
+        c.toggle("wide", s.panel === "wide");
+        c.toggle("loading", s.loading);
+        c.toggle("notice", !!s.notice);
+        document.body.dataset.phone = s.phone;
+        $("right").style.width = s.panelW + "px";
+        $("phone-label").textContent = labels[s.phone] || "Phone";
+        document.querySelector('[data-id="back"]').disabled = !s.canBack;
+        document.querySelector('[data-id="forward"]').disabled = !s.canForward;
+        if (s.notice) {
+          $("words").textContent = s.notice.text;
+          $("notice").className = s.notice.tone;
+          for (const id of ["yes", "no"]) {
+            $(id).textContent = s.notice[id] || "";
+            $(id).style.display = s.notice[id] ? "" : "none";
+          }
+        }
+      });
+    </script>
+  </body>
+</html>

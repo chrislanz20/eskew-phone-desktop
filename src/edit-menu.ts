@@ -1,4 +1,4 @@
-import { BrowserWindow, Menu, MenuItemConstructorOptions, clipboard, shell } from "electron";
+import { BrowserWindow, Menu, MenuItemConstructorOptions, clipboard, shell, type WebContents } from "electron";
 
 // ---------------------------------------------------------------------------
 // Cut / Copy / Paste
@@ -25,6 +25,39 @@ import { BrowserWindow, Menu, MenuItemConstructorOptions, clipboard, shell } fro
 // accelerators) rather than relying on Electron's default surviving.
 // ---------------------------------------------------------------------------
 
+/** The one-window app: these items act on the site the person is working in. The
+    standard ones would act on the window's own page, which is only the top bar. */
+export interface OneWindowMenu {
+  active(): WebContents | null;
+  reload(): void;
+  back(): void;
+  forward(): void;
+  phone(): void;
+}
+
+function oneWindowView(one: OneWindowMenu): MenuItemConstructorOptions[] {
+  const isMac = process.platform === "darwin";
+  const zoom = (step: number | null) => () => {
+    const wc = one.active();
+    if (wc) wc.zoomLevel = step === null ? 0 : Math.max(-3, Math.min(4, wc.zoomLevel + step));
+  };
+  return [
+    { label: "Back", accelerator: isMac ? "Cmd+[" : "Alt+Left", click: () => one.back() },
+    { label: "Forward", accelerator: isMac ? "Cmd+]" : "Alt+Right", click: () => one.forward() },
+    { label: "Reload", accelerator: "CmdOrCtrl+R", click: () => one.reload() },
+    { label: "Reload", accelerator: "F5", visible: false, click: () => one.reload() },
+    { type: "separator" },
+    { label: "Show or Hide Phone", accelerator: "CmdOrCtrl+Shift+P", click: () => one.phone() },
+    { type: "separator" },
+    { label: "Actual Size", accelerator: "CmdOrCtrl+0", click: zoom(null) },
+    { label: "Zoom In", accelerator: "CmdOrCtrl+Plus", click: zoom(0.5) },
+    { label: "Zoom In", accelerator: "CmdOrCtrl+=", visible: false, click: zoom(0.5) },
+    { label: "Zoom Out", accelerator: "CmdOrCtrl+-", click: zoom(-0.5) },
+    { type: "separator" },
+    { role: "togglefullscreen" },
+  ];
+}
+
 /**
  * Install the application menu.
  *
@@ -33,7 +66,7 @@ import { BrowserWindow, Menu, MenuItemConstructorOptions, clipboard, shell } fro
  * Ctrl+V / Ctrl+C / Ctrl+X / Ctrl+A accelerators are bound. On macOS it also
  * restores the standard app menu, which is where Cmd+Q and Cmd+V live.
  */
-export function installApplicationMenu(appName: string): void {
+export function installApplicationMenu(appName: string, one?: OneWindowMenu): void {
   const isMac = process.platform === "darwin";
 
   const template: MenuItemConstructorOptions[] = [
@@ -78,7 +111,7 @@ export function installApplicationMenu(appName: string): void {
     },
     {
       label: "&View",
-      submenu: [
+      submenu: one ? oneWindowView(one) : [
         { role: "reload" },
         { role: "forceReload" },
         { type: "separator" },
@@ -113,7 +146,7 @@ export function installApplicationMenu(appName: string): void {
  *
  * Any failure resolves to null and the item is simply not offered.
  */
-async function readTextUnderCursor(win: BrowserWindow, x: number, y: number): Promise<string | null> {
+async function readTextUnderCursor(wc: WebContents, x: number, y: number): Promise<string | null> {
   const js = `(() => {
     try {
       var el = document.elementFromPoint(${Number(x)}, ${Number(y)});
@@ -132,7 +165,7 @@ async function readTextUnderCursor(win: BrowserWindow, x: number, y: number): Pr
   // menu.
   const timeout = new Promise<null>(resolve => setTimeout(() => resolve(null), 150));
   try {
-    const result = await Promise.race([win.webContents.executeJavaScript(js, true), timeout]);
+    const result = await Promise.race([wc.executeJavaScript(js, true), timeout]);
     return typeof result === "string" && result.trim().length > 0 ? result : null;
   } catch {
     return null;
@@ -150,8 +183,8 @@ async function readTextUnderCursor(win: BrowserWindow, x: number, y: number): Pr
  * Re-attaching on navigation is unnecessary: `context-menu` is a webContents
  * event and survives every in-app navigation and reload.
  */
-export function attachContextMenu(win: BrowserWindow): void {
-  win.webContents.on("context-menu", async (_event, params) => {
+export function attachContextMenu(win: BrowserWindow, wc: WebContents = win.webContents): void {
+  wc.on("context-menu", async (_event, params) => {
     const flags = params.editFlags;
     const hasSelection = params.selectionText.trim().length > 0;
     const items: MenuItemConstructorOptions[] = [];
@@ -161,7 +194,7 @@ export function attachContextMenu(win: BrowserWindow): void {
       for (const suggestion of params.dictionarySuggestions.slice(0, 5)) {
         items.push({
           label: suggestion,
-          click: () => win.webContents.replaceMisspelling(suggestion),
+          click: () => wc.replaceMisspelling(suggestion),
         });
       }
       items.push({ type: "separator" });
@@ -201,7 +234,7 @@ export function attachContextMenu(win: BrowserWindow): void {
       // Deliberately generic: no app class names, so it survives markup
       // changes. Only pushed when there IS text — a greyed-out Copy teaches
       // the same wrong lesson as no menu at all.
-      const blockText = await readTextUnderCursor(win, params.x, params.y);
+      const blockText = await readTextUnderCursor(wc, params.x, params.y);
       if (blockText && blockText !== params.selectionText.trim()) {
         items.push({
           label: hasSelection ? "Copy Whole Message" : "Copy Text",
