@@ -1,6 +1,8 @@
 # Installs the app again and again and writes down everything about each try. A test only.
 #   fresh                first install on this machine
 #   after-uninstall      silent install, silent uninstall, wait until it is really gone
+#   after-uninstall-as-update  the same with --updated: is it the word or the empty machine that matters?
+#   over-closed          /S --updated over the closed app (what an update taken at quit really meets)
 #   over-running         /S --updated over the open app (an update taken as the app quits)
 #   over-running-button  --updated --force-run over the open app (an update taken with the button)
 param([string]$Kind = 'fresh', [int]$Times = 1)
@@ -55,9 +57,23 @@ function Install([string]$how, [string[]]$with, [int]$try, [int]$again) {
   $script:rows += [pscustomobject]$row
   Write-Host ("{0,-20} {1,3}.{2} {3} code={4} {5,6}s exe={6}/{7} files={8} replaced={9} apps={10}->{11} left=[{12}]->[{13}] {14}" -f $how, $try, $again, $(if ($good) { 'ok ' } else { 'BAD' }), $code, $secs, $atOnce, [bool]$exe, $whole, $replaced, $row.appsBefore, $row.appsAfter, $row.leftoverBefore, $row.leftoverAfter, $err)
   # The first good one and every bad one: what Windows wrote down about that minute.
-  if (-not $good -or -not (Test-Path "$logs\good-$how")) { Evidence $(if ($good) { "good-$how" } else { "BAD-$how-$try-$again" }) $t0 $secs }
+  if (-not $good -or -not (Test-Path "$logs\good-$how")) { $name = if ($good) { "good-$how" } else { "BAD-$how-$try-$again" }; Evidence $name $t0 $secs; if (-not $good) { Crash $name } }
   $script:rows | ConvertTo-Json -Depth 4 -AsArray | Set-Content "$logs\rows.json"
   return $good
+}
+
+# Full pictures of a crash stay on this machine; only what the debugger reads out of them is kept.
+$dumps = Join-Path $env:RUNNER_TEMP 'crashes'
+New-Item -ItemType Directory -Force $dumps | Out-Null
+reg add 'HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps' /v DumpFolder /t REG_EXPAND_SZ /d $dumps /f | Out-Null
+reg add 'HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps' /v DumpType /t REG_DWORD /d 2 /f | Out-Null
+$cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x86\cdb.exe'
+Write-Host "debugger there: $(Test-Path $cdb)"
+function Crash([string]$name) {
+  $d = Get-ChildItem $dumps -Filter '*Setup*.dmp' | Sort-Object LastWriteTime | Select-Object -Last 1
+  if (-not $d -or -not (Test-Path $cdb)) { return }
+  & $cdb -z $d.FullName -c '.ecxr; r; kb 20; !address @ecx+@edx; !address @edx; ? @ecx+@edx; ? @edi; ? @esi; db @ecx+@edx-0x40 L40; dpu @esp L120; lm; q' 2>&1 | Set-Content "$logs\$name\crash.txt"
+  Remove-Item $d.FullName -ErrorAction SilentlyContinue
 }
 
 function Evidence([string]$name, [datetime]$t0, [double]$secs) {
@@ -110,13 +126,13 @@ if ($Kind -eq 'fresh') {
     $null = Install 'first' @('/S') 0 0
     if (-not (Exe)) { $null = Install 'first' @('/S') 0 1 }
     for ($n = 1; $n -le $Times; $n++) {
-      if ($Kind -eq 'after-uninstall') {
+      if ($Kind -like 'after-uninstall*') {
         Write-Host "  uninstall: $(Uninstall)"
-        $null = Install $Kind @('/S') $n 0
+        $null = Install $Kind $(if ($Kind -eq 'after-uninstall') { @('/S') } else { @('/S', '--updated') }) $n 0
       } else {
         if (-not (Exe)) { $null = Install 'mend' @('/S') $n 0 }
-        Write-Host "  open: $(OpenApp) programs"
-        $null = Install $Kind $(if ($Kind -eq 'over-running') { @('/S', '--updated') } else { @('--updated', '--force-run') }) $n 0
+        if ($Kind -eq 'over-closed') { StopApp } else { Write-Host "  open: $(OpenApp) programs" }
+        $null = Install $Kind $(if ($Kind -ne 'over-running-button') { @('/S', '--updated') } else { @('--updated', '--force-run') }) $n 0
       }
     }
   } finally { StopApp; Set-Content $hosts $hostsWas -NoNewline; ipconfig /flushdns | Out-Null }

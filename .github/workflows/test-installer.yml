@@ -11,19 +11,21 @@ permissions:
   contents: read
 
 jobs:
-  # A first install, straight after the build, on a machine that never had the app. 30 machines each.
-  fresh:
+  # One build, many installs in a row. (The first round, commit before this one, also had 60 fresh machines.)
+  repeat:
     strategy:
       fail-fast: false
-      max-parallel: 16
       matrix:
-        version: [ours, live]
-        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
+        version: [live]
+        kind: [after-uninstall, after-uninstall-as-update, over-closed, over-running, over-running-button]
+        times: [60]
+        include:
+          - { version: ours, kind: after-uninstall, times: 30 }
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 120
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
-    steps: &steps
+    steps:
       - name: Keep line endings as they are in the repo
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
@@ -59,17 +61,3 @@ jobs:
           name: installer-${{ matrix.version }}-${{ matrix.kind || 'fresh' }}-${{ matrix.n || 0 }}
           path: installer-logs
           retention-days: 14
-
-  # One build, 30 installs in a row: after an uninstall, and over a running app the two ways an update does it.
-  repeat:
-    strategy:
-      fail-fast: false
-      matrix:
-        version: [ours, live]
-        kind: [after-uninstall, over-running, over-running-button]
-        times: [30]
-    runs-on: windows-latest
-    timeout-minutes: 90
-    env:
-      CSC_IDENTITY_AUTO_DISCOVERY: "false"
-    steps: *steps
