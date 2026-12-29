@@ -52,6 +52,8 @@ class App {
     this.proc = cp.spawn(exe, ["--inspect=127.0.0.1:0", ...first, ...this.args(), ...(link ? [link] : [])], { stdio: ["ignore", "pipe", "pipe"] });
     this.log = fs.createWriteStream(path.join(OUT, `${this.name}.log`), { flags: "a" });
     this.proc.stdout.pipe(this.log); this.proc.stderr.pipe(this.log);
+    let fromApp = "";
+    for (const pipe of [this.proc.stdout, this.proc.stderr]) pipe.on("data", (d) => (fromApp = (fromApp + d).slice(-20000)));
     this.exited = new Promise((r) => this.proc.on("exit", (c) => { this.gone = true; this.code = c; r(c); }));
     let text = "";
     this.proc.stderr.on("data", (d) => (text += d));
@@ -62,6 +64,8 @@ class App {
     this.ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id) { this.waits.get(d.id)?.(d); this.waits.delete(d.id); } };
     this.ws.onclose = () => { for (const w of this.waits.values()) w({ result: { exceptionDetails: { text: "closed" } } }); this.waits.clear(); };
     // Nothing may leave the machine or open on it: record instead.
+    await until(() => this.gone || /app start/.test(fromApp), 20000); // before that, Electron's own parts are not all there
+    if (process.env.QUIET) await sleep(3000);
     const ready = await until(() => this.gone ? "died" : this.main(`(() => {
       const from = (f) => process.getBuiltinModule("module").createRequire(f);
       const e = from(process.execPath)("electron"); globalThis.E = e; globalThis.req = from(e.app.getAppPath() + "/dist/main.js"); globalThis.out = globalThis.out || [];
