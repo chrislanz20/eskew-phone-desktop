@@ -52,7 +52,7 @@ class App {
     this.proc = cp.spawn(exe, ["--inspect=127.0.0.1:0", ...first, ...this.args(), ...(link ? [link] : [])], { stdio: ["ignore", "pipe", "pipe"] });
     this.log = fs.createWriteStream(path.join(OUT, `${this.name}.log`), { flags: "a" });
     this.proc.stdout.pipe(this.log); this.proc.stderr.pipe(this.log);
-    this.exited = new Promise((r) => this.proc.on("exit", (c) => { this.gone = true; r(c); }));
+    this.exited = new Promise((r) => this.proc.on("exit", (c) => { this.gone = true; this.code = c; r(c); }));
     let text = "";
     this.proc.stderr.on("data", (d) => (text += d));
     const url = await until(() => text.match(/Debugger listening on (ws:\S+)/)?.[1], 40000);
@@ -62,7 +62,7 @@ class App {
     this.ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id) { this.waits.get(d.id)?.(d); this.waits.delete(d.id); } };
     this.ws.onclose = () => { for (const w of this.waits.values()) w({ result: { exceptionDetails: { text: "closed" } } }); this.waits.clear(); };
     // Nothing may leave the machine or open on it: record instead.
-    const ready = await until(() => this.main(`(() => {
+    const ready = await until(() => this.gone ? "died" : this.main(`(() => {
       const from = (f) => process.getBuiltinModule("module").createRequire(f);
       const e = from(process.execPath)("electron"); globalThis.E = e; globalThis.req = from(e.app.getAppPath() + "/dist/main.js"); globalThis.out = globalThis.out || [];
       if (!e.shell.__s) { e.shell.openExternal = async (u) => { out.push(u); }; e.shell.showItemInFolder = (f) => { out.push("show:" + f); }; e.shell.__s = 1;
@@ -71,6 +71,7 @@ class App {
       globalThis.page = (o) => pages().filter((w) => w.getURL().startsWith(o)).sort((a, b) => a.id - b.id)[0];
       globalThis.main_ = () => e.BrowserWindow.getAllWindows().sort((a, b) => a.id - b.id).find((w) => w.getTitle() !== "Cases" );
       return e.app.isReady() && !!main_(); })()`), 20000);
+    if (this.gone) throw new Error(`the app died as it opened, code ${this.code}`);
     if (!ready) throw new Error("the app did not get ready: " + (lastError?.message ?? "not yet"));
     await this.front();
     return this;

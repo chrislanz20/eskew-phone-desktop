@@ -52,6 +52,10 @@ jobs:
         shell: pwsh
         continue-on-error: true
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: TEMPORARY which part
+        timeout-minutes: 20
+        shell: bash
+        run: node test/one-window/try-starts.js
       - name: Open the installed app 40 times
         timeout-minutes: 12
         shell: bash
