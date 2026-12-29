@@ -22,8 +22,9 @@ import {
 import { log } from "./logger";
 import { handleIncomingCall } from "./incoming-call";
 import { OneShell, WINDOW_BUTTONS } from "./one-shell";
-import { mayReloadPhone, maySwap, parseSwitch } from "./one-window";
-import { readSavedSwitch, saveSwitch } from "./one-switch";
+import { mayReloadPhone, maySwap } from "./one-window";
+import { CallWaiting, caseView, isPerson, NOBODY, ownerAtStart, ownerHears, ownerWiped, personLeft, type Owner } from "./case-rules";
+import { clearCaseLogin, readOwner, saveOwner } from "./one-switch";
 import { attachContextMenu, installApplicationMenu, type OneWindowMenu } from "./edit-menu";
 import { hasUnsavedTyping } from "./page-watch";
 import {
@@ -86,6 +87,7 @@ let one: OneShell | null = null;
 let closeApproved = false;
 let askingToClose = false;
 let swapping = false;
+let owner: Owner = NOBODY; // whose cases this computer may show (case-rules.ts)
 
 function phonePage(win: BrowserWindow): Electron.WebContents {
   return one && one.win === win ? one.phone.webContents : win.webContents;
@@ -385,6 +387,11 @@ function handleDialLink(raw: string, source: string): void {
 }
 
 function openDial(req: DialRequest): void {
+  if (owner.win && (!mainWindow || mainWindow.isDestroyed())) mainWindow = createMainWindow();
+  if (one && mainWindow && !mainWindow.isDestroyed()) {
+    offerInPanel(req);
+    return;
+  }
   const url = dialPageUrl(APP_URL, req);
   if (!mainWindow || mainWindow.isDestroyed()) {
     mainWindow = createMainWindow(url);
@@ -392,8 +399,6 @@ function openDial(req: DialRequest): void {
   }
   const win = mainWindow;
   if (win.isMinimized()) win.restore();
-  // The person pressed Call: the phone's own confirm gets the keyboard.
-  one?.setPanel(one.isWide() ? "wide" : "open", { focus: true });
   win.show();
   win.focus();
   if (process.platform === "darwin") app.focus({ steal: true });
@@ -435,6 +440,47 @@ function openDial(req: DialRequest): void {
   // offers it after sign-in. During a live call the web app's beforeunload
   // guard fires and will-prevent-unload asks first (default = Stay).
   loadAppUrl(win, url);
+}
+
+// One window: the number waits for the phone page, however long the page needs to
+// open, reconnect or sign in, and is offered in place. The page is never loaded
+// for it. The rules (newest wins, two minutes) are in case-rules.ts.
+const waitingCall = new CallWaiting<DialRequest>(offerInPlace, () => {
+  log.info("[main] a waiting Call was dropped");
+  one?.tell("The phone wasn't ready, so that call didn't start. Press Call again.", "OK", undefined, 60000);
+});
+let callTimer: NodeJS.Timeout | null = null;
+
+function offerInPanel(req: DialRequest): void {
+  one?.setPanel(one.isWide() ? "wide" : "open", { focus: true });
+  bringToFront();
+  void waitingCall.press(req);
+  if (callTimer) return;
+  callTimer = setInterval(() => {
+    void waitingCall.tick();
+    if (waitingCall.waiting || !callTimer) return;
+    clearInterval(callTimer);
+    callTimer = null;
+  }, 500);
+}
+
+/** true = the phone page has the number and is showing its own "Call ...?". */
+async function offerInPlace(req: DialRequest, id: number): Promise<boolean> {
+  const page = one && !one.win.isDestroyed() ? one.phone.webContents : null;
+  if (!page || isShowingErrorPage || page.isDestroyed() || page.isCrashed()) return false;
+  if (page.mainFrame.origin !== APP_URL) return false;
+  // `id`: asked twice about the same press (a slow answer), the page shows it once.
+  const detail = { number: req.number, ...(req.name ? { name: req.name } : {}), autoCall: true };
+  const js =
+    "(function(){if(window.__eskewDialReady!==true)return false;" +
+    `if(window.__eskewDialId===${id})return true;window.__eskewDialId=${id};` +
+    `window.dispatchEvent(new CustomEvent('eskew:dial',{detail:${JSON.stringify(detail)}}));return true})()`;
+  const has = (await page.mainFrame.executeJavaScript(js)) === true;
+  if (has) {
+    log.info("[main] dial link offered in-page");
+    if (one && !one.isPhoneOnScreen()) one.setPanel("open");
+  }
+  return has;
 }
 
 // The dashboard routes of the phone web app (eskew-phone-system app/(dashboard)):
@@ -483,7 +529,7 @@ function createMainWindow(
   initialUrl: string = APP_URL,
   show: "normally" | "quietly" | "hidden" = "normally"
 ): BrowserWindow {
-  const casesOn = readSavedSwitch();
+  const casesOn = owner.win;
   const win = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -521,6 +567,7 @@ function createMainWindow(
   one = casesOn
     ? new OneShell(win, { isCallActive, dial: openDial, showWindow, installUpdate: () => void applyUpdate() })
     : null;
+  one?.showCases(caseView(owner));
   installApplicationMenu(app.getName(), one ? oneWindowMenu(one) : undefined);
   const page = phonePage(win);
 
@@ -933,12 +980,44 @@ async function reloadPhoneWhenFree(): Promise<void> {
   }
 }
 
+/** Every change of person or switch goes through here. The screen follows first. */
+function setOwner(next: Owner): void {
+  if (next !== owner) {
+    owner = next;
+    one?.showCases(caseView(owner));
+    if (!saveOwner(owner) && owner.out) {
+      // The next start would not know they signed out: end it now instead.
+      log.error("[main] the sign-out could not be saved — clearing the case login now");
+      owner = ownerAtStart(owner);
+      one?.showCases("none");
+    }
+  }
+  if (owner.wipe) void wipeCaseLogin();
+  watchForSwap();
+}
+
+let wiping: Promise<void> | null = null;
+function wipeCaseLogin(): Promise<void> {
+  wiping ??= clearCaseLogin()
+    .then(() => {
+      log.info("[main] case login cleared on this computer");
+      wiping = null;
+      setOwner(ownerWiped(owner));
+    })
+    .catch(() => {
+      // Cases stay away until it works: asked again with the next profile read.
+      log.error("[main] the case login could not be cleared");
+      wiping = null;
+    });
+  return wiping;
+}
+
 // The switch changed. The window has to be rebuilt, which loads the phone page
 // again, so it waits until nothing can be interrupted: no call, nothing typed,
 // and nobody using the window. It is also picked up at the next start.
 let swapTimer: NodeJS.Timeout | null = null;
 function watchForSwap(): void {
-  const wanted = (): boolean => readSavedSwitch() !== (one !== null);
+  const wanted = (): boolean => owner.win !== (one !== null);
   if (swapTimer || !wanted()) return;
   swapTimer = setInterval(async () => {
     const win = mainWindow;
@@ -947,7 +1026,7 @@ function watchForSwap(): void {
       swapTimer = null;
       return;
     }
-    if (swapping || isQuitting) return;
+    if (swapping || isQuitting || waitingCall.waiting || owner.wipe) return;
     const typed = one ? await one.unsaved() : await hasUnsavedTyping(win.webContents, true);
     const free = maySwap({
       callActive: isCallActive(),
@@ -961,7 +1040,7 @@ function watchForSwap(): void {
 
 function rebuildWindow(old: BrowserWindow): void {
   swapping = true;
-  log.info(`[main] one-window switch is now ${readSavedSwitch() ? "on" : "off"} — rebuilding the window`);
+  log.info(`[main] one-window switch is now ${owner.win ? "on" : "off"} — rebuilding the window`);
   const bounds = old.getNormalBounds();
   const state = { visible: old.isVisible(), max: old.isMaximized(), min: old.isMinimized() };
   clearHealthCheck();
@@ -1067,7 +1146,9 @@ app.whenReady().then(() => {
   // created here shows itself on ready-to-show, as on every launch.
   if (pendingOpen) log.info("[main] launched by an open link");
   pendingOpen = false;
-  mainWindow = createMainWindow(firstDial ? dialPageUrl(APP_URL, firstDial) : APP_URL);
+  setOwner(ownerAtStart(readOwner()));
+  mainWindow = createMainWindow(firstDial && !owner.win ? dialPageUrl(APP_URL, firstDial) : APP_URL);
+  if (firstDial && one) offerInPanel(firstDial);
   createTray({
     onShow: showWindow,
     onHide: hideWindow,
@@ -1213,16 +1294,22 @@ app.whenReady().then(() => {
     }
   });
 
-  // The person's switch, and the top bar and case pages of the one-window app.
-  // Each message is believed only from the page it belongs to.
-  ipcMain.on("eskew:cases-on", (event, value: unknown) => {
-    const win = mainWindow;
-    if (!win || win.isDestroyed() || event.sender !== phonePage(win)) return;
-    if (!event.senderFrame || event.senderFrame.origin !== APP_URL) return;
-    const on = parseSwitch(value);
-    if (on === null) return;
-    saveSwitch(on);
-    watchForSwap();
+  // Who is signed in to the phone and their switch, and the top bar and case
+  // pages of the one-window app. Each message is believed only from the page it
+  // belongs to, and only as a person's id with a real true, false or null.
+  const fromPhone = (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean =>
+    !!mainWindow && !mainWindow.isDestroyed() && e.sender === phonePage(mainWindow) && e.senderFrame?.origin === APP_URL;
+  ipcMain.on("eskew:person", (event, person: unknown, cases: unknown) => {
+    if (!fromPhone(event)) return;
+    if (person !== null && !isPerson(person)) return;
+    if (cases !== null && typeof cases !== "boolean") return;
+    const left = personLeft(owner, person);
+    setOwner(ownerHears(owner, person, cases));
+    if (left) waitingCall.drop();
+  });
+  ipcMain.handle("eskew:before-sign-out", async (event) => {
+    if (!one || !fromPhone(event)) return true;
+    return one.okToSignOut(() => event.sender.send("eskew:sign-out-asking"));
   });
   ipcMain.on("shell:ready", (e) => {
     if (one && e.sender === one.win.webContents) one.ready();
@@ -1237,8 +1324,9 @@ app.whenReady().then(() => {
     if (one?.isCasePage(e.sender) && typeof url === "string") one.callLink(url);
   });
   ipcMain.on("cases:going-to", (e, url: unknown) => {
-    if (one && e.sender === one.cases.webContents && typeof url === "string") one.goingTo(url);
+    if (one && typeof url === "string") one.goingTo(e.sender, url);
   });
+  ipcMain.on("cases:typing", (e) => one?.typing(e.sender));
   ipcMain.on("cases:no-phone-item", (e) => {
     if (one?.isCasePage(e.sender)) one.noPhoneItem();
   });
@@ -1302,8 +1390,13 @@ app.on("before-quit", (event) => {
     askingToClose = true;
     void one
       .okToClose("Close anyway")
-      .then((ok) => {
+      .then(async (ok) => {
         if (!ok) return;
+        if (owner.out) {
+          // Signed out: their pages and their case login do not outlive the app.
+          setOwner(ownerAtStart(owner));
+          await Promise.race([wiping, new Promise((r) => setTimeout(r, 3000))]);
+        }
         closeApproved = true;
         app.quit();
       })

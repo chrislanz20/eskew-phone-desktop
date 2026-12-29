@@ -3,7 +3,7 @@
 //
 // The window: Cases fills it. The phone is the REAL phone site, always loaded,
 // in a panel on the right that slides in and out. The switch is per person and
-// OFF unless the phone site says a literal `true` (see parseSwitch).
+// OFF unless the phone site says a literal `true` (see case-rules.ts).
 
 import { DIAL_SCHEME, parseDialLink, parseOpenLink, type DialRequest } from "./dial-link";
 
@@ -33,12 +33,6 @@ export function layout(width: number, height: number, panel: Panel): { cases: Re
       ? { x: 0, y: BAR_H, width, height: h }
       : { x: panel === "open" ? width - pw : width, y: BAR_H, width: pw, height: h };
   return { cases: { x: 0, y: BAR_H, width: casesW, height: h }, phone };
-}
-
-/** What the phone site told us. Only a literal boolean counts: anything else
-    (an older web page, a bad value) leaves the saved answer alone. */
-export function parseSwitch(value: unknown): boolean | null {
-  return typeof value === "boolean" ? value : null;
 }
 
 export function isPhoneUrl(raw: string): boolean {

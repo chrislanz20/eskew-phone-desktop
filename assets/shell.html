@@ -33,6 +33,9 @@
       #narrow { display: none; }
       .wide #narrow { display: inline-flex; }
       .wide #wide, .wide #close, .wide #phone-title { display: none; }
+      /* Nobody's cases are on screen: the phone has the window to itself. */
+      .solo #narrow, .solo [data-id="calls-to-file"] { display: none; }
+      .solo #phone-title { display: inline; }
       #notice { display: none; position: absolute; inset: 0 0 auto 0; height: 40px; align-items: center; gap: 8px; padding: 0 12px; background: var(--ink); color: #fff; -webkit-app-region: drag; }
       .mac #notice { padding-left: 82px; }
       .notice #notice { display: flex; }
@@ -83,6 +86,7 @@
         c.toggle("mac", s.mac);
         c.toggle("open", s.panel === "open");
         c.toggle("wide", s.panel === "wide");
+        c.toggle("solo", !s.cases);
         c.toggle("loading", s.loading);
         c.toggle("notice", !!s.notice);
         document.body.dataset.phone = s.phone;

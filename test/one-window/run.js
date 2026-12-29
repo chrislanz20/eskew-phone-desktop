@@ -35,7 +35,7 @@ function cert() {
   return { key: fs.readFileSync(path.join(dir, "k.pem")), cert: fs.readFileSync(path.join(dir, "c.pem")) };
 }
 
-const state = { on: true, phoneLoads: [], casesLoads: [], phoneDown: false, casesDown: false, casesSlow: false };
+const state = { on: true, who: "ana", readFails: false, phoneSlow: null, slowPicture: false, caseLogins: 0, phoneLoads: [], casesLoads: [], phoneDown: false, casesDown: false, casesSlow: false };
 let server;
 
 class App {
@@ -45,10 +45,10 @@ class App {
     return [`--user-data-dir=${this.dir}`, `--host-resolver-rules=${rules}`, "--ignore-certificate-errors", "--mute-audio", "--autoplay-policy=no-user-gesture-required", ...(SCALE ? [`--force-device-scale-factor=${SCALE}`] : [])];
   }
   exe() { return EXE ? [EXE, []] : [require(path.join(ROOT, "node_modules", "electron")), [ROOT]]; }
-  async start({ saved = false } = {}) {
-    if (saved) fs.writeFileSync(path.join(this.dir, "one-window.json"), '{"on":true}');
+  async start({ saved = false, link = null } = {}) {
+    if (saved) fs.writeFileSync(path.join(this.dir, "one-window.json"), JSON.stringify({ who: "ana", out: false, wipe: false, win: true }));
     const [exe, first] = this.exe();
-    this.proc = cp.spawn(exe, ["--inspect=127.0.0.1:0", ...first, ...this.args()], { stdio: ["ignore", "pipe", "pipe"] });
+    this.proc = cp.spawn(exe, ["--inspect=127.0.0.1:0", ...first, ...this.args(), ...(link ? [link] : [])], { stdio: ["ignore", "pipe", "pipe"] });
     this.log = fs.createWriteStream(path.join(OUT, `${this.name}.log`), { flags: "a" });
     this.proc.stdout.pipe(this.log); this.proc.stderr.pipe(this.log);
     this.exited = new Promise((r) => this.proc.on("exit", (c) => { this.gone = true; r(c); }));
@@ -79,6 +79,14 @@ class App {
     if (process.env.ONE_WINDOW_NO_FRONT) return;
     await until(() => this.main(`(() => { const w = main_(); if (!w.isVisible()) return false; E.app.focus({ steal: true }); w.focus(); return w.isFocused(); })()`), 8000);
     await sleep(200);
+  }
+  saved() { try { return JSON.parse(fs.readFileSync(path.join(this.dir, "one-window.json"), "utf8")); } catch { return null; } }
+  /** Is any case page there, is it on the screen, and does the phone have the window to itself? */
+  async cases() {
+    const there = await this.main(`pages().filter((w) => w.getURL().startsWith("https://eskew-os.vercel.app")).length`);
+    const seen = there ? (await this.in("cases", "document.visibilityState")) === "visible" : false;
+    const b = await this.bounds(), phone = b.views[b.views.length - 1];
+    return { there, seen, phoneFills: phone.x === 0 && phone.width === b.content[0] };
   }
   /** Quit, and let go of the debugger so the app can really leave. */
   async quit() {
@@ -424,6 +432,98 @@ const tests = {
     await a.in("phone", "document.getElementById('confirm').style.display='none'");
   },
 
+  async "one person's cases are never another's"() {
+    const a = this.a;
+    await a.front();
+    await a.in("cases", "note.value = ''");
+    await a.click("cases", "#note"); await a.type("ana's note");
+    const born = await a.in("cases", "born"), login = await a.in("cases", "document.cookie");
+    a.in("phone", "window.said = null; signOut().then((s) => { window.said = s; })").catch(() => {});
+    ok("Sign out asks first when a case note isn't saved", await until(async () => /isn't saved/.test((await a.bar()).words || "")) && (await a.in("phone", "asked")) === true);
+    await a.shot("15-sign-out-asks");
+    await a.click("bar", "#no"); await sleep(300);
+    ok("Keep it open: still signed in, nothing lost", (await a.in("phone", "said")) === "kept" && (await a.in("phone", "location.pathname")) === "/calls" && (await a.cases()).seen && (await a.in("cases", "note.value")) === "ana's note");
+    a.in("phone", "signOut()").catch(() => {});
+    await until(async () => (await a.bar()).words);
+    await a.click("bar", "#yes");
+    ok("Sign out anyway: Cases is out of sight at once, the phone has the window", await until(async () => { const c = await a.cases(); return !c.seen && c.phoneFills && (await a.in("phone", "location.pathname")) === "/login"; }, 3000), JSON.stringify(await a.cases()));
+    ok("and it is remembered for the next start", a.saved().out === true);
+    await sleep(500); await a.shot("16-signed-out");
+    await a.in("phone", "signIn('ana')").catch(() => {});
+    ok("the same person back: their page and their words are there", await until(async () => (await a.cases()).seen && (await a.in("cases", "born")) === born && (await a.in("cases", "note.value")) === "ana's note"));
+    ok("with the phone beside it", (await a.bounds()).views[1].x === (await a.bounds()).content[0] - 400);
+    await sleep(600);
+    a.in("phone", "signOut()").catch(() => {});
+    await until(async () => (await a.bar()).words); await a.click("bar", "#yes");
+    await until(async () => (await a.in("phone", "location.pathname")) === "/login"); await sleep(400);
+    state.readFails = true;
+    await a.in("phone", "signIn('bo')").catch(() => {});
+    ok("somebody else, and their switch can't be read: no case page is left", await until(async () => { const c = await a.cases(); return c.there === 0 && c.phoneFills; }, 5000));
+    await until(async () => a.saved()?.wipe === false); await sleep(800);
+    ok("and it stays that way, with nobody's name kept", (await a.cases()).there === 0 && a.saved().who === null, JSON.stringify(a.saved()));
+    await a.shot("17-somebody-else");
+    const phoneBorn = await a.in("phone", "born");
+    state.readFails = false;
+    await a.in("phone", "d.phonePerson('bo', true)");
+    ok("their own switch brings Cases up, with no wait and no new phone page", await until(async () => (await a.cases()).seen) && (await a.in("phone", "born")) === phoneBorn);
+    ok("on a fresh case login, with none of the other person's words", (await a.in("cases", "document.cookie")) !== login && (await a.in("cases", "note.value")) === "", `${login} then ${await a.in("cases", "document.cookie")}`);
+    await a.in("phone", "location.href = '/login'").catch(() => {}); await sleep(900);
+    ok("a sign-in that runs out leaves Cases as it is", (await a.cases()).seen);
+    await a.in("phone", "signIn('ana')").catch(() => {});
+    ok("then somebody else: the last person's case login is gone too", await until(async () => a.saved()?.who === "ana" && (await a.cases()).seen) && /caselogin=\d+/.test(await a.in("cases", "document.cookie")) && state.caseLogins >= 3, state.caseLogins);
+    await sleep(500);
+  },
+
+  async "a Call waits for the phone"() {
+    const a = this.a;
+    await a.click("bar", '[data-id="close"]').catch(() => {}); await sleep(300);
+    const loads = () => state.phoneLoads.filter((u) => u.includes("dial=")).length, before = loads();
+    state.phoneSlow = [];
+    a.main(`page("https://eskewphone.info").reload()`).catch(() => {});
+    await until(() => state.phoneSlow.length > 0);
+    const n = state.phoneLoads.length;
+    await a.click("cases", "#call"); await a.click("cases", "#call"); await sleep(1500);
+    ok("phone still loading: Call opens the panel and loads nothing", (await a.bounds()).views[1].x === (await a.bounds()).content[0] - 400 && state.phoneLoads.length === n);
+    const held = state.phoneSlow; state.phoneSlow = null; held.forEach((f) => f());
+    ok("then the phone asks, once", await until(async () => (await a.in("phone", "dials.length")) === 1 && (await a.in("phone", "document.getElementById('confirm').style.display")) === "flex", 10000) && loads() === before);
+    await sleep(1500);
+    ok("and not again", (await a.in("phone", "dials.length")) === 1 && (await a.in("phone", "placed")) === 0);
+    await a.in("phone", "document.getElementById('confirm').style.display='none'");
+    state.phoneDown = true;
+    a.main(`page("https://eskewphone.info").reload()`).catch(() => {});
+    await until(async () => (await a.bar()).phone === "offline", 12000);
+    await a.click("cases", "#call"); await sleep(1000);
+    state.phoneDown = false;
+    ok("phone offline: the Call is asked when it is back", await until(async () => (await a.in("phone", "dials.length")) === 1, 25000) && loads() === before);
+    await a.in("phone", "document.getElementById('confirm').style.display='none'");
+  },
+
+  async "a slow picture changes nothing"() {
+    const a = this.a;
+    await a.in("cases", "note.value = ''");
+    state.slowPicture = true;
+    const born = await a.in("cases", "born");
+    await a.click("bar", '[data-id="reload"]');
+    await until(async () => (await a.in("cases", "born")) !== born);
+    const now = await a.in("cases", "born");
+    await a.click("cases", "#note"); await a.type("typed while it loads");
+    ok("the page is really still loading", await a.main(`page("https://eskew-os.vercel.app").isLoading()`));
+    await sleep(27000);
+    ok("27 seconds later it is the same page with the same words", (await a.in("cases", "born")) === now && (await a.in("cases", "note.value")) === "typed while it loads");
+    state.slowPicture = false;
+    await a.in("cases", "note.value = ''");
+    await a.click("bar", '[data-id="reload"]'); await sleep(1200);
+    // Another page is being opened, slowly, and they go on typing on this one.
+    const stay = await a.in("cases", "born");
+    state.casesSlow = true;
+    await a.click("bar", '[data-id="reload"]'); await sleep(300);
+    await a.click("cases", "#note"); await a.type("still here");
+    state.casesSlow = false;
+    await sleep(1000);
+    ok("typing stops a page that was about to replace this one", (await a.in("cases", "born")) === stay && (await a.in("cases", "note.value")) === "still here" && /stays open/.test((await a.bar()).words || ""), (await a.bar()).words);
+    await a.in("cases", "note.value = ''");
+  },
+
   async "closing and updating ask first"() {
     const a = this.a;
     await a.in("cases", "note.value = ''");
@@ -461,21 +561,47 @@ const tests = {
     state.on = false;
     await a.front();
     await a.click("cases", "#note"); await a.type("still typing");
-    await a.in("phone", "eskewDesktop.setCasesOn('false')"); await sleep(200);
-    ok("only a real true or false counts", fs.existsSync(path.join(a.dir, "one-window.json")));
-    await a.in("phone", "eskewDesktop.setCasesOn(false)");
+    await a.in("phone", "eskewDesktop.phonePerson('ana', 'false'); eskewDesktop.phonePerson(7, false); eskewDesktop.phonePerson('', false)"); await sleep(200);
+    ok("only a real person with a real true or false counts", a.saved().win === true && a.saved().who === "ana");
+    await a.in("phone", "eskewDesktop.phonePerson('ana', false)");
     await a.main("main_().minimize()"); await sleep(7000);
     ok("off waits while something is typed", (await a.in("cases", "note.value")) === "still typing");
     await a.main("main_().restore()"); await a.in("cases", "note.value = ''"); await a.main("main_().minimize()");
     ok("then the app is today's app again", await until(() => a.main(`pages().length === 1 && main_().webContents.getURL().startsWith("https://eskewphone.info")`), 15000));
     ok("and it did not quit", !a.gone);
     state.on = true;
-    await a.in("phone", "eskewDesktop.setCasesOn(true)");
+    await a.in("phone", "eskewDesktop.phonePerson('ana', true)");
     ok("on again, without a new version", await until(async () => (await a.main("main_().contentView.children.length")) === 2 && (await a.in("cases", "!!born")), 15000));
     ok("still one phone page", (await a.main(`pages().filter((w) => w.getURL().startsWith("https://eskewphone.info")).length`)) === 1);
     await a.main("main_().restore()"); await sleep(400);
     ok("quits without a question when nothing would be lost", (await a.quit()) === 0);
   },
+};
+
+// A Call link that starts the app. On a Mac the link comes by another road, so
+// this one is Windows' own: the link on the command line.
+tests["a Call link starts the app"] = async function () {
+  const link = "eskewphone://dial?number=3175550166&name=Robin";
+  state.who = "ana"; state.on = true;
+  let from = state.phoneLoads.length;
+  const on = await launch("cold-on", { saved: true, link });
+  ok("cold start, cases on: the phone asks, in the open panel", await until(async () => (await on.in("phone", "dials.length")) === 1 && (await on.in("phone", "document.getElementById('confirm').style.display")) === "flex", 20000) && (await on.bounds()).views[1].x === (await on.bounds()).content[0] - 400);
+  ok("cold start, cases on: the phone page was loaded once, as always", state.phoneLoads.slice(from).join() === "/", state.phoneLoads.slice(from).join());
+  await on.shot("18-cold-start-call");
+  await on.in("phone", "signOut()").catch(() => {});
+  await until(() => on.saved()?.out === true);
+  ok("signed out, then quit: the case login does not outlive the app", (await on.quit()) === 0 && on.saved().who === null && on.saved().out === false, JSON.stringify(on.saved()));
+  const logins = state.caseLogins;
+  await on.start();
+  await until(async () => (await on.cases()).seen, 15000);
+  ok("the next start asks for a new sign-in to Cases", state.caseLogins === logins + 1, `${logins} then ${state.caseLogins}`);
+  await on.quit();
+  state.on = null; from = state.phoneLoads.length;
+  const off = await launch("cold-off", { link });
+  await until(async () => (await off.in("phone", "document.readyState")) === "complete", 15000);
+  ok("cold start, cases off: today's way, the dial page", state.phoneLoads.slice(from).some((u) => u.startsWith("/calls?dial=")), state.phoneLoads.slice(from).join());
+  await off.quit();
+  state.on = true;
 };
 
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(130));

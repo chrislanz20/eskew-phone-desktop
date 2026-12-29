@@ -59,6 +59,16 @@ export function watchTyping(wc: WebContents): void {
   });
 }
 
+/** Nothing on the page yet to read or type in. A page that does not answer is
+    not empty: it is busy with something. */
+export async function isEmptyPage(wc: WebContents): Promise<boolean> {
+  if (wc.isDestroyed() || wc.isCrashed()) return true;
+  const late = new Promise<boolean>((r) => setTimeout(() => r(false), 1500));
+  const js = `!document.body || (document.body.innerText.trim() === "" && !document.body.querySelector("input, textarea, [contenteditable], img, svg, canvas"))`;
+  const answer = wc.mainFrame.executeJavaScript(js).then((v: unknown) => v === true, () => false);
+  return Promise.race([answer, late]);
+}
+
 /** `askPage`: also ask the page's own "leave without saving?" guard. A page that
     does not answer in time counts as unsaved: better one question too many. */
 export async function hasUnsavedTyping(wc: WebContents, askPage: boolean): Promise<boolean> {

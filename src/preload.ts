@@ -20,10 +20,18 @@ contextBridge.exposeInMainWorld("eskewDesktop", {
   // call-unaware. NOT the same as callEnded above, which only means "ringing
   // stopped" and fires even when the call was just answered.
   setCallActive: (active: boolean) => ipcRenderer.send("eskew:call-active", active),
-  // The person's own "cases and phone in one window" switch, sent whenever the
-  // web app reads their profile, and false when they sign out. Only a literal
-  // true or false counts; a web app that never calls this changes nothing.
-  setCasesOn: (on: boolean) => ipcRenderer.send("eskew:cases-on", on),
+  // Who is signed in to the phone, and their "cases and phone in one window"
+  // switch: true, false, or null for "not known yet". Sent the moment somebody is
+  // signed in, before their switch is read, so one person's cases never stay up
+  // for the next. person null = Sign out was pressed. See case-rules.ts.
+  phonePerson: (person: string | null, cases: boolean | null) => ipcRenderer.send("eskew:person", person, cases),
+  // Asked before Sign out does anything. false = "Keep it open". `asking` is
+  // called when a question is on the screen, so the page knows to wait for it.
+  beforeSignOut: (asking: () => void): Promise<boolean> => {
+    const onAsking = (): void => asking();
+    ipcRenderer.once("eskew:sign-out-asking", onAsking);
+    return ipcRenderer.invoke("eskew:before-sign-out").finally(() => ipcRenderer.off("eskew:sign-out-asking", onAsking));
+  },
   retryConnect: () => ipcRenderer.send("eskew:retry-connect"),
   resetReload: () => ipcRenderer.send("eskew:reset-reload"),
   quit: () => ipcRenderer.send("eskew:quit"),

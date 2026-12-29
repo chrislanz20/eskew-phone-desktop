@@ -1,4 +1,4 @@
-// Takes each of the five hard rules out of the compiled app, one at a time, and
+// Takes each of the hard rules out of the compiled app, one at a time, and
 // checks that run.js notices. A test that still passes without its rule is no
 // test. Works on dist/ only and puts every file back.
 "use strict";
@@ -13,6 +13,9 @@ const RULES = [
   ["3 no reload in a call", "one-window.js", /return !f\.callActive && !f\.typed;/, "return true;", "a ring never takes the keyboard|sound and wake during a call", "wake waits for a half-typed text"],
   ["4 ask before closing", "main.js", /if \(one && !closeApproved\) \{/, "if (false) {", "closing and updating ask first", "quit asks first"],
   ["5 dialing only in the phone", "one-shell.js", /case "cannot-dial":/, 'case "cannot-dial": electron_1.shell.openExternal(url);', "one ringer, and dialing only in the phone", "911 from a case link is never dialed or handed to the computer"],
+  ["6 cases belong to one person", "case-rules.js", /if \(person === s\.who\)/, "if (s.who !== null)", "one person's cases are never another's", "somebody else, and their switch can't be read: no case page is left"],
+  ["7 a Call never loads the phone", "main.js", /void waitingCall\.press\(req\);/, "loadAppUrl(mainWindow, (0, dial_link_1.dialPageUrl)(APP_URL, req));", "a Call waits for the phone", "phone still loading: Call opens the panel and loads nothing"],
+  ["8 a page with typing stays", "case-rules.js", /if \(!s\.up\)/, "if (true)", "a slow picture changes nothing", "27 seconds later it is the same page with the same words"],
 ];
 let bad = 0;
 RULES.forEach(([rule, file, from, to, only, mustFail], i) => {

@@ -3,7 +3,7 @@
 "use strict";
 const https = require("https");
 
-const PHONE = (path, on) => `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Eskew Phone</title>
+const PHONE = (path, { on, who, readFails }) => `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Eskew Phone</title>
 <style>
 *{box-sizing:border-box}body{margin:0;height:100vh;display:flex;flex-direction:column;font:14px -apple-system,"Segoe UI",sans-serif;background:#eef0f5;color:#111827;overflow:hidden}
 .side-app-bar{height:68px;background:#171b22;color:#fff;display:flex;align-items:center;gap:10px;padding:0 20px 0 88px;flex:none}
@@ -30,7 +30,11 @@ if (location.pathname === "/") history.replaceState(null, "", "/calls");
 window.dials = []; window.placed = 0;
 const d = window.eskewDesktop;
 const $ = (i) => document.getElementById(i);
-if (${JSON.stringify(on)} !== null) d && d.setCasesOn && d.setCasesOn(${JSON.stringify(on)});
+// Who is signed in, said before their switch is read; a failed read says nothing more.
+const who = ${JSON.stringify(who)}, on = ${JSON.stringify(on)};
+if (on !== null && location.pathname !== "/login" && d && d.phonePerson) { d.phonePerson(who, null); if (!${JSON.stringify(!!readFails)}) setTimeout(() => d.phonePerson(who, on), 150); }
+window.signOut = async () => { const go = await d.beforeSignOut(() => { window.asked = true; }); if (!go) return "kept"; d.phonePerson(null, null); location.href = "/login"; return "out"; };
+window.signIn = async (name) => { await fetch("/sign-in?who=" + name); d.phonePerson(name, null); location.href = "/calls"; };
 if (location.pathname !== "/login") {
   window.__eskewDialReady = true;
   addEventListener("eskew:dial", (e) => { dials.push(e.detail); $("who").textContent = "Call " + (e.detail.name || "") + " " + e.detail.number + "?"; $("confirm").style.display = "flex"; });
@@ -51,7 +55,7 @@ $("answer").onclick = () => { $("what").textContent = "On a call"; $("answer").s
 $("end").onclick = () => { $("ring").style.display = "none"; removeEventListener("beforeunload", guard); clearInterval(beat); osc && osc.stop(); d && d.callEnded(); d && d.setCallActive(false); };
 </script>`;
 
-const CASES = (path) => `<!doctype html><html><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Cases</title>
+const CASES = (path, slowPicture) => `<!doctype html><html><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Cases</title>
 <style>
 :root{--paper:#f6f6f6;--line:#e3e3e3;--ink:#241f1b;--soft:#4d453e;--brick:#771605}
 *{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:14px -apple-system,"Segoe UI",sans-serif}
@@ -69,7 +73,7 @@ textarea{width:100%;height:110px;border:1px solid #8a8a8a;border-radius:8px;padd
 <div class=body><div class=top><input id=search placeholder="Search clients, cases, dates"><b>New lead</b></div>
 <section><h2 id=title></h2><div class=card><p><b>Pat Sample</b><br>Test case, made up for this check</p>
 <div class=links><a id=call href="eskewphone://dial?number=3175550100&name=Pat+Sample">Call</a><a id=badcall href="eskewphone://dial?number=911">911 link</a><a id=tel911 href="tel:911">tel 911</a><a id=openphone href="eskewphone://open">Open phone app</a><a id=webphone target=eskew-phone href="https://eskewphone.info/calls?dial=3175550100">Web phone</a><a id=second target=_blank href="/matters/TEST-9">New window</a><a id=file href="/file.csv" download>Download</a><a id=attach href="/file.csv">Attachment</a><a id=outside target=_blank href="https://example.com/court">Court site</a><a id=leave href="/billing" data-hard>Full page link</a><button onclick="print()">Print</button><input type=file id=up></div></div>
-<div class=card><b>Note</b><p><textarea id=note placeholder="Type a note" spellcheck=true></textarea></p></div></section></div>
+${slowPicture ? "<img src=/never.png width=10 height=10>" : ""}<div class=card><b>Note</b><p><textarea id=note placeholder="Type a note" spellcheck=true></textarea></p></div></section></div>
 <script>
 window.born = Math.random().toString(36).slice(2);
 const show = () => { document.getElementById("title").textContent = location.pathname; document.querySelectorAll("aside a").forEach((a) => a.classList.toggle("on", a.getAttribute("href") === location.pathname)); };
@@ -82,19 +86,24 @@ addEventListener("beforeunload", (e) => { if (note.value) { e.preventDefault(); 
 /** `state` steers the sites while a test runs. */
 exports.start = async (cert, state) => {
   const listen = (handler) => new Promise((r) => { const s = https.createServer(cert, handler); s.listen(0, "127.0.0.1", () => r(s)); });
-  const html = (res, body) => { res.writeHead(200, { "content-type": "text/html" }); res.end(body); };
+  const html = (res, body) => { res.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" }); res.end(body); };
   const phone = await listen((req, res) => {
+    if (req.url.startsWith("/sign-in")) { state.who = new URL(req.url, "https://x").searchParams.get("who"); return res.writeHead(204).end(); }
     state.phoneLoads.push(req.url);
     if (state.phoneDown) return req.socket.destroy();
-    html(res, PHONE(req.url, state.on));
+    const answer = () => html(res, PHONE(req.url, state));
+    if (state.phoneSlow) state.phoneSlow.push(answer); else answer();
   });
   const cases = await listen((req, res) => {
     if (state.casesDown) return req.socket.destroy();
     if (state.casesSlow) return; // never answers
     if (req.url === "/file.csv") { res.writeHead(200, { "content-type": "text/csv", "content-disposition": 'attachment; filename="one-window-test.csv"' }); return res.end("made,up\n1,2\n"); }
+    if (req.url === "/never.png") return; // a picture that never comes
     if (req.url === "/favicon.ico") return res.writeHead(404).end();
     state.casesLoads.push(req.url);
-    html(res, CASES(req.url));
+    // The first visit without one gets a new case login: a number, so a test can tell them apart.
+    if (!/caselogin=/.test(req.headers.cookie || "")) res.setHeader("set-cookie", `caselogin=${++state.caseLogins}; path=/; max-age=9999`);
+    html(res, CASES(req.url, state.slowPicture));
   });
   return { phonePort: phone.address().port, casesPort: cases.address().port, stop: () => [phone, cases].forEach((s) => { s.closeAllConnections(); s.close(); }) };
 };

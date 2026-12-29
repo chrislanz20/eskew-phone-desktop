@@ -10,9 +10,19 @@ let n = 0;
 const eq = (a, b, m) => { assert.deepStrictEqual(a, b, m); n++; };
 const phone = "https://eskewphone.info", cases = "https://eskew-os.vercel.app";
 
-// The switch: only a real true or false.
-for (const v of ["true", 1, null, undefined, {}, "false", 0]) eq(r.parseSwitch(v), null, `switch ignores ${v}`);
-eq([r.parseSwitch(true), r.parseSwitch(false)], [true, false], "switch");
+// Whose cases (every order of events: scripts/check-orders.js).
+const o = require("../dist/case-rules.js");
+eq(o.parseOwner(null), o.NOBODY, "no file: today's app");
+for (const odd of [{ on: true }, { who: 5, out: false, wipe: false, win: true }, { who: "a", win: "yes" }, []]) {
+  const s = o.ownerAtStart(o.parseOwner(odd));
+  eq([s.who, s.win, s.wipe, o.caseView(s)], [null, false, true, "none"], "an odd file: nobody's, and the login is cleared");
+}
+eq(o.ownerHears(o.NOBODY, "a", null), o.NOBODY, "somebody without the switch: nothing is written or cleared");
+eq(o.ownerHears(o.NOBODY, "a", false), o.NOBODY);
+// A page that is on the screen stays; the message only when nothing came up.
+const up = o.arrived();
+eq([o.whenSlow(o.opened(o.NO_PAGE), true), o.whenSlow(o.opened(up), false), o.whenSlow(up, false), o.whenSlow(up, true)], ["message", "stop", "nothing", "message"]);
+eq([o.whenTyping(up), o.whenTyping(o.opened(up)), o.whenTyping(o.opened(o.NO_PAGE))], ["nothing", "stop", "nothing"]);
 
 // Where things sit, at every width a window can have. The phone page always has
 // a real size, and nothing is ever left uncovered.

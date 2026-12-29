@@ -41,6 +41,20 @@ window.addEventListener("click", (e) => {
   ipcRenderer.send("cases:call-link", link.href);
 });
 
+// Somebody starts typing. If the app is just then opening another page here, it
+// stops, so the words are not lost under it.
+window.addEventListener(
+  "beforeinput",
+  (e) => {
+    const el = e.target as HTMLElement | null;
+    if (!e.isTrusted || !el) return;
+    if (el.isContentEditable || el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !/^(search|password)$/.test((el as HTMLInputElement).type))) {
+      ipcRenderer.send("cases:typing");
+    }
+  },
+  true
+);
+
 ipcRenderer.on("cases:calls-to-file", () => {
   const item = document.querySelector<HTMLAnchorElement>(PHONE_ITEM);
   if (!item) {

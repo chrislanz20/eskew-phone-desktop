@@ -1,27 +1,51 @@
-// The person's "cases and phone in one window" switch, remembered on this
-// computer so the app opens the right way before the phone site has loaded.
-// Missing, unreadable or odd = OFF: today's app.
+// Who the case side of this computer belongs to, remembered so the app opens the
+// right way before the phone site has loaded. No file = nobody: today's app.
+// The rules are in case-rules.ts.
 
-import { app } from "electron";
+import { app, session } from "electron";
 import * as fs from "fs";
 import * as path from "path";
+import { NOBODY, parseOwner, type Owner } from "./case-rules";
+
+export const CASES_PARTITION = "persist:eskewos";
 
 const file = (): string => path.join(app.getPath("userData"), "one-window.json");
 
-export function readSavedSwitch(): boolean {
+export function readOwner(): Owner {
+  let text: string;
   try {
-    return (JSON.parse(fs.readFileSync(file(), "utf8")) as { on?: unknown }).on === true;
+    text = fs.readFileSync(file(), "utf8");
+  } catch {
+    return NOBODY;
+  }
+  try {
+    return parseOwner(JSON.parse(text));
+  } catch {
+    return { ...NOBODY, wipe: true };
+  }
+}
+
+/** false = it could not be written. */
+export function saveOwner(o: Owner): boolean {
+  try {
+    if (o.who === null && !o.wipe && !o.win) fs.rmSync(file(), { force: true });
+    else {
+      fs.writeFileSync(file() + ".new", JSON.stringify(o));
+      fs.renameSync(file() + ".new", file());
+    }
+    return true;
   } catch {
     return false;
   }
 }
 
-export function saveSwitch(on: boolean): void {
-  if (on === readSavedSwitch()) return;
-  try {
-    if (on) fs.writeFileSync(file(), JSON.stringify({ on: true }));
-    else fs.rmSync(file(), { force: true });
-  } catch {
-    /* it is asked again on the next profile read */
-  }
+/** Sign the case site out on this computer: cookies, saved data, saved pages. */
+export async function clearCaseLogin(): Promise<void> {
+  const ses = session.fromPartition(CASES_PARTITION);
+  // The pages were closed a moment ago; nothing of theirs may still be arriving.
+  await new Promise((r) => setTimeout(r, 200));
+  await ses.closeAllConnections();
+  await ses.clearStorageData();
+  await ses.clearCache();
+  await ses.clearAuthCache();
 }
