@@ -119,6 +119,11 @@ class App {
     else for (const c of text) { await this.main(`(() => { const w = E.webContents.getFocusedWebContents(); if (w) w.sendInputEvent({ type: "char", keyCode: ${JSON.stringify(c)} }); })()`); await sleep(8); }
     await sleep(200);
   }
+  /** Words for a page, not a check of the keyboard: works even if Windows keeps another program in front. */
+  async write(site, text) {
+    for (const c of text) await this.main(`page(${JSON.stringify({ phone: "https://eskewphone.info", cases: "https://eskew-os.vercel.app" }[site])}).sendInputEvent({ type: "char", keyCode: ${JSON.stringify(c)} })`);
+    await sleep(200);
+  }
   bounds() { return this.main(`(() => { const w = main_(); return { content: w.getContentSize(), views: w.contentView.children.map((v) => v.getBounds()) }; })()`); }
   size(w, h) { return this.main(`main_().setContentSize(${w}, ${h})`).then(() => sleep(400)); }
   bar() { return this.in("bar", `({ cls: document.body.className, phone: document.body.dataset.phone, words: document.body.classList.contains("notice") ? document.getElementById("words").textContent : null })`); }
@@ -428,7 +433,7 @@ const tests = {
     } else if (WIN) await second("eskewphone://dial?number=3175550188&name=Robin");
     else await a.main(`E.app.emit("open-url", { preventDefault() {} }, "eskewphone://dial?number=3175550188&name=Robin")`);
     ok("a Call link from outside comes to the running app's phone", await until(async () => (await a.in("phone", "dials.length")) > before, 6000));
-    ok("and brings the window up with the phone open", await until(async () => (await a.main("main_().isMinimized()")) === false && (await a.bounds()).views[1].x === (await a.bounds()).content[0] - 400, 3000));
+    ok("and brings the window up with the phone open", await until(async () => (await a.main("main_().isMinimized()")) === false && (await a.bounds()).views[1].x === (await a.bounds()).content[0] - 400, 3000), JSON.stringify(await a.bounds()));
     await a.in("phone", "document.getElementById('confirm').style.display='none'");
   },
 
@@ -436,7 +441,8 @@ const tests = {
     const a = this.a;
     await a.front();
     await a.in("cases", "note.value = ''");
-    await a.click("cases", "#note"); await a.type("anas note");
+    await a.click("cases", "#note"); await a.write("cases", "anas note");
+    ok("the note is typed", (await a.in("cases", "note.value")) === "anas note");
     const born = await a.in("cases", "born"), login = await a.in("cases", "document.cookie");
     a.in("phone", "window.said = null; signOut().then((s) => { window.said = s; })").catch(() => {});
     ok("Sign out asks first when a case note isn't saved", await until(async () => /isn't saved/.test((await a.bar()).words || "")) && (await a.in("phone", "asked")) === true);
@@ -506,10 +512,10 @@ const tests = {
     await a.click("bar", '[data-id="reload"]');
     await until(async () => (await a.in("cases", "born")) !== born);
     const now = await a.in("cases", "born");
-    await a.click("cases", "#note"); await a.type("typed while it loads");
+    await a.click("cases", "#note"); await a.write("cases", "typed while it loads");
     ok("the page is really still loading", await a.main(`page("https://eskew-os.vercel.app").isLoading()`));
     await sleep(27000);
-    ok("27 seconds later it is the same page with the same words", (await a.in("cases", "born")) === now && (await a.in("cases", "note.value")) === "typed while it loads");
+    ok("27 seconds later it is the same page with the same words", (await a.in("cases", "born").catch(() => "gone")) === now && (await a.in("cases", "note.value")) === "typed while it loads");
     ok("and the app knows those words aren't saved, still loading or not", await (async () => {
       const asks = async () => { a.in("phone", "window.said = null; signOut().then((s) => { window.said = s; })").catch(() => {}); const yes = await until(async () => /isn't saved/.test((await a.bar()).words || ""), 4000); if (yes) { await a.click("bar", "#no"); await sleep(300); } return !!yes; };
       const loading = await asks();
@@ -523,11 +529,12 @@ const tests = {
     const stay = await a.in("cases", "born");
     state.casesSlow = true;
     await a.click("bar", '[data-id="reload"]'); await sleep(300);
-    await a.click("cases", "#note"); await a.type("still here");
+    await a.click("cases", "#note"); await a.write("cases", "still here");
     state.casesSlow = false;
     await sleep(1000);
     ok("typing stops a page that was about to replace this one", (await a.in("cases", "born")) === stay && (await a.in("cases", "note.value")) === "still here" && /stays open/.test((await a.bar()).words || ""), (await a.bar()).words);
     await a.in("cases", "note.value = ''");
+    await until(async () => !(await a.bar()).words, 12000); // that line leaves by itself
   },
 
   async "closing and updating ask first"() {
@@ -575,6 +582,7 @@ const tests = {
     await a.main("main_().restore()"); await a.in("cases", "note.value = ''"); await a.main("main_().minimize()");
     ok("then the app is today's app again", await until(() => a.main(`pages().length === 1 && main_().webContents.getURL().startsWith("https://eskewphone.info")`), 15000));
     ok("and it did not quit", !a.gone);
+    await sleep(1500); // the new phone page has said its own "off" first
     state.on = true;
     await a.in("phone", "eskewDesktop.phonePerson('ana', true)");
     ok("on again, without a new version", await until(async () => (await a.main("main_().contentView.children.length")) === 2 && (await a.in("cases", "!!born")), 15000));

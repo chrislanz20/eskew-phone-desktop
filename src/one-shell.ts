@@ -114,6 +114,7 @@ export class OneShell {
 
     win.loadFile(path.join(ASSETS, "shell.html")).catch(() => log.error("[one] the top bar did not load"));
     win.on("resize", () => this.place());
+    win.on("restore", () => this.place());
     win.on("focus", () => this.focusLast());
     // Mouse back/forward buttons (Windows) move the case, like a browser.
     win.on("app-command", (_e, cmd) => {
@@ -192,6 +193,8 @@ export class OneShell {
     if (this.win.isDestroyed()) return;
     if (this.slideTimer) clearInterval(this.slideTimer);
     this.slideTimer = null;
+    // Minimized, Windows says the window is a few dots big. "restore" places it.
+    if (this.win.isMinimized()) return this.push();
     const [w, h] = this.win.getContentSize();
     const at = layout(w, h, this.panelNow());
     this.cases?.setBounds(at.cases);

@@ -450,10 +450,12 @@ const waitingCall = new CallWaiting<DialRequest>(offerInPlace, () => {
   one?.tell("The phone wasn't ready, so that call didn't start. Press Call again.", "OK", undefined, 60000);
 });
 let callTimer: NodeJS.Timeout | null = null;
+/** Another phone page is on its way in: a number given to this one would go with it. */
+let phoneLeaving = false;
 
 function offerInPanel(req: DialRequest): void {
-  one?.setPanel(one.isWide() ? "wide" : "open", { focus: true });
   bringToFront();
+  one?.setPanel(one.isWide() ? "wide" : "open", { focus: true });
   void waitingCall.press(req);
   if (callTimer) return;
   callTimer = setInterval(() => {
@@ -467,7 +469,7 @@ function offerInPanel(req: DialRequest): void {
 /** true = the phone page has the number and is showing its own "Call ...?". */
 async function offerInPlace(req: DialRequest, id: number): Promise<boolean> {
   const page = one && !one.win.isDestroyed() ? one.phone.webContents : null;
-  if (!page || isShowingErrorPage || page.isDestroyed() || page.isCrashed()) return false;
+  if (!page || phoneLeaving || isShowingErrorPage || page.isDestroyed() || page.isCrashed()) return false;
   if (page.mainFrame.origin !== APP_URL) return false;
   // `id`: asked twice about the same press (a slow answer), the page shows it once.
   const detail = { number: req.number, ...(req.name ? { name: req.name } : {}), autoCall: true };
@@ -655,6 +657,15 @@ function createMainWindow(
       z-index: 9999;
     }
   `;
+  phoneLeaving = false;
+  page.on("did-start-navigation", (d) => {
+    if (d.isMainFrame && !d.isSameDocument) phoneLeaving = true;
+  });
+  const stays = (): void => {
+    phoneLeaving = false;
+  };
+  page.on("did-navigate", stays);
+  page.on("did-stop-loading", stays);
   page.on("did-finish-load", () => {
     log.info(`[main] did-finish-load: ${stripQuery(page.getURL())}`);
     clearLoadHangTimer();
