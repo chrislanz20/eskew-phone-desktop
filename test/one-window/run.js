@@ -102,7 +102,9 @@ class App {
     this.main("E.app.quit()").catch(() => {});
     await sleep(1200);
     this.ws.close();
-    return Promise.race([this.exited, sleep(8000).then(() => "still open")]);
+    const how = await Promise.race([this.exited, sleep(8000).then(() => "still open")]);
+    await this.stop(); // one that stayed to ask something would lie over the next one's pictures
+    return how;
   }
   main(expression) {
     return new Promise((resolve, reject) => {
@@ -978,7 +980,7 @@ for (const when of ["idle", "in a call", "with a question open", "while Sign out
         const back = !!(await crash(12000));
         ok("in a call: the bar comes back and shows the call", back && (await bar()).phone === "call");
         ok("in a call: the sound never stops and no page loads again", (await heard()) && (await same()));
-        await a.shot("24-bar-back-in-a-call");
+        await a.front(); await a.shot("24-bar-back-in-a-call");
       }
       if (when === "with a question open") {
         await a.in("phone", "ring(true)"); await sleep(300); await a.click("phone", "#answer");
@@ -1061,7 +1063,7 @@ tests["a yes is only for what they were shown"] = async function () {
   await add("typed while it asks");
   await a.click("phone", "#end"); await sleep(400);
   if (!(await again(typedOnly, "quit in a call, words typed while it asks, the call ends, Close anyway: it asks about the words", async () => (await note()) === "typed while it asks"))) return void (await a.stop());
-  await a.shot("25-asked-about-the-new-words");
+  await a.front(); await a.shot("25-asked-about-the-new-words");
   await a.click("phone", "#text"); await a.write("phone", "hello");
   if (!(await again(typedOnly, "and words typed in the phone meanwhile: the same", async () => (await a.in("phone", "text.value")) === "hello"))) return void (await a.stop());
   a.click("bar", "#yes").catch(() => {});
