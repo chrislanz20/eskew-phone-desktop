@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest]
+        os: [macos-latest, macos-15, macos-14] # GitHub had no free Mac for the first, twice
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     defaults: { run: { shell: bash } }
