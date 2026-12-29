@@ -23,7 +23,7 @@ import {
 import * as fs from "fs";
 import * as path from "path";
 import { openInChrome } from "./chrome";
-import { agree, arrived, Leaving, NO_PAGE, opened, settled, shortcutFor, whenSlow, whenTyping, type CasePage, type Loss } from "./case-rules";
+import { arrived, coverCheckAct, NO_PAGE, opened, settled, shortcutFor, whenSlow, type CasePage } from "./case-rules";
 import { type DialRequest } from "./dial-link";
 import { attachContextMenu } from "./edit-menu";
 import { log } from "./logger";
@@ -42,10 +42,12 @@ import {
   type Panel,
 } from "./one-window";
 import { CASES_PARTITION } from "./one-switch";
-import { isEmptyPage, unsavedTyping, watchTyping } from "./page-watch";
+import { isEmptyPage, unsaved } from "./page-watch";
 
 const ASSETS = path.join(__dirname, "..", "assets");
 const CASES_MESSAGE = path.join(ASSETS, "cases-message.html");
+const COVER = path.join(ASSETS, "cover.html");
+export const TYPING_PRELOAD = path.join(__dirname, "typing-preload.js");
 const RETRY_LINK = "eskewapp://retry";
 const PAPER = "#f6f6f6"; // the case site's own page colour
 const LOAD_TIMEOUT_MS = 25000;
@@ -58,10 +60,8 @@ export type PhoneStatus = "ok" | "ringing" | "call" | "signin" | "offline";
 
 export interface ShellDeps {
   isCallActive(): boolean;
-  /** The call that is up now, by its number. */
-  callNow(): number | null;
-  /** Somebody types or presses on a page. */
-  used(): void;
+  /** The app was told to close, and stays open after all. */
+  stay(): void;
   /** The app is closing for good, and the person has already been asked. */
   closing(): boolean;
   /** Offer a number through the phone site's own confirm. */
@@ -74,6 +74,37 @@ export interface ShellDeps {
 
 /** `n` is its own number: a press counts only for the one it was made on. */
 type Notice = { n: number; text: string; yes?: string; no?: string; tone: "ask" | "info"; done: (yes: boolean | null) => void };
+
+/** A page somebody can type on: the phone, Cases, or a second Cases window. */
+interface Page {
+  readonly wc: WebContents;
+  readonly host: Electron.View;
+  readonly area: () => Electron.Rectangle;
+  /** Made when it is first needed. */
+  cover: WebContentsView | null;
+  /** Why it is covered now: an Ending, or "load" while another page is on its way. */
+  readonly why: Set<unknown>;
+  /** Somebody used it since the last question. */
+  used: boolean;
+  /** The address on its way to it. */
+  next: string;
+  /** The person said yes: it may go without asking again. */
+  mayGo: boolean;
+  /** Where the person just sent it, to finish the trip after a yes. */
+  trip: { go: () => void; at: number };
+}
+
+/** One at a time: quit, restart or reset ("end"), sign out ("out"), one case page ("leave"). */
+interface Going {
+  readonly kind: "end" | "out" | "leave";
+  readonly page?: Page;
+  readonly pages: () => Page[];
+  readonly words: string;
+  readonly ask: (typed: boolean, silent: boolean, callActive: boolean) => Promise<boolean | null>;
+  readonly last?: () => Promise<void>;
+  /** Yes to everything: the pages stay covered until they are gone. */
+  done?: boolean;
+}
 
 export class OneShell {
   readonly phone: WebContentsView;
@@ -103,23 +134,14 @@ export class OneShell {
   private updateReady: Notice | null = null;
   private notices = 0;
   private buttonsColor = PAPER;
-  /** The main case page's own; every second window has one of its own. */
-  private leaving = new Leaving();
-  /** The question asked for Sign out, and a count that ends one still being looked into. */
-  private signOutAsk: Notice | null = null;
-  private signOuts = 0;
-  /** The same for the question asked before the app ends. */
-  private closeAsk: Notice | null = null;
-  private closes = 0;
-  private closing = 0;
+  private going: Going | null = null;
   private boxOpen = false;
+  private readonly phonePage: Page;
+  private casesPage: Page | null = null;
   /** Somebody has used the phone page while it had the window to itself. */
   private phoneUsed = false;
-  /** The last plain link pressed on the case page. */
-  private clicked = { url: "", at: 0 };
   private lastOpened = { url: "", at: 0 };
-  /** The second case windows, each with its own warning. */
-  private readonly caseWindows = new Map<BrowserWindow, Leaving>();
+  private readonly caseWindows = new Map<BrowserWindow, Page>();
 
   constructor(readonly win: BrowserWindow, private readonly deps: ShellDeps) {
     this.phone = new WebContentsView({
@@ -134,6 +156,7 @@ export class OneShell {
     });
     this.phone.setBackgroundColor("#171b22"); // the phone site's own dark: no white on open
     win.contentView.addChildView(this.phone);
+    this.phonePage = this.pageIn(this.phone, win);
     this.setUpPhone();
 
     const bar = win.webContents;
@@ -146,11 +169,7 @@ export class OneShell {
     win.on("resize", () => this.place());
     win.on("restore", () => this.place());
     win.on("focus", () => this.focusLast());
-    // Mouse back/forward buttons (Windows) move the case, like a browser.
-    win.on("app-command", (_e, cmd) => {
-      if (cmd === "browser-backward") this.goBack();
-      if (cmd === "browser-forward") this.goForward();
-    });
+    this.mouseButtons(win);
     this.place();
   }
 
@@ -173,7 +192,7 @@ export class OneShell {
     } else {
       this.lastFocused = "phone";
       // A question or a file name from a case is not for the next person.
-      this.answer(null);
+      this.stop();
       this.info = null;
       for (const n of this.savedNotes.splice(0)) n.close();
     }
@@ -187,8 +206,7 @@ export class OneShell {
     this.win.contentView.addChildView(this.cases, 0); // under the phone panel
     configureCasesSession(session.fromPartition(CASES_PARTITION), this);
     this.casesUrl = CASES_ORIGIN;
-    this.leaving = new Leaving();
-    this.setUpCases(this.cases.webContents);
+    this.setUpCases((this.casesPage = this.pageIn(this.cases, this.win)));
     this.loadCases(this.casesUrl);
   }
 
@@ -197,9 +215,10 @@ export class OneShell {
     const v = this.cases;
     if (!v) return;
     this.stopLoadTimer();
-    this.cases = null;
+    this.bare(this.casesPage!);
+    this.cases = this.casesPage = null;
     this.page = NO_PAGE;
-    this.clicked = this.lastOpened = { url: "", at: 0 };
+    this.lastOpened = { url: "", at: 0 };
     this.casesLoading = false;
     v.setVisible(false);
     if (!this.win.isDestroyed()) this.win.contentView.removeChildView(v);
@@ -285,13 +304,14 @@ export class OneShell {
   /** Put the keyboard back where the person had it. */
   private focusLast(): void {
     if (this.win.isDestroyed() || !this.win.isFocused()) return;
-    const wc = this.shortcutPage()?.wc;
+    const p = this.shortcutPage()?.page;
+    const wc = p?.why.size ? p.cover!.webContents : p?.wc;
     if (wc && !wc.isDestroyed() && !wc.isFocused()) wc.focus();
   }
 
   /** The page every shortcut and menu item is for: the one with the keyboard, in
       whichever window has it. null = no window of ours has it: nothing happens. */
-  private shortcutPage(): { is: "cases" | "phone" | "second"; wc: WebContents; leaving: Leaving | null } | null {
+  private shortcutPage(): { is: "cases" | "phone" | "second"; page: Page } | null {
     const w = this.win.isDestroyed() ? null : BrowserWindow.getFocusedWindow();
     const second = w ? this.caseWindows.get(w) : undefined;
     const is = shortcutFor({
@@ -300,13 +320,13 @@ export class OneShell {
       panelClosed: this.panel === "closed",
       last: this.lastFocused,
     });
-    if (is === "second") return { is, wc: w!.webContents, leaving: second! };
-    if (is === "cases") return { is, wc: this.cases!.webContents, leaving: this.leaving };
-    return is === "phone" ? { is, wc: this.phone.webContents, leaving: null } : null;
+    if (is === "second") return { is, page: second! };
+    if (is === "cases") return { is, page: this.casesPage! };
+    return is === "phone" ? { is, page: this.phonePage } : null;
   }
 
   active(): WebContents | null {
-    return this.shortcutPage()?.wc ?? null;
+    return this.shortcutPage()?.page.wc ?? null;
   }
 
   /** The one repair for a page that dies: it is opened again, and one that dies
@@ -325,19 +345,178 @@ export class OneShell {
   }
 
   /** A case page that stops answering is ended only if the person says so. */
-  private whenStuck(wc: WebContents, words: string, yes: string, end: () => void): void {
-    let mine: Notice | null = null;
-    wc.on("unresponsive", () => {
+  private whenStuck(p: Page, yes: string, end: () => void): void {
+    let mine: Going | null = null;
+    p.wc.on("unresponsive", () => {
       log.warn("[one] a case page is not answering");
-      if (!this.casesShown) return;
-      void this.askInBar(words, yes, "Wait").then((ok) => {
-        if (ok && !wc.isDestroyed()) end();
-      });
-      mine = this.ask;
+      if (!this.casesShown || this.going) return;
+      void this.leave(p, yes, end);
+      mine = this.going;
     });
-    wc.on("responsive", () => {
-      if (mine && this.ask === mine) this.answer(false);
+    p.wc.on("responsive", () => {
+      if (mine && this.going === mine) this.stop();
     });
+  }
+
+  // ---- Covers ---------------------------------------------------------------
+
+  private pageIn(on: WebContentsView | BrowserWindow, win: BrowserWindow): Page {
+    const own = on instanceof WebContentsView;
+    const p: Page = {
+      wc: on.webContents,
+      host: win.contentView,
+      area: own ? () => on.getBounds() : () => ({ x: 0, y: 0, width: on.getContentSize()[0], height: on.getContentSize()[1] }),
+      cover: null,
+      why: new Set(),
+      used: false,
+      next: "",
+      mayGo: false,
+      trip: { go: () => undefined, at: 0 },
+    };
+    const fit = (): void => p.cover?.setBounds(p.area());
+    if (own) on.on("bounds-changed", fit);
+    else on.on("resize", fit);
+    p.wc.on("input-event", (_e, input) => {
+      if (!["mouseDown", "rawKeyDown", "keyDown", "char", "touchStart"].includes(input.type)) return;
+      p.used = true;
+      if (p === this.phonePage && !this.casesShown) this.phoneUsed = true;
+    });
+    // Neither the keyboard nor a page that takes it for itself gets past a cover.
+    p.wc.on("focus", () => p.why.size && p.cover!.webContents.focus());
+    p.wc.on("before-input-event", (e) => p.why.size && e.preventDefault());
+
+    // While another page is on its way nobody can type on the one it replaces.
+    p.wc.on("did-start-navigation", (e) => {
+      if (!e.isMainFrame || e.isSameDocument) return;
+      p.next = e.url;
+      if (isCasesUrl(p.wc.mainFrame.url)) this.cover(p, "load", "Loading...");
+    });
+    const settle = (): void => {
+      p.mayGo = false;
+      this.uncover(p, "load");
+    };
+    p.wc.on("did-navigate", () => {
+      settle();
+      if (this.going?.page === p) this.stop(); // the page that was asked about is gone
+    });
+    p.wc.on("did-stop-loading", () => p.wc.isLoadingMainFrame() || settle());
+    p.wc.on("did-navigate-in-page", () => p.wc.isLoadingMainFrame() || settle());
+    p.wc.on("did-fail-load", (_e, _code, _desc, url, main) => main && url === p.next && settle());
+    return p;
+  }
+
+  /** From this moment no key and no click reaches the page. After 5 seconds the cover
+      has a "Go back" button (assets/cover.html). */
+  private cover(p: Page, why: unknown, words: string): void {
+    if (p.wc.isDestroyed()) return;
+    p.why.add(why);
+    if (p.why.size > 1) return;
+    if (!p.cover) {
+      p.cover = new WebContentsView({ webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(__dirname, "shell-preload.js") } });
+      p.cover.setBackgroundColor("#00000000");
+      const its = p.cover.webContents;
+      its.on("render-process-gone", () => this.goBackFrom(its));
+      p.host.addChildView(p.cover, p === this.casesPage ? 1 : undefined); // Cases' own lies under the phone panel
+    }
+    const wc = p.cover.webContents;
+    p.cover.setBounds(p.area());
+    p.cover.setVisible(true);
+    if (p.wc.isFocused()) wc.focus();
+    wc.loadFile(COVER, { search: words }).catch(() => undefined);
+  }
+
+  private uncover(p: Page, why: unknown): void {
+    if (!p.why.delete(why) || p.why.size || !p.cover || p.wc.isDestroyed()) return;
+    const hadKeys = p.cover.webContents.isFocused();
+    p.cover.setVisible(false);
+    if (hadKeys) p.wc.focus();
+  }
+
+  private bare(p: Page): void {
+    p.why.clear();
+    if (!p.cover) return;
+    if (!this.win.isDestroyed()) p.host.removeChildView(p.cover);
+    p.cover.webContents.close();
+    p.cover = null;
+  }
+
+  private allPages(): Page[] {
+    return [this.phonePage, ...(this.casesPage ? [this.casesPage] : []), ...this.caseWindows.values()].filter((p) => !p.wc.isDestroyed());
+  }
+
+  /** Those kept out of sight for somebody who signed out are not this person's to answer for. */
+  private casePages(): Page[] {
+    return this.casesShown ? this.allPages().slice(1) : [];
+  }
+
+  isCover(wc: WebContents): boolean {
+    return this.allPages().some((p) => p.cover?.webContents === wc);
+  }
+
+  /** "Go back" on a cover: whatever covered it is off, and the page stays. */
+  goBackFrom(cover: WebContents): void {
+    const p = this.allPages().find((x) => x.cover?.webContents === cover);
+    if (!p) return;
+    this.stop();
+    if (!p.why.has("load")) return;
+    if (p === this.casesPage) this.stayOnPage();
+    else p.wc.stop();
+    this.uncover(p, "load");
+  }
+
+  /** The way every page ends: case-rules.ts coverCheckAct. true = end them now, in the
+      same breath. The newest one wins: the one before it is off. */
+  private async go(g: Going): Promise<boolean | null> {
+    this.stop();
+    this.going = g;
+    const ok = await coverCheckAct<Page>({
+      pages: g.pages,
+      calling: () => (g.kind === "end" && this.deps.isCallActive() ? this.phonePage : null),
+      cover: (p) => this.cover(p, g, g.words),
+      uncover: () => {
+        for (const p of this.allPages()) {
+          this.uncover(p, g);
+          p.used = false;
+        }
+      },
+      unsaved: (p) => unsaved(p.wc, p !== this.phonePage),
+      used: (p) => p.used,
+      ask: (f) => g.ask(f.typed, f.silent, f.callActive),
+      over: () => this.going !== g,
+      last: g.last,
+    });
+    if (this.going !== g) return null;
+    if (ok) g.done = true;
+    else this.stop();
+    return ok;
+  }
+
+  /** Whatever was about to end stays: its question goes and its covers come off. */
+  stop(): void {
+    const g = this.going;
+    if (!g) return;
+    this.going = null;
+    this.answer(null);
+    for (const p of this.allPages()) this.uncover(p, g);
+    if (g.kind === "end" && g.done) this.deps.stay();
+  }
+
+  /** One page is closed or replaced: `act` does it. */
+  private async leave(p: Page, yes: string, act: () => void): Promise<void> {
+    const where = p === this.casesPage ? "Cases" : p === this.phonePage ? "Phone" : "The second Cases window";
+    const g: Going = {
+      kind: "leave",
+      page: p,
+      pages: () => [p],
+      words: "Loading...",
+      ask: (_typed, silent) => this.askInBar(silent ? `${where} isn't answering. Something typed there may not be saved.` : `${where} has typing that isn't saved.`, yes, "Keep it"),
+    };
+    if ((await this.go(g)) !== true) return;
+    p.mayGo = true;
+    p.next = "";
+    this.cover(p, "load", g.words); // until the next page is there
+    this.stop();
+    act();
   }
 
   // ---- Calls --------------------------------------------------------------
@@ -367,13 +546,8 @@ export class OneShell {
 
   private setUpPhone(): void {
     const wc = this.phone.webContents;
-    watchTyping(wc);
-    this.noticeUse(wc);
     attachContextMenu(this.win, wc);
     wc.on("focus", () => (this.lastFocused = "phone"));
-    wc.on("input-event", (_e, input) => {
-      if (!this.casesShown && ["mouseDown", "rawKeyDown", "keyDown", "char", "touchStart"].includes(input.type)) this.phoneUsed = true;
-    });
     wc.setWindowOpenHandler(({ url }) => {
       this.followFromPhone(url);
       return { action: "deny" };
@@ -444,9 +618,8 @@ export class OneShell {
     this.lastOpened = { url, at: now };
     if (this.panel === "wide") this.setPanel("open");
     if (wc.getURL() !== url) {
-      if (!(await this.okToLeaveCase("Open the other case? Typing here isn't saved.", "Open it"))) return;
+      await this.leave(this.casesPage!, "Open the other case", () => this.loadCases(url));
       if (wc !== this.cases?.webContents || !this.casesShown) return;
-      this.loadCases(url);
     }
     this.lastFocused = "cases";
     this.focusLast();
@@ -454,9 +627,10 @@ export class OneShell {
 
   // ---- The case site ------------------------------------------------------
 
-  private setUpCases(wc: WebContents): void {
+  private setUpCases(p: Page): void {
+    const wc = p.wc;
     wc.on("focus", () => (this.lastFocused = "cases"));
-    this.applyCaseRules(wc, this.win, this.leaving);
+    this.applyCaseRules(p, this.win);
 
     wc.on("did-start-loading", () => this.setLoading(true));
     wc.on("did-stop-loading", () => {
@@ -473,7 +647,6 @@ export class OneShell {
     wc.on("did-navigate-in-page", (_e, url, main) => main && this.sawCaseUrl(url));
     wc.on("did-fail-load", (_e, code, desc, url, main) => {
       if (wc !== this.cases?.webContents) return;
-      if (main) this.leaving.reset();
       if (code === -3 || !main || this.showingMessage || !isCasesUrl(url)) return;
       log.error(`[one] cases did-fail-load ${code} ${desc}`);
       this.casesUrl = url;
@@ -490,19 +663,12 @@ export class OneShell {
       this.page = NO_PAGE;
       this.showCasesMessage("stopped");
     });
-    this.whenStuck(wc, "Cases stopped answering.", "Reload Cases", () => wc.forcefullyCrashRenderer());
-  }
-
-  private noticeUse(wc: WebContents): void {
-    wc.on("input-event", (_e, input) => {
-      if (["mouseDown", "rawKeyDown", "keyDown", "char", "touchStart"].includes(input.type)) this.deps.used();
-    });
+    this.whenStuck(p, "Reload Cases", () => wc.forcefullyCrashRenderer());
   }
 
   /** The rules every case page gets, in the main window or a second one. */
-  private applyCaseRules(wc: WebContents, owner: BrowserWindow, leaving: Leaving): void {
-    watchTyping(wc);
-    this.noticeUse(wc);
+  private applyCaseRules(p: Page, owner: BrowserWindow): void {
+    const wc = p.wc;
     attachContextMenu(owner, wc);
     wc.setUserAgent(`${wc.getUserAgent()} EskewPhoneDesktop/${app.getVersion()}`);
 
@@ -529,8 +695,6 @@ export class OneShell {
       return { action: "deny" };
     });
 
-    let loads = 0;
-    wc.on("did-navigate", () => loads++);
     let startedAt = "";
     wc.on("will-navigate", (e) => {
       if (this.showingMessage && e.url.startsWith(RETRY_LINK)) {
@@ -540,8 +704,6 @@ export class OneShell {
       }
       if (isCasesUrl(e.url)) {
         startedAt = e.url;
-        const next = e.url;
-        leaving.going(() => (owner === this.win ? this.loadCases(next) : void wc.loadURL(next).catch(() => undefined)));
         return;
       }
       e.preventDefault();
@@ -553,61 +715,40 @@ export class OneShell {
       this.followFromCases(redirectTarget(startedAt, e.url), true);
     });
 
-    // The page would lose something typed. Electron refuses the move without a
-    // word; ask instead, without a box that could sit on top of a ringing call.
+    // The page itself asks before it goes. Electron refuses the move without a word;
+    // ask instead, without a box that could sit on top of a ringing call.
     wc.on("will-prevent-unload", (e) => {
-      if (leaving.mayGo || this.deps.closing()) {
-        e.preventDefault();
-        return;
-      }
-      const trip = leaving.take();
-      const asks = loads;
-      const mayLeave = (words: string, yes: string, no: string): Promise<boolean | null> =>
-        agree(
-          async () => {
-            const typed = await unsavedTyping(wc, true);
-            // The page that asked is gone: there is nothing left to answer.
-            return wc.isDestroyed() || asks !== loads ? null : { call: null, words: [...typed, "the page asked"] };
-          },
-          () => this.askInBar(words, yes, no)
-        );
-      if (wc !== this.cases?.webContents) {
-        const words = "The second Cases window has typing that isn't saved.";
-        void mayLeave(words, trip ? "Leave it" : "Close it", "Keep it").then((yes) => {
-          if (!yes || owner.isDestroyed()) return;
-          if (!trip) return owner.destroy();
-          leaving.allow();
-          trip();
-        });
-        return;
-      }
-      const asked = Date.now();
-      void mayLeave("Leave this page? Typing here isn't saved.", "Leave", "Stay").then((yes) => {
-        if (!yes || wc.isDestroyed()) return;
-        leaving.allow();
-        if (trip) trip();
-        else this.loadCases(Math.abs(asked - this.clicked.at) < 2000 ? this.clicked.url : this.casesUrl);
-      });
+      if (p.mayGo || this.deps.closing()) return e.preventDefault();
+      const own = (): void => (p === this.casesPage ? this.loadCases(this.casesUrl) : owner.destroy());
+      void this.leave(p, "Leave", Date.now() - p.trip.at < 2000 ? p.trip.go : own);
     });
 
     wc.on("did-create-window", (child) => {
-      const its = new Leaving();
+      const its = this.pageIn(child, child);
       this.caseWindows.set(child, its);
-      child.on("app-command", (_e, cmd) => {
-        if (cmd === "browser-backward") this.goBack();
-        if (cmd === "browser-forward") this.goForward();
-      });
-      child.on("close", () => its.closing());
-      child.webContents.on("did-navigate", () => its.reset());
-      child.webContents.on("did-fail-load", (_ev, _code, _desc, _url, main) => main && its.reset());
-      child.on("closed", () => this.caseWindows.delete(child));
-      const page = child.webContents;
-      this.mend(page, "second case", () => page.reload(), () => {
+      const g = this.going;
+      if (g && g.kind !== "leave" && this.casesPage?.why.has(g)) this.cover(its, g, g.words); // it came while all are covered
+      this.mouseButtons(child);
+      child.on("focus", () => this.focusLast());
+      const close = (): void => {
         if (!child.isDestroyed()) child.destroy();
+      };
+      child.on("close", (e) => {
+        if (this.deps.closing()) return;
+        e.preventDefault();
+        void this.leave(its, "Close it", close);
+      });
+      child.on("closed", () => {
+        this.caseWindows.delete(child);
+        its.cover?.webContents.close();
+        if (this.going?.page === its) this.stop();
+      });
+      this.mend(its.wc, "second case", () => its.wc.reload(), () => {
+        close();
         this.tell("The second Cases window stopped working, so it was closed. Open it again.", "OK", undefined, 60000);
       });
-      this.whenStuck(page, "The second Cases window stopped answering.", "Close it", () => child.destroy());
-      this.applyCaseRules(page, child, its);
+      this.whenStuck(its, "Close it", close);
+      this.applyCaseRules(its, child);
     });
   }
 
@@ -636,7 +777,6 @@ export class OneShell {
   }
 
   private sawCaseUrl(url: string): void {
-    this.leaving.reset();
     if (isCasesUrl(url)) {
       this.casesUrl = url;
       this.showingMessage = false;
@@ -649,7 +789,7 @@ export class OneShell {
     if (!wc) return;
     this.showingMessage = false;
     this.page = opened(this.page);
-    this.leaving.allow();
+    this.casesPage!.mayGo = true;
     this.stopLoadTimer();
     this.loadTimer = setTimeout(() => {
       this.loadTimer = null;
@@ -668,22 +808,16 @@ export class OneShell {
       this.page = NO_PAGE;
       this.showCasesMessage("slow");
     }
-    if (what === "stop") this.stayOnPage("That page is taking too long, so this one stays open. Try it again.");
-  }
-
-  /** Typing on a page the app was about to replace. */
-  typing(from: WebContents): void {
-    if (from === this.cases?.webContents && whenTyping(this.page) === "stop") {
-      this.stayOnPage("You're typing here, so this page stays open.");
+    if (what === "stop") {
+      this.stayOnPage();
+      this.tell("That page is taking too long, so this one stays open. Try it again.");
     }
   }
 
-  private stayOnPage(why: string): void {
+  private stayOnPage(): void {
     this.stopLoadTimer();
     this.page = settled(this.page);
-    this.leaving.reset();
     this.cases?.webContents.stop();
-    this.tell(why);
   }
 
   private stopLoadTimer(): void {
@@ -695,7 +829,7 @@ export class OneShell {
     if (!this.cases || this.page.up) return;
     this.stopLoadTimer();
     this.showingMessage = true;
-    this.leaving.allow();
+    this.casesPage!.mayGo = true;
     this.cases.webContents.loadFile(CASES_MESSAGE, { search: why }).catch(() => log.error("[one] cases message did not load"));
     this.push();
   }
@@ -705,44 +839,38 @@ export class OneShell {
     this.push();
   }
 
-  /** The arrows in the bar. */
-  back(): void {
-    if (this.casesShown && this.cases) this.step(this.cases.webContents, this.leaving, -1);
-  }
-
-  forward(): void {
-    if (this.casesShown && this.cases) this.step(this.cases.webContents, this.leaving, 1);
-  }
-
   /** Back and Forward from the keyboard, the menu or the mouse. The phone has
       neither, as in today's app: its page would load again in the middle of a call. */
-  goBack(): void {
+  travel(by: 1 | -1): void {
     const p = this.shortcutPage();
-    if (p?.leaving) this.step(p.wc, p.leaving, -1);
+    if (p && p.is !== "phone") this.step(p.page, by);
   }
 
-  goForward(): void {
-    const p = this.shortcutPage();
-    if (p?.leaving) this.step(p.wc, p.leaving, 1);
-  }
-
-  private step(wc: WebContents, leaving: Leaving, by: 1 | -1): void {
-    const h = wc.navigationHistory;
+  private step(p: Page, by: 1 | -1): void {
+    const h = p.wc.navigationHistory;
     if (!(by < 0 ? h.canGoBack() : h.canGoForward())) return;
     const go = (): void => (by < 0 ? h.goBack() : h.goForward());
-    leaving.going(go);
+    p.trip = { go, at: Date.now() };
     go();
   }
 
-  /** Reload from the keyboard or the menu. The phone's is today's own: at once,
-      and its page itself asks first during a call. */
+  /** Mouse back/forward buttons (Windows) move the case, like a browser. */
+  private mouseButtons(w: BrowserWindow): void {
+    w.on("app-command", (_e, cmd) => {
+      if (cmd === "browser-backward") this.travel(-1);
+      if (cmd === "browser-forward") this.travel(1);
+    });
+  }
+
+  /** Reload from the keyboard or the menu. In a call the phone's is today's own: its
+      page itself asks first, and nothing covers it. */
   reloadActive(fresh: boolean): void {
     const p = this.shortcutPage();
     if (!p) return;
-    if (p.is === "cases") return void this.reloadCases();
-    const go = (): void => (fresh ? p.wc.reloadIgnoringCache() : p.wc.reload());
-    p.leaving?.going(go);
-    go();
+    if (p.is === "cases") return this.reloadCases();
+    const go = (): void => (fresh ? p.page.wc.reloadIgnoringCache() : p.page.wc.reload());
+    if (p.is === "phone" && this.deps.isCallActive()) go();
+    else void this.leave(p.page, "Reload", go);
   }
 
   /** "Show or Hide Phone". Pressed in a second case window, it brings the phone. */
@@ -757,102 +885,57 @@ export class OneShell {
     this.setPanel(this.isWide() ? "wide" : "open");
   }
 
-  private async reloadCases(): Promise<void> {
-    if (await this.okToLeaveCase("Reload Cases? Typing here isn't saved.", "Reload")) this.loadCases(this.casesUrl);
-  }
-
-  private async okToLeaveCase(text: string, yes: string): Promise<boolean> {
-    const wc = this.cases?.webContents;
-    if (!wc) return true;
-    const look = async (): Promise<Loss> => ({ call: null, words: await unsavedTyping(wc, true) });
-    return (await agree(look, () => this.askInBar(text, yes, "Stay"))) === true;
+  private reloadCases(): void {
+    if (this.casesPage) void this.leave(this.casesPage, "Reload", () => this.loadCases(this.casesUrl));
   }
 
   // ---- Closing, updating, switching off -------------------------------------
 
-  private async caseTyped(): Promise<string[]> {
-    if (!this.casesShown) return []; // kept for somebody who signed out: not this person's to answer for
-    const pages = [...(this.cases ? [this.cases.webContents] : []), ...[...this.caseWindows.keys()].filter((w) => !w.isDestroyed()).map((w) => w.webContents)];
-    return (await Promise.all(pages.map((wc) => unsavedTyping(wc, true)))).flat();
-  }
-
   /** Before Sign out. true = go ahead. Asks only about typing in Cases. null = the
       question left the bar with no answer: the phone page is still asking it. */
-  async okToSignOut(): Promise<boolean | null> {
-    this.signOutOver();
-    const mine = this.signOuts;
-    return agree(
-      async () => {
-        const words = await this.caseTyped();
-        if (mine !== this.signOuts) return null; // somebody else is here now, or they stayed
-        return { call: null, words: this.casesShown ? words : [] };
-      },
-      () => {
-        const answer = this.askInBar(leaveQuestion({ callActive: false, typed: true })!, "Sign out anyway", "Keep it open");
-        this.signOutAsk = this.ask;
-        return answer; // only a press is a yes: the cases going away meanwhile is not one
-      }
-    );
+  okToSignOut(): Promise<boolean | null> {
+    return this.go({
+      kind: "out",
+      pages: () => this.casePages(),
+      words: "Signing out...",
+      ask: (typed, silent) => this.askInBar(leaveQuestion({ callActive: false, typed, silent })!, "Sign out anyway", "Keep it open"),
+    });
   }
 
   /** The phone page has its answer, or is gone, or somebody else signed in: nobody
       waits for one from the bar, and a yes pressed there now is nobody's. */
   signOutOver(): void {
-    this.signOuts++;
-    if (this.ask && this.ask === this.signOutAsk) this.answer(null);
-    this.signOutAsk = null;
+    if (this.going?.kind === "out") this.stop();
   }
 
-  /** Before the app closes, restarts, updates or resets: ask about whatever would be
-      lost (case-rules.ts agree). true = end it now, in the same breath. `last`: what has
-      to be done first. A call that comes in after they pressed keeps the app open. Asked
-      for again while the bar is still asking, the question comes in a box of its own: the
-      window may be black, and then nobody can press anything in it. */
+  /** Before the app closes, restarts, updates or resets. true = end it now. Asked for
+      again before that is settled, the question comes in a box of its own: the window
+      may be black, and then nobody can press anything in it. */
   async okToEnd(yes: string, last?: () => Promise<void>): Promise<boolean> {
     if (this.boxOpen) return false;
-    const mine = ++this.closes;
-    const again = this.closing > 0;
-    this.closing++;
-    const look = async (): Promise<Loss | null> => {
-      const words = (await Promise.all([unsavedTyping(this.phone.webContents, false), this.caseTyped()])).flat();
-      return mine === this.closes ? { call: this.deps.callNow(), words } : null;
-    };
-    const ask = async (fresh: { call: boolean; typed: boolean }, first: boolean): Promise<boolean | null> => {
-      if (fresh.call && !first) {
-        log.info("[one] a call came in: the app stays open");
-        this.stayedForCall();
-        return null;
-      }
-      const q = leaveQuestion({ callActive: fresh.call, typed: fresh.typed })!;
-      if (again) {
-        this.dropCloseAsk();
+    const inBox = this.going?.kind === "end" && !this.going.done;
+    const ok = await this.go({
+      kind: "end",
+      pages: () => [this.phonePage, ...this.casePages()],
+      words: "Closing...",
+      ask: (typed, silent, callActive) => {
+        const q = leaveQuestion({ callActive, typed, silent })!;
+        if (!inBox) return this.askInBar(q, yes, "Keep it open");
         this.boxOpen = true;
         return this.deps.askInBox(q, yes, "Keep it open").finally(() => (this.boxOpen = false));
-      }
-      const answer = this.askInBar(q, yes, "Keep it open");
-      this.closeAsk = this.ask;
-      return answer;
-    };
-    try {
-      return (await agree(look, ask, last)) === true;
-    } finally {
-      this.closing--;
-    }
+      },
+      last,
+    });
+    return ok === true;
   }
 
-  private dropCloseAsk(): boolean {
-    const open = !!this.ask && this.ask === this.closeAsk;
-    this.closeAsk = null;
-    if (open) this.answer(null);
-    return open;
-  }
-
-  /** A call rings or is answered while they are being asked: the app stays. */
+  /** A call rings or is answered: the phone is free at once, and the app stays. */
   callCameIn(): void {
-    if (this.dropCloseAsk()) this.stayedForCall();
-  }
-
-  private stayedForCall(): void {
+    if (this.going?.page === this.phonePage) this.stop();
+    this.uncover(this.phonePage, "load");
+    if (this.going?.kind !== "end") return;
+    log.info("[one] a call came in: the app stays open");
+    this.stop();
     this.tell("A call started, so the app stayed open. Try again after the call.", "OK", undefined, 60000);
   }
 
@@ -931,13 +1014,11 @@ export class OneShell {
         this.lastFocused = "cases";
         break;
       case "back":
-        this.back();
-        break;
       case "forward":
-        this.forward();
+        if (this.casesShown && this.casesPage) this.step(this.casesPage, id === "back" ? -1 : 1);
         break;
       case "reload":
-        void this.reloadCases();
+        this.reloadCases();
         break;
       case "chrome":
         openInChrome(this.casesUrl);
@@ -979,7 +1060,9 @@ export class OneShell {
   }
 
   goingTo(from: WebContents, url: string): void {
-    if (from === this.cases?.webContents && isCasesUrl(url)) this.clicked = { url, at: Date.now() };
+    const p = this.casePages().find((x) => x.wc === from);
+    const go = (): void => (p === this.casesPage ? this.loadCases(url) : void from.loadURL(url).catch(() => undefined));
+    if (p && isCasesUrl(url)) p.trip = { go, at: Date.now() };
   }
 
   noPhoneItem(): void {
@@ -1025,6 +1108,7 @@ export class OneShell {
     for (const t of [this.slideTimer, this.loadTimer, this.signinTimer, this.infoTimer]) if (t) clearTimeout(t);
     this.slideTimer = null;
     this.dropCases();
+    this.bare(this.phonePage);
     if (!this.phone.webContents.isDestroyed()) this.phone.webContents.close();
   }
 
@@ -1057,6 +1141,7 @@ function configureCasesSession(ses: Session, shellNow: OneShell): void {
   current = shellNow;
   if (configured) return;
   configured = true;
+  ses.setPreloads([TYPING_PRELOAD]);
 
   // The microphone is for voice notes only, and never while a call is ringing
   // or live. Electron grants everything when no handler is set, so this is what

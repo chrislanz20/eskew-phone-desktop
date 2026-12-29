@@ -28,7 +28,6 @@ eq([o.caseView(offNow), o.caseView(o.ownerHears(offNow, "a", true)), o.ownerHear
 // A page that is on the screen stays; the message only when nothing came up.
 const up = o.arrived();
 eq([o.whenSlow(o.opened(o.NO_PAGE), true), o.whenSlow(o.opened(up), false), o.whenSlow(up, false), o.whenSlow(up, true)], ["message", "stop", "nothing", "message"]);
-eq([o.whenTyping(up), o.whenTyping(o.opened(up)), o.whenTyping(o.opened(o.NO_PAGE))], ["nothing", "stop", "nothing"]);
 
 // Where things sit, at every width a window can have. The phone page always has
 // a real size, and nothing is ever left uncovered.
@@ -69,16 +68,8 @@ const tf = [true, false];
 for (const callActive of tf) for (const typed of tf) {
   // RULE 4: closing asks when anything would be lost, and only then.
   eq(r.leaveQuestion({ callActive, typed }) === null, !callActive && !typed);
+  eq(/isn't answering/.test(r.leaveQuestion({ callActive, typed, silent: true })), true, "a page that says nothing is asked about");
 }
-
-// Each call, and each answer, is another number. (What a yes is good for: check-orders.js, G and K.)
-let onCall = false;
-const calls = new o.Calls(() => onCall);
-eq(calls.now(), null, "no call");
-onCall = true; calls.moved(); const rang = calls.now(); calls.moved();
-eq(typeof rang === "number" && calls.now() !== rang, true, "answered since they were told");
-onCall = false;
-eq(calls.now(), null, "over");
 
 // A shortcut is for the window with the keyboard.
 for (const casesShown of tf) for (const panelClosed of tf) for (const last of ["cases", "phone"]) {

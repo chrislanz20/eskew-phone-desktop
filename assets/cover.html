@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+    <title>Please wait</title>
+    <style>
+      /* Lies over a page while it is checked, closed or replaced. Clear at first: most of
+         the time it is gone again before anybody could see it. */
+      html, body { height: 100%; margin: 0; background: transparent; cursor: progress; user-select: none; }
+      main { height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 16px; background: rgba(246, 246, 246, 0.94); color: #241f1b; font: 600 16px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif; opacity: 0; animation: show 0.12s 0.35s forwards; }
+      @keyframes show { to { opacity: 1; } }
+      button { visibility: hidden; font: inherit; font-size: 14px; color: #fff; background: #771605; border: 0; border-radius: 8px; padding: 9px 18px; }
+      button:hover { background: #9a2a16; }
+      button:focus-visible { outline: 2px solid #771605; outline-offset: 2px; }
+    </style>
+  </head>
+  <body>
+    <main role="status"><span id="words"></span><button id="back">Go back</button></main>
+    <script>
+      document.getElementById("words").textContent = decodeURIComponent(location.search.slice(1));
+      const back = document.getElementById("back");
+      setTimeout(() => (back.style.visibility = "visible"), 4500);
+      back.onclick = () => window.shell.press("go-back");
+    </script>
+  </body>
+</html>

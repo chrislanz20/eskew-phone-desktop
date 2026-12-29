@@ -150,100 +150,73 @@ export function whenSlow(s: CasePage, empty: boolean): "message" | "stop" | "not
   return empty ? "message" : "nothing";
 }
 
-/** Somebody types on the page that is about to be replaced: keep it. */
-export function whenTyping(s: CasePage): "stop" | "nothing" {
-  return s.up && s.opening ? "stop" : "nothing";
+// ---- 4. Cover, then check, then act -----------------------------------------
+
+/** What a page that doesn't answer "anything unsaved?" counts as. */
+export const SILENT = "?";
+
+/** What `coverCheckAct` needs from the app. P is a page somebody can type on. */
+export interface Ending<P> {
+  /** Every page that would end. */
+  pages(): P[];
+  /** The phone page while a call is ringing or live, else null. */
+  calling(): P | null;
+  /** From here no key and no click reaches the page. */
+  cover(p: P): void;
+  /** They can all be used again. */
+  uncover(): void;
+  /** "" = nothing typed there is unsaved. Typing more makes it another answer. */
+  unsaved(p: P): Promise<string>;
+  /** Somebody used the page since the last uncover(): for one that doesn't answer. */
+  used(p: P): boolean;
+  ask(f: { callActive: boolean; typed: boolean; silent: boolean }): Promise<boolean | null>;
+  /** Somebody went back, a call came in, or something newer was asked for. */
+  over(): boolean;
+  /** What has to be done before the end. */
+  last?(): Promise<void>;
 }
 
-// ---- 4. Leaving a page with typing on it -----------------------------------
-
-/** One for EACH case window. A yes given for one window is never a yes for another. */
-export class Leaving {
-  private yes = false;
-  private next: (() => void) | null = null;
-
-  /** The app or the person decided: this window's page may go. */
-  allow(): void {
-    this.yes = true;
-  }
-  /** Another page is up, or this one stays: the next leaving is asked again. */
-  reset(): void {
-    this.yes = false;
-    this.next = null;
-  }
-  /** Where this window's page is going, to finish the trip after a yes. */
-  going(trip: () => void): void {
-    this.next = trip;
-  }
-  /** The window itself is being closed: there is no trip to finish. */
-  closing(): void {
-    this.next = null;
-  }
-  get mayGo(): boolean {
-    return this.yes;
-  }
-  take(): (() => void) | null {
-    const n = this.next;
-    this.next = null;
-    return n;
-  }
-}
-
-// ---- 5. A yes is only for what the person was shown -------------------------
-
-/** Each call that starts or is answered is a new one. */
-export class Calls {
-  private count = 0;
-  constructor(private readonly onCall: () => boolean) {}
-
-  /** A call starts to ring or to dial, or is answered. */
-  moved(): void {
-    this.count++;
-  }
-  now(): number | null {
-    return this.onCall() ? this.count : null;
-  }
-}
-
-/** What would be gone if it went ahead this moment. A mark for each thing typed and
-    not saved: other words in the same box are another mark. */
-export interface Loss {
-  readonly call: number | null;
-  readonly words: readonly string[];
-}
-
-/** Quit, restart for an update, reset, sign out, or leaving a case page: they all come
-    through here. A yes starts it over: everything is looked at again, and only what
-    the person was shown and said yes to is skipped. Something new is a new question.
-    true = go ahead now, with nothing to wait for in between. Otherwise the answer
-    that ended it: false = no, null = the question went away.
-    `look`: null = nobody needs an answer any more. `ask`: `first` = nothing was asked
-    or begun yet. `last`: what has to be done before the end; then all is looked at again. */
-export async function agree(
-  look: () => Promise<Loss | null>,
-  ask: (fresh: { call: boolean; typed: boolean }, first: boolean) => Promise<boolean | null>,
-  last?: () => Promise<void>
-): Promise<boolean | null> {
-  let call: number | null = null;
-  const words = new Set<string>();
-  for (let first = true; ; first = false) {
-    const now = await look();
-    if (!now) return null;
-    const fresh = { call: now.call !== null && now.call !== call, typed: now.words.some((w) => !words.has(w)) };
-    if (fresh.call || fresh.typed) {
-      const yes = await ask(fresh, first);
-      if (!yes) return yes;
-      call = now.call ?? call;
-      for (const w of now.words) words.add(w);
-    } else if (last) {
-      const todo = last;
+/** Everything that ends a page goes through here: quit, restart for an update, reset,
+    sign out, reload, another page, closing a window. The pages are covered first and
+    only then asked. Nothing unsaved, or exactly what the person agreed to lose: true,
+    and the covers stay on until the pages are gone. Anything else: the covers come off
+    and the person is asked. A page in a call is left alone until all the rest is done. */
+export async function coverCheckAct<P>(e: Ending<P>): Promise<boolean | null> {
+  const agreed = new Map<P, string>();
+  let toldOfCall = false;
+  let last = e.last;
+  const look = async (pages: P[]): Promise<[P, string][]> => {
+    const all = await Promise.all(pages.map(async (p): Promise<[P, string]> => [p, await e.unsaved(p)]));
+    return all.filter(([p, text]) => text !== "" && (text !== agreed.get(p) || (text === SILENT && e.used(p))));
+  };
+  for (;;) {
+    const phone = e.calling();
+    const rest = e.pages().filter((p) => p !== phone);
+    rest.forEach((p) => e.cover(p));
+    const found = await look(rest);
+    if (e.over()) return null;
+    const clear = !found.length && (!phone || toldOfCall);
+    if (clear && last) {
+      await last.call(e);
       last = undefined;
-      await todo();
-    } else return true;
+      if (e.over()) return null;
+    }
+    if (phone) {
+      if (clear) e.cover(phone);
+      found.push(...(await look([phone])));
+      if (e.over()) return null;
+    }
+    if (clear && !found.length) return true;
+    e.uncover();
+    const yes = await e.ask({ callActive: !!phone && !toldOfCall, typed: found.length > 0, silent: found.some(([, text]) => text === SILENT) });
+    if (e.over()) return null;
+    if (!yes) return yes;
+    if (phone) toldOfCall = true;
+    for (const [p, text] of found) agreed.set(p, text);
   }
 }
 
-// ---- 6. Which page a shortcut or menu item is for ----------------------------
+// ---- 5. Which page a shortcut or menu item is for ----------------------------
 
 /** The page in the window that has the keyboard; nobody's when none has. */
 export function shortcutFor(f: { window: "main" | "second" | "none"; casesShown: boolean; panelClosed: boolean; last: "cases" | "phone" }): "cases" | "phone" | "second" | "none" {
@@ -251,7 +224,7 @@ export function shortcutFor(f: { window: "main" | "second" | "none"; casesShown:
   return !f.casesShown || (f.last === "phone" && !f.panelClosed) ? "phone" : "cases";
 }
 
-// ---- 7. Is the phone page blank? ---------------------------------------------
+// ---- 6. Is the phone page blank? ---------------------------------------------
 
 /** How to look, on today's timing whatever the panel does. On the screen: at its
     picture, as today. Off the screen a picture proves nothing, so the page itself is

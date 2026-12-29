@@ -21,11 +21,11 @@ import {
 } from "./recovery";
 import { log } from "./logger";
 import { handleIncomingCall } from "./incoming-call";
-import { OneShell, WINDOW_BUTTONS } from "./one-shell";
-import { Calls, CallWaiting, caseView, isPerson, NOBODY, ownerAtStart, ownerGone, ownerHears, ownerWiped, personLeft, phoneLook, type Owner } from "./case-rules";
+import { OneShell, TYPING_PRELOAD, WINDOW_BUTTONS } from "./one-shell";
+import { CallWaiting, caseView, isPerson, NOBODY, ownerAtStart, ownerGone, ownerHears, ownerWiped, personLeft, phoneLook, type Owner } from "./case-rules";
 import { clearCaseLogin, readOwner, sameOnDisk, saveOwner } from "./one-switch";
 import { attachContextMenu, installApplicationMenu, type OneWindowMenu } from "./edit-menu";
-import { sawTyping, showsNothing } from "./page-watch";
+import { showsNothing } from "./page-watch";
 import {
   DIAL_SCHEME,
   dialLinkFromArgv,
@@ -577,8 +577,9 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
   one = casesOn
     ? new OneShell(win, {
         isCallActive,
-        callNow: () => calls.now(),
-        used: usedAfterYes,
+        stay: () => {
+          isQuitting = closeApproved = false;
+        },
         closing: () => closeApproved,
         dial: openDial,
         showWindow,
@@ -594,6 +595,7 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
   // browser SDK needs these on every load and we don't want a prompt to break
   // a ringing call.
   const ses = page.session;
+  ses.setPreloads(one ? [TYPING_PRELOAD] : []);
   ses.setPermissionRequestHandler((_wc, permission, callback, details) => {
     const url = details?.requestingUrl ?? "";
     const allowedHosts = ["eskewphone.info"];
@@ -885,7 +887,8 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
     // refused. Undo it, or the next click on the window's X really quits
     // instead of hiding to the tray, and the phone stops ringing.
     isQuitting = false;
-    closeApproved = goingDown = false;
+    closeApproved = false;
+    one?.stop();
     // The page stays put, so the load we may have started will never finish —
     // don't let the hang backstop read that as a stuck load and reload.
     clearLoadHangTimer();
@@ -989,33 +992,16 @@ function oneWindowMenu(o: OneShell): OneWindowMenu {
   return {
     active: () => (o.win.isDestroyed() ? null : o.active()),
     reload: (fresh) => o.reloadActive(fresh),
-    back: () => o.goBack(),
-    forward: () => o.goForward(),
+    back: () => o.travel(-1),
+    forward: () => o.travel(1),
     phone: () => o.togglePhone(),
   };
 }
 
-// Ending the app: nothing goes ahead over a call the person wasn't told about.
-const calls = new Calls(isCallActive);
-/** The app is on its way out this moment: nobody can be asked any more. */
-let goingDown = false;
-
-/** A call rings, starts or is answered. */
+/** A call rings, starts or is answered. A yes to closing from before it doesn't
+    count any more, even if the update has already been told to go (Mac). */
 function callMoved(): void {
-  calls.moved();
-  if (!one) return;
-  // A yes from before this call doesn't count any more, even if the update has
-  // already been told to go and is still on its way (Mac).
-  if (closeApproved) isQuitting = closeApproved = goingDown = false;
-  one.callCameIn();
-}
-
-/** Nor does it when they go on working before the update gets going (a Mac may need
-    a moment): the next try asks again. */
-function usedAfterYes(): void {
-  if (!closeApproved || goingDown) return;
-  isQuitting = closeApproved = false;
-  one?.offerUpdate();
+  one?.callCameIn();
 }
 
 async function askInBox(message: string, yes: string, no: string): Promise<boolean> {
@@ -1319,6 +1305,7 @@ app.whenReady().then(() => {
   });
   ipcMain.on("shell:press", (e, id: unknown, n: unknown) => {
     if (one && e.sender === one.win.webContents && typeof id === "string") one.press(id, n);
+    else if (one?.isCover(e.sender) && id === "go-back") one.goBackFrom(e.sender);
   });
   ipcMain.on("cases:phone-item", (e) => {
     if (one?.isCasePage(e.sender)) one.phoneItem(e.sender);
@@ -1328,11 +1315,6 @@ app.whenReady().then(() => {
   });
   ipcMain.on("cases:going-to", (e, url: unknown) => {
     if (one && typeof url === "string") one.goingTo(e.sender, url);
-  });
-  ipcMain.on("cases:typing", (e) => {
-    if (!one?.isCasePage(e.sender)) return;
-    sawTyping(e.sender);
-    one.typing(e.sender);
   });
   ipcMain.on("cases:no-phone-item", (e) => {
     if (one?.isCasePage(e.sender)) one.noPhoneItem();
@@ -1402,7 +1384,7 @@ app.on("before-quit", (event) => {
     });
     return;
   }
-  isQuitting = goingDown = true;
+  isQuitting = true;
   // A clean quit (tray Quit / Cmd+Q / OS shutdown) normally clears the
   // running-flag so the next launch skips the cache wipe. But if recovery was
   // ever triggered this session and never confirmed healthy again

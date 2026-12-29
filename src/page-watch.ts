@@ -1,80 +1,7 @@
-// "Is there something typed on this page that isn't saved?"
-//
-// Runs in a page's own isolated world (it can read the page, the page cannot see
-// it) and changes nothing. It notes each box the person really types in, with
-// what the box held before. The answer is yes while any such box is still on the
-// page with different words in it, or while the page itself would ask before
-// leaving. Search boxes and passwords are not work and are skipped.
+// What the app asks a page about itself. None of it changes anything on the page.
 
 import type { WebContents } from "electron";
-
-const WORLD = 1077;
-
-const INSTALL = `(() => {
-  if (window.__typed) return;
-  const boxes = new Map();
-  window.__typed = boxes;
-  const read = (el) => el.isContentEditable ? el.innerText : String(el.value ?? "");
-  const box = (t) => {
-    const el = t && t.nodeType === 1 ? t : t && t.parentElement;
-    if (!el) return null;
-    if (el.isContentEditable) {
-      let top = el;
-      while (top.parentElement && top.parentElement.isContentEditable) top = top.parentElement;
-      return top;
-    }
-    if (el.tagName === "TEXTAREA") return el;
-    if (el.tagName === "INPUT" && /^(text|email|tel|url|number|)$/.test(el.type) && el.getAttribute("role") !== "combobox") return el;
-    return null;
-  };
-  document.addEventListener("beforeinput", (e) => {
-    if (!e.isTrusted) return;
-    const el = box(e.composedPath()[0]);
-    if (el && !boxes.has(el)) boxes.set(el, read(el));
-  }, true);
-})()`;
-
-const ASK = (askPage: boolean): string => `(() => {
-  const boxes = window.__typed;
-  const marks = [];
-  // The words themselves stay on the page: only a number made from them leaves it.
-  const mark = (words) => { let h = 2166136261; for (let i = 0; i < words.length; i++) h = Math.imul(h ^ words.charCodeAt(i), 16777619); marks.push(words.length + "." + (h >>> 0)); };
-  // Nobody was keeping track on this page: any words in a writing box count.
-  if (!boxes) for (const el of document.querySelectorAll("textarea, [contenteditable=true]")) {
-    const now = el.isContentEditable ? el.innerText : el.value;
-    if (now.trim() !== "") mark(now);
-  }
-  if (boxes) for (const [el, before] of boxes) {
-    if (!el.isConnected) { boxes.delete(el); continue; }
-    const now = el.isContentEditable ? el.innerText : String(el.value ?? "");
-    if (now.trim() !== "" && now !== before) mark(now);
-  }
-  if (${askPage}) {
-    const e = new Event("beforeunload", { cancelable: true });
-    window.dispatchEvent(e);
-    if (e.defaultPrevented) marks.push("asks");
-  }
-  return marks;
-})()`;
-
-/** Pages where somebody typed before everything on them had arrived. */
-const typedEarly = new WeakSet<WebContents>();
-
-/** Electron holds executeJavaScriptInIsolatedWorld back until the last picture is
-    in. The case page's own preload does not wait, so it is asked to start keeping
-    track first; a page without it (the phone) starts when Electron lets it. */
-export function watchTyping(wc: WebContents): void {
-  wc.on("did-navigate", () => typedEarly.delete(wc));
-  wc.on("dom-ready", () => {
-    wc.send("cases:keep-track", WORLD, INSTALL);
-    wc.executeJavaScriptInIsolatedWorld(WORLD, [{ code: INSTALL }]).catch(() => undefined);
-  });
-}
-
-/** The preload saw somebody type. */
-export function sawTyping(wc: WebContents): void {
-  if (!wc.isDestroyed() && wc.isLoadingMainFrame()) typedEarly.add(wc);
-}
+import { SILENT } from "./case-rules";
 
 /** Nothing on the page yet to read or type in. A page that does not answer is
     not empty: it is busy with something. */
@@ -110,20 +37,24 @@ export async function showsNothing(wc: WebContents): Promise<boolean> {
   return Promise.race([answer, busy]).finally(() => clearTimeout(timer));
 }
 
-/** A mark for each thing typed and not saved; none = nothing to lose. `askPage`: also
-    ask the page's own "leave without saving?" guard. A page that does not answer in
-    time counts as unsaved: better one question too many. */
-export async function unsavedTyping(wc: WebContents, askPage: boolean): Promise<string[]> {
-  if (wc.isDestroyed() || wc.isCrashed() || !wc.getURL().startsWith("https:")) return [];
-  const id = wc.id;
-  const late = new Promise<string[]>((r) => setTimeout(() => r(["busy"]), 1500));
-  // Still loading: the notes kept on the page can't be read yet (see watchTyping).
-  if (wc.isLoadingMainFrame() && typedEarly.has(wc)) return [`${id} early`];
-  const asked = wc.isLoadingMainFrame()
-    ? wc.mainFrame.executeJavaScript(ASK(askPage))
-    : wc.executeJavaScriptInIsolatedWorld(WORLD, [{ code: ASK(askPage) }]);
-  const answer = asked
-    .then((v: unknown) => (Array.isArray(v) ? v.map(String) : []))
-    .catch(() => []);
-  return (await Promise.race([answer, late])).map((m) => `${id} ${m}`);
+let looks = 0;
+/** Is something typed on the page and not saved, as typing-preload.ts sees it? "" = no.
+    Anything typed later makes it another answer.
+    `askPage`: the page's own "leave without saving?" counts too. */
+export function unsaved(wc: WebContents, askPage: boolean): Promise<string> {
+  // The address of what is on the screen now: a page still on its way holds nothing.
+  if (wc.isDestroyed() || wc.isCrashed() || !wc.mainFrame.url.startsWith("https:")) return Promise.resolve("");
+  const answerTo = `typing:is-${++looks}`;
+  return new Promise((done) => {
+    const late = setTimeout(() => {
+      if (!wc.isDestroyed()) wc.ipc.removeAllListeners(answerTo);
+      done(SILENT);
+    }, 1500);
+    wc.ipc.once(answerTo, (_e, text: unknown) => {
+      clearTimeout(late);
+      done(typeof text === "string" ? text : SILENT);
+    });
+    // A key pressed just before the cover came down gets there first.
+    setTimeout(() => !wc.isDestroyed() && wc.send("typing:look", answerTo, askPage), 50);
+  });
 }

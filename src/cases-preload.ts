@@ -1,4 +1,4 @@
-import { ipcRenderer, webFrame } from "electron";
+import { ipcRenderer } from "electron";
 
 // The case site gets NOTHING from this file: no functions, no names on its
 // window. It only notices the person pressing "Phone" in the case site's own
@@ -39,26 +39,6 @@ window.addEventListener("click", (e) => {
   }
   e.preventDefault();
   ipcRenderer.send("cases:call-link", link.href);
-});
-
-// Somebody starts typing. If the app is just then opening another page here, it
-// stops, so the words are not lost under it.
-window.addEventListener(
-  "beforeinput",
-  (e) => {
-    const el = e.target as HTMLElement | null;
-    if (!e.isTrusted || !el) return;
-    if (el.isContentEditable || el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !/^(search|password)$/.test((el as HTMLInputElement).type))) {
-      ipcRenderer.send("cases:typing");
-    }
-  },
-  true
-);
-
-// page-watch.ts, started before the last picture is in. It lives in its own world:
-// the page can not see it.
-ipcRenderer.on("cases:keep-track", (_e, world: number, code: string) => {
-  webFrame.executeJavaScriptInIsolatedWorld(world, [{ code }]).catch(() => undefined);
 });
 
 ipcRenderer.on("cases:calls-to-file", () => {

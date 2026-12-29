@@ -131,7 +131,8 @@ export function redirectTarget(startedAt: string, to: string): string {
 }
 
 /** The words of the question asked before the app closes. null = nothing to ask. */
-export function leaveQuestion(f: { callActive: boolean; typed: boolean }): string | null {
+export function leaveQuestion(f: { callActive: boolean; typed: boolean; silent?: boolean }): string | null {
+  if (f.silent) return `${f.callActive ? "You're on a call, and a" : "A"} page isn't answering. Something typed there may not be saved.`;
   if (f.callActive && f.typed) return "You're on a call, and something you typed isn't saved.";
   if (f.callActive) return "You're on a call. Closing the app hangs up.";
   if (f.typed) return "Something you typed isn't saved yet.";

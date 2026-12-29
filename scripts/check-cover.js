@@ -1,0 +1,311 @@
+// Run: npm run check:cover [-- --seed 7] [-- --days 4000] [-- --dist <a folder with other compiled rules>]
+// The app's real window code (dist/one-shell.js) on stand-in pages and a made-up clock.
+// Somebody types at any moment, before, during and after every step, on the phone, on
+// Cases and on second windows, while they quit, restart, reset, sign out, reload, open
+// other cases and close windows, and pages hang, load slowly, fail and crash, and calls
+// come in. After EVERY step:
+//   K  no typed word is ever gone unless the person was shown that page's unsaved
+//      question after typing it, and didn't say no to it
+//   G  the app never ends over a call the person wasn't told about
+//   P  a call takes the cover off the phone at once, and the app stays
+//   B  a cover always starts its own page, which has "Go back" within 5 seconds; and
+//      pressed, it gives the page back
+//   S  somebody who only ever says yes gets there
+// Three days are written out: the orders the ninth review found.
+"use strict";
+const path = require("path"), Module = require("module"), { EventEmitter } = require("events");
+const arg = (n, d) => { const i = process.argv.indexOf("--" + n); return i > 0 ? process.argv[i + 1] : d; };
+const DIST = path.resolve(arg("dist", path.join(__dirname, "..", "dist"))), DAYS = +arg("days", 4000), FIRST = +arg("seed", 1), STEPS = 45;
+
+// ---- a clock of our own ------------------------------------------------------
+const soon = setImmediate, T = { now: 1e9, n: 0, list: new Map() };
+Date.now = () => T.now;
+global.setTimeout = (f, ms = 0) => { const id = { n: ++T.n, ref() {}, unref() {} }; T.list.set(id, { at: T.now + ms, n: T.n, f }); return id; };
+global.clearTimeout = global.clearInterval = (id) => void T.list.delete(id);
+global.setInterval = (f, ms) => { const id = { n: ++T.n }; const go = () => { T.list.set(id, { at: T.now + ms, n: ++T.n, f: () => { go(); f(); } }); }; go(); return id; };
+const quiet = async () => { for (let i = 0; i < 3; i++) await new Promise((r) => soon(r)); };
+async function pass(ms) {
+  await quiet();
+  const end = T.now + ms;
+  for (;;) {
+    let next = null;
+    for (const [id, t] of T.list) if (t.at <= end && (!next || t.at < next[1].at || (t.at === next[1].at && t.n < next[1].n))) next = [id, t];
+    if (!next) break;
+    T.now = Math.max(T.now, next[1].at); T.list.delete(next[0]); next[1].f(); await quiet();
+  }
+  T.now = end; await quiet();
+}
+
+// ---- stand-ins for Electron ----------------------------------------------------
+let day = null, focused = null, focusedWindow = null;
+class Contents extends EventEmitter {
+  constructor(prefs = {}) {
+    super(); this.setMaxListeners(0);
+    this.ipc = new EventEmitter(); this.url = ""; this.words = []; this.times = 0; this.loading = false; this.pictures = false; this.hung = false; this.waiting = []; this.nav = 0; this.guard = false;
+    this.cover = /shell-preload/.test(prefs.preload || "") && !!prefs.sandbox; this.loads = 0;
+    this.session = { setPreloads() {} }; this.zoomLevel = 0;
+    this.navigationHistory = { canGoBack: () => false, canGoForward: () => false };
+    this.mainFrame = { get url() { return this.of.url; }, of: this, executeJavaScript: () => new Promise((r) => this.whenAwake(() => r(false))) };
+  }
+  isDestroyed() { return !!this.gone; } isCrashed() { return !!this.crashed; } isFocused() { return focused === this; }
+  isLoadingMainFrame() { return this.loading; }
+  getURL() { return this.url; } getUserAgent() { return "test"; } setUserAgent() {} setWindowOpenHandler() {} insertCSS() { return Promise.resolve(); }
+  focus() { if (this.gone || focused === this) return; focused = this; this.emit("focus"); }
+  whenAwake(f) { if (this.hung) this.waiting.push(f); else f(); }
+  /** What typing-preload.ts answers: nothing about pictures still coming. */
+  send(channel, ...a) {
+    if (this.gone || this.crashed) return;
+    if (channel === "shell:state") return day.sees(a[0]);
+    if (channel !== "typing:look") return;
+    const nav = this.nav;
+    setTimeout(() => this.whenAwake(() => nav === this.nav && !this.gone && this.ipc.emit(a[0], {}, this.words.length ? `${this.nav} ${this.times}` : "")), day.r() * 40);
+  }
+  /** The same for the older way (df408b8): Electron holds it until the last picture is in. */
+  executeJavaScriptInIsolatedWorld(_w, [{ code }]) {
+    if (!/marks/.test(code)) return Promise.resolve();
+    return new Promise((r) => { const go = () => (this.pictures ? (this.whenLoaded ??= []).push(go) : this.whenAwake(() => r([...this.words.map((w) => w.id), ...(this.guard && this.words.length && /if \(true\)/.test(code) ? ["asks"] : [])]))); go(); });
+  }
+  loadFile(file, o = {}) { this.loads++; this.shows = o.search; if (this.cover) return Promise.resolve(); return this.goes("file://" + file, true); }
+  loadURL(url) { return this.goes(url, true); }
+  reload() { return this.goes(this.url, true); } reloadIgnoringCache() { return this.reload(); }
+  /** One trip, as the browser engine makes it. */
+  goes(url, byApp) {
+    if (this === day.phone && day.call) return Promise.resolve(); // its own page asks first, as today (main.ts): they stay
+    const mine = (this.trip = {}), go = () => {
+      if (this.trip !== mine || this.gone) return;
+      if (this.guard && this.words.length && !this.hung) { let ok = false; this.emit("will-prevent-unload", { preventDefault: () => (ok = true) }); if (!ok) { this.trip = null; return; } }
+      if (!byApp) this.leftByPage = this.words.slice(); // a link on the page itself, as in any browser
+      if (this.loading) { this.emit("did-fail-load", {}, -3, "", this.to, true); }
+      this.loading = true; this.to = url;
+      this.emit("did-start-loading"); this.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, url });
+      const how = day.r();
+      if (day.neverArrives || how < 0.1) return; // the site never answers
+      setTimeout(() => {
+        if (this.trip !== mine || this.gone) return;
+        if (how < 0.2) { this.loading = false; this.trip = null; this.emit("did-fail-load", {}, -3, "", url, true); return this.stopped(); } // it was a download
+        if (how < 0.27) { this.replaced(); this.url = "chrome-error://x"; this.loading = false; this.trip = null; this.emit("did-fail-load", {}, -105, "", url, true); return this.stopped(); }
+        this.replaced(); this.url = url; this.crashed = false; this.trip = null; this.loading = this.pictures = true; this.emit("did-navigate", {}, url);
+        this.emit("dom-ready");
+        setTimeout(() => { if (this.trip || this.gone) return; this.loading = this.pictures = false; (this.whenLoaded || []).splice(0).forEach((f) => f()); this.stopped(); }, day.r() < 0.4 ? 20000 : 50);
+      }, day.slow());
+    };
+    setTimeout(go, byApp && this.hung ? 1000 : 5);
+    return Promise.resolve();
+  }
+  stop() { if (this.trip) { this.trip = null; this.loading = false; this.emit("did-fail-load", {}, -3, "", this.to, true); } this.stopped(); }
+  stopped() { this.emit("did-stop-loading"); }
+  /** Everything on the page is gone. */
+  replaced(own) { const by = this.leftByPage || []; this.leftByPage = null; if (!own) day.lost(this, this.words.filter((w) => !by.includes(w))); this.words = []; this.times = 0; this.nav++; this.hung = false; this.waiting = []; }
+  forcefullyCrashRenderer() { this.dies(); }
+  dies(own) { this.replaced(own); this.crashed = true; this.trip = null; this.loading = this.pictures = false; this.emit("render-process-gone", {}, { reason: "crashed" }); }
+  close() { if (this.gone) return; if (!this.cover && !day.over) day.lost(this, this.words); this.gone = true; if (focused === this) focused = null; }
+}
+class View extends EventEmitter {
+  constructor(o = {}) { super(); this.children = []; this.b = { x: 0, y: 0, width: 0, height: 0 }; this.on_ = true; if (o.webPreferences) this.webContents = new Contents(o.webPreferences); }
+  addChildView(v, i = this.children.length) { this.children = this.children.filter((x) => x !== v); this.children.splice(i, 0, v); }
+  removeChildView(v) { this.children = this.children.filter((x) => x !== v); }
+  setBounds(b) { this.b = b; this.emit("bounds-changed"); } getBounds() { return this.b; }
+  setVisible(on) { this.on_ = on; } setBackgroundColor() {}
+}
+class Window extends EventEmitter {
+  constructor(prefs = {}) { super(); this.contentView = new View(); this.webContents = new Contents(prefs); this.webContents.cover = false; }
+  static getFocusedWindow() { return focusedWindow; } static fromWebContents() { return null; }
+  isDestroyed() { return !!this.gone; } isMinimized() { return false; } isVisible() { return true; } isFocused() { return focusedWindow === this; } isFullScreen() { return false; }
+  getContentSize() { return [1400, 900]; } setTitleBarOverlay() {} hide() {} showInactive() {} close() { let no = false; this.emit("close", { preventDefault: () => (no = true) }); if (!no) this.destroy(); }
+  loadFile() { return Promise.resolve(); }
+  destroy() { if (this.gone) return; this.gone = true; this.webContents.close(); if (focusedWindow === this) focusedWindow = day.win; this.emit("closed"); }
+}
+const nothing = { setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {}, setPreloads() {}, webRequest: { onBeforeRequest() {} }, on() {} };
+const electron = {
+  app: { getVersion: () => "1", getPath: () => "/", isPackaged: false, on() {}, getName: () => "x", setPath() {} }, BrowserWindow: Window, WebContentsView: View, Notification: class { static isSupported() { return false; } },
+  nativeTheme: { shouldUseHighContrastColors: true }, systemPreferences: { getAnimationSettings: () => ({ shouldRenderRichAnimation: false }) }, session: { fromPartition: () => nothing }, shell: { openExternal: () => Promise.resolve() }, Menu: {}, clipboard: {}, dialog: {}, ipcMain: new EventEmitter(),
+};
+const load = Module._load;
+Module._load = (name, ...a) => (name === "electron" ? electron : /[/\\]?logger$/.test(name) ? { log: { info() {}, warn() {}, error() {} } } : /chrome$/.test(name) ? { openInChrome() {} } : load(name, ...a));
+const { OneShell } = require(path.join(DIST, "one-shell.js"));
+
+// ---- a day ---------------------------------------------------------------------
+class Broken extends Error { constructor(rule, why) { super(`${rule}: ${why}`); this.rule = rule; } }
+const random = (s) => () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const seen = { ended: 0, replaced: 0, typed: 0, keysOnACover: 0, asked: 0, askedTwice: 0, callStoppedIt: 0, wentBack: 0, yesInARow: 0 };
+const CASES = "https://eskew-os.vercel.app", PHONE = "https://eskewphone.info";
+
+class Day {
+  constructor(seed) { this.r = random(seed); this.trail = []; this.call = null; this.calls = 0; this.word = 0; this.approved = false; this.box = null; this.children = []; T.list.clear(); }
+  slow() { const x = this.r(); return x < 0.5 ? 60 : x < 0.8 ? 3000 : 12000; }
+  one(list) { return list[Math.floor(this.r() * list.length)]; }
+  async open() {
+    this.win = focusedWindow = new Window({});
+    this.shell = new OneShell(this.win, {
+      isCallActive: () => this.call !== null, callNow: () => (this.call ? this.call.moves : null), closing: () => this.approved, dial() {}, showWindow() {}, installUpdate: () => this.end("Restart now"),
+      stay: () => { this.approved = false; this.leaving = null; },
+      used: () => { if (this.approved && !this.goingDown) { this.approved = false; this.leaving = null; } },
+      askInBox: (text) => new Promise((r) => { this.box = r; this.asks(text, "box"); }),
+    });
+    this.phone = this.shell.phone.webContents; this.phone.guard = false; this.phone.url = PHONE + "/calls"; this.phone.nav = 1;
+    this.shell.showCases("show");
+    this.casesView = this.win.contentView.children.find((v) => v !== this.shell.phone);
+    this.cases = this.casesView.webContents; this.cases.guard = this.r() < 0.6;
+    this.arrives(); if (this.r() < 0.7) this.shell.setPanel("open");
+    if (this.r() < 0.6) this.second();
+    await pass(100); this.trail = [];
+  }
+  /** The first case page, without the waiting. */
+  arrives() { const c = this.cases; c.trip = null; c.url = CASES + "/a"; c.loading = false; c.emit("did-navigate", {}, c.url); c.stopped(); }
+  second() {
+    if (this.children.filter((w) => !w.gone).length > 1) return;
+    const w = new Window({}); w.webContents.url = CASES + "/second"; w.webContents.nav = 1; w.webContents.guard = this.r() < 0.6;
+    this.children.push(w); this.cases.emit("did-create-window", w); focusedWindow = w; w.webContents.focus(); w.emit("focus");
+  }
+  pages() { return [this.phone, this.cases, ...this.children.filter((w) => !w.gone).map((w) => w.webContents)].filter((p) => !p.gone); }
+  windowOf(p) { return this.children.find((w) => w.webContents === p) || this.win; }
+  /** Is anything lying over it? */
+  covered(p) {
+    const w = this.windowOf(p), all = w.contentView.children, own = all.findIndex((v) => v.webContents === p);
+    const b = own < 0 ? { x: 0, y: 0, width: 1400, height: 900 } : all[own].b;
+    return all.some((v, i) => i > own && v.on_ && v.webContents.cover && v.b.x <= b.x && v.b.y <= b.y && v.b.x + v.b.width >= b.x + b.width && v.b.y + v.b.height >= b.y + b.height);
+  }
+  coverOf(p) { return this.windowOf(p).contentView.children.find((v) => v.on_ && v.webContents.cover && (this.windowOf(p) !== this.win || v.b.x === (p === this.phone ? this.shell.phone : this.casesView).b.x))?.webContents; }
+
+  /** Click on it, then type a word: what gets there, gets there. */
+  type(p) {
+    const w = this.windowOf(p); focusedWindow = w;
+    if (!this.covered(p)) p.focus(); // a click on a cover never reaches it
+    this.key(p);
+  }
+  /** Keys go where the keyboard is; the page may have taken it for itself. */
+  key(p) {
+    if (focused !== p || p.gone || p.crashed || !p.url.startsWith("https:")) { seen.keysOnACover++; return; }
+    let no = false; p.emit("before-input-event", { preventDefault: () => (no = true) }, {}); if (no) { seen.keysOnACover++; return; }
+    p.emit("input-event", {}, { type: "keyDown" });
+    seen.typed++;
+    p.words.push({ id: `word ${++this.word}`, shown: new Set() }); p.times++;
+    if (!p.hung) this.shell.typing?.(p);
+  }
+  name(p) { return p === this.phone ? "the phone" : p === this.cases ? "Cases" : "the second window"; }
+  lost(p, words) { const w = words.find((x) => !x.shown.size); if (w) throw this.failed = new Broken("K", `${w.id} on ${this.name(p)} is gone, and nobody asked about it`); if (words.length) seen.replaced++; }
+
+  // ---- what the person sees and presses
+  sees(state) {
+    const n = state.notice; this.notice = n;
+    if (n?.tone === "ask" ? n.n === this.drawn : !this.drawn) return;
+    if (this.drawn && !this.pressing) this.unsay(this.drawn); // taken away without an answer
+    this.drawn = n?.tone === "ask" ? n.n : 0;
+    if (this.drawn) this.asks(n.text, n.n);
+  }
+  /** `q`: which question it was. A no takes back only what that one showed. */
+  unsay(q) { this.pages().forEach((p) => p.words.forEach((w) => w.shown.delete(q))); if (this.call?.told === q) this.call.told = false; }
+  asks(text, q) {
+    if (process.env.SAY) console.log(T.now - 1e9, "ASKS", text);
+    seen.asked++; if (this.pressedYes) seen.askedTwice++;
+    if (/on a call/.test(text) && this.call) this.call.told = q;
+    if (!/typ/i.test(text)) return;
+    const about = /^Cases/.test(text) ? [this.cases] : /^The second/.test(text) ? this.pages().slice(2) : /^Phone/.test(text) ? [this.phone] : this.pages();
+    about.forEach((p) => p.words.forEach((w) => w.shown.add(q)));
+  }
+  asking() { return this.box || this.notice?.tone === "ask"; }
+  press(yes) {
+    if (!this.asking()) return;
+    this.pressedYes = yes;
+    if (!yes) this.unsay(this.box ? "box" : this.notice.n);
+    if (this.box) { const b = this.box; this.box = null; return b(yes); }
+    this.pressing = true; this.shell.press(yes ? "yes" : "no", this.notice.n); this.pressing = false;
+  }
+  forget() { this.pages().forEach((p) => p.words.forEach((w) => w.shown.clear())); if (this.call) this.call.told = false; }
+
+  // ---- ending the app, as main.ts does it
+  end(yes, last) {
+    this.pressedYes = false;
+    void this.shell.okToEnd(yes, last).then((ok) => {
+      if (!ok || this.over) return;
+      const mine = (this.leaving = {}); this.approved = true;
+      const go = () => {
+        if (this.leaving !== mine || !this.approved) return;
+        this.goingDown = this.over = true;
+        try { this.pages().forEach((p) => this.lost(p, p.words)); } catch { return; }
+        if (this.call && !this.call.told) this.failed = new Broken("G", "the app closed over a call nobody was told about");
+        seen.ended++;
+      };
+      if (this.r() < 0.6) go(); else setTimeout(go, this.one([200, 3000])); // a Mac may need a moment
+    }).catch((e) => (this.failed ??= e));
+  }
+  rings(answered) {
+    const was = this.approved;
+    if (answered) { if (!this.call || this.call.answered) return; this.call = { ...this.call, answered: true, moves: ++this.calls, told: false }; }
+    else { if (this.call) return; this.call = { answered: false, moves: ++this.calls, told: false }; this.shell.onRing(); }
+    if (was) this.approved = false, this.leaving = null; // main.ts callMoved (df408b8)
+    this.shell.callCameIn();
+    if (was) this.forget();
+    if (was) seen.callStoppedIt++;
+    if (this.covered(this.phone)) this.failed = new Broken("P", "a call came in and the phone is still covered");
+    if (this.approved) this.failed = new Broken("P", "a call came in and the app still goes");
+  }
+  steps() {
+    const typed = this.one(this.pages()), child = this.children.find((w) => !w.gone), c = this.cases;
+    return {
+      type: () => this.type(typed), typeAgain: () => focused && this.pages().includes(focused) && this.key(focused),
+      grab: () => { typed.focus(); this.key(typed); }, // a page that takes the keyboard for itself
+      save: () => { if (!typed.hung) typed.words = []; },
+      quit: () => this.end("Close anyway", () => new Promise((r) => setTimeout(r, this.one([0, 700, 3000])))),
+      restart: () => this.end("Restart now"), reset: () => this.end("Reset now", () => new Promise((r) => setTimeout(r, 400))),
+      signOut: () => { const go = this.shell.okToSignOut(); void go.then((ok) => { if (!ok || this.over) return; try { this.pages().slice(1).forEach((p) => this.lost(p, p.words)); } catch { return; } this.shell.showCases("hide"); this.pages().slice(1).forEach((p) => (p.words = [])); this.shell.showCases("show"); }); },
+      reload: () => { focusedWindow = this.win; this.shell.press("reload"); },
+      reloadHere: () => this.shell.reloadActive(this.r() < 0.5),
+      openCase: () => void this.shell.openCase(`${CASES}/case-${++this.word}`),
+      link: () => { const p = this.one([c, child?.webContents].filter(Boolean)); if (this.covered(p) || p.hung || !p.url.startsWith("https:")) return; const to = `${CASES}/link-${++this.word}`; this.shell.goingTo(p, to); p.goes(to, false); },
+      openSecond: () => this.second(), closeSecond: () => child?.close(),
+      hangs: () => { if (typed.hung) return; typed.hung = true; const nav = typed.nav; if (typed !== this.phone) setTimeout(() => typed.hung && nav === typed.nav && typed.emit("unresponsive"), 5000); },
+      wakes: () => this.wake(typed), crash: () => { if (typed !== this.phone) typed.dies(true); },
+      ring: () => this.rings(false), answer: () => this.rings(true), hangUp: () => { this.call = null; this.shell.onCallActive(false); },
+      yes: () => this.press(true), no: () => this.press(false),
+      back: () => this.goBack(typed), panel: () => this.shell.press("phone"), barCrash: () => this.shell.ready(),
+    };
+  }
+  wake(p) { if (!p.hung) return; p.hung = false; p.waiting.splice(0).forEach((f) => f()); p.emit("responsive"); }
+  goBack(p) {
+    const cover = this.coverOf(p); if (!cover || !this.shell.goBackFrom) return;
+    this.shell.goBackFrom(cover); seen.wentBack++;
+    this.pages().forEach((x) => this.covered(x) || x.words.forEach((w) => w.shown.clear()));
+    if (this.coverOf(p) === cover) this.failed = new Broken("B", `"Go back" was pressed and ${this.name(p)} is still covered`);
+  }
+  check() {
+    if (this.failed) throw this.failed;
+    for (const p of this.pages()) {
+      const c = this.coverOf(p);
+      if (c && p.coverLoads !== undefined && !p.wasCovered && c.loads === p.coverLoads) throw new Broken("B", "a cover came up without its page");
+      p.wasCovered = !!c; if (c) p.coverLoads = c.loads;
+    }
+  }
+  async step(name, ms) { if (process.env.SAY) console.log(T.now - 1e9, name, ms, this.pages().map((p) => `${this.name(p)}${this.covered(p) ? " covered" : ""} ${p.words.map((w) => w.id + (w.shown.size ? "+" : ""))}`).join(" | ")); this.trail.push(name); this.steps()[name](); await quiet(); this.check(); await pass(ms); this.check(); }
+  async live() {
+    await this.open();
+    const OFTEN = ["type", "type", "typeAgain", "typeAgain", "quit", "restart", "reload", "openCase", "closeSecond", "yes", "yes", "yes", "openSecond"];
+    for (let i = 0; i < STEPS && !this.over; i++) await this.step(this.one([...Object.keys(this.steps()), ...OFTEN, ...OFTEN]), this.one([0, 5, 30, 55, 80, 300, 1000, 1600, 6000, 26000]));
+    if (this.over) return;
+    // Nobody touches anything but Yes: the app must close.
+    this.call = null; this.pages().forEach((p) => this.wake(p)); if (this.asking()) this.press(false);
+    await pass(30000); this.trail.push("quits for good"); this.end("Close anyway");
+    for (let i = 0; i < 6 && !this.over; i++) { await pass(5000); this.check(); this.press(true); }
+    await pass(5000); this.check();
+    if (!this.over) throw new Broken("S", "yes, every time, and the app is still there");
+    seen.yesInARow++;
+  }
+}
+
+/** The three orders of the ninth review. */
+const WRITTEN = {
+  "Cases hangs while quitting, words typed on the phone meanwhile": async (d) => { d.r = () => 0.9; await d.open(); d.shell.setPanel("open"); d.cases.hung = true; d.end("Close anyway"); await pass(700); d.type(d.phone); d.type(d.phone); await pass(500); d.wake(d.cases); await pass(9000); },
+  "a second window reloads slowly, typing goes on before the new page is there": async (d) => { d.r = () => 0.9; await d.open(); d.second(); const w = d.children[0], p = w.webContents; p.guard = false; d.type(p); d.shell.reloadActive(false); await pass(200); d.press(true); await pass(300); d.type(p); d.type(p); await pass(14000); },
+  "a picture is still loading, words typed after the question": async (d) => { d.r = () => 0.3; await d.open(); d.phone.loading = d.phone.pictures = true; d.type(d.phone); d.end("Close anyway"); await pass(1700); d.type(d.phone); d.press(true); await pass(4000); if (!d.over && !d.asking()) throw new Broken("K", "nothing was asked"); },
+};
+(async () => {
+  const broke = {};
+  const run = async (name, seed, how) => { day = new Day(seed); focused = null; try { await how(day); day.check(); } catch (e) { const b = e instanceof Broken ? e : day.failed instanceof Broken ? day.failed : null; if (!b) throw e; (broke[b.rule] ??= []).push(`${name}: ${b.message}\n     ${day.trail.slice(-9).join(" > ")}`); return false; } finally { day.over = true; } return true; };
+  process.on("unhandledRejection", (e) => { if (!(e instanceof Broken)) { console.error(e); process.exit(2); } });
+  for (const [name, how] of Object.entries(WRITTEN)) console.log(`${(await run(name, 1, how)) ? "ok    " : "BROKEN"} ${name}`);
+  for (let s = FIRST; s < FIRST + DAYS; s++) await run(`seed ${s}`, s, (d) => d.live());
+  const n = Object.values(broke).reduce((a, b) => a + b.length, 0);
+  for (const [rule, list] of Object.entries(broke).sort()) console.log(`BROKEN ${rule}, ${list.length} days. First: ${list[0]}`);
+  console.log(`check-cover: 3 written days and ${DAYS} days of ${STEPS} steps, ${n} broken. ${JSON.stringify(seen)}`);
+  process.exit(n ? 1 : 0);
+})();
