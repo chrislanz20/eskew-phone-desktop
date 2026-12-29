@@ -22,7 +22,7 @@ const RULES = [
   // Two guards say no here, the window's and its page's: both have to be wrong for a word to be lost.
   ["11 each window has its own warning", "one-shell.js", /if \(p\.mayGo \|\| (this\.deps\.closing\(\)\)[\s\S]*?child\.on\("close", \(e\) => \{\s+if \()(this\.deps\.closing\(\)\))/, "if (p.mayGo || this.casesPage?.mayGo || $1this.casesPage?.mayGo || $2", "a second case window keeps its own warning", "closed while the first one reloads: it asks"],
   ["12 covered before they are asked", "case-rules.js", /rest\.forEach\(\(p\) => e\.cover\(p\)\);/, "", "nothing typed after the check is lost", "Cases hangs while quitting, typed 0.7 s after the yes: no word goes with the app"],
-  ["13 a call ends the question", "main.js", /one\?\.callCameIn\(\);/, "", "closing and updating ask first", "answered while it asks: the question goes, and the bar says why"],
+  ["13 a call ends the question", "main.js", /one\.callCameIn\(\);/, "", "closing and updating ask first", "answered while it asks: the question goes, and the bar says why"],
   ["14 shortcuts go where the keyboard is", "case-rules.js", /if \(f\.window !== "main"\)/, "if (false)", "a second case window keeps its own warning", "Reload in the second window is for that window: it asks, and the phone stays as it is"],
   ["15 a question to Sign out is for who pressed it", "one-shell.js", /if \(this\.going\?\.kind === "out"\)/, "if (false)", "the first person to answer for typing is the person", "Stay signed in on the phone page: the bar stops asking, nothing is lost"],
   ["16 a closed panel never delays mending the phone", "case-rules.js", /return f\.read \? "later" : "page";/, 'return "later";', "a blank phone behind Cases", "the phone goes blank with the panel closed: mended by itself, as fast as today's app"],
@@ -37,6 +37,8 @@ const RULES = [
   ["26 a second case window is mended", "one-shell.js", /"second case", \(\) => its\.wc\.reload\(\)/, '"second case", () => {}', "the top bar crashes idle", "a second case window that crashes comes back by itself"],
   ["27 covered until the new page is there", "one-shell.js", /if \(p\.wc\.isDestroyed\(\)\)\s+return;\s+p\.why\.add\(why\);/, 'if (p.wc.isDestroyed() || why === "load") return; p.why.add(why);', "nothing typed after the check is lost", "a second window loads again slowly: no word typed meanwhile goes with the old page"],
   ["28 typing more is another answer", "typing-preload.js", /times\+\+;/, "", "nothing typed after the check is lost", "a picture still loading, more words after the question, a yes: it asks about those"],
+  ["29 the page's own warning counts", "typing-preload.js", /const asks = .*?;/, "const asks = false;", "a switch counts, and nothing opens while it ends", "a switch changed in the phone, nothing typed: quit asks"],
+  ["30 nothing opens while it ends", "one-shell.js", /return this\.locked;/, "return false;", "a switch counts, and nothing opens while it ends", "Cases is turned on while Reset clears its files: it does not open"],
   // Last: without the rule the app closes and opens itself, and that copy is nobody's to stop.
   ["18 a crash mended long ago is over", "case-rules.js", /return f\.read \? "later" : "page";/, 'return "later";', "a crashed phone behind Cases", "the phone crashes with the panel closed, four times: back each time, and the app never closes itself"],
 ];

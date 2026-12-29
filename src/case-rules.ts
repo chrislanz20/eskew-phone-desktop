@@ -165,7 +165,7 @@ export interface Ending<P> {
   cover(p: P): void;
   /** They can all be used again. */
   uncover(): void;
-  /** "" = nothing typed there is unsaved. Typing more makes it another answer. */
+  /** "" = nothing there is unsaved. Doing more on it makes it another answer. */
   unsaved(p: P): Promise<string>;
   /** Somebody used the page since the last uncover(): for one that doesn't answer. */
   used(p: P): boolean;
@@ -180,7 +180,7 @@ export interface Ending<P> {
     sign out, reload, another page, closing a window. The pages are covered first and
     only then asked. Nothing unsaved, or exactly what the person agreed to lose: true,
     and the covers stay on until the pages are gone. Anything else: the covers come off
-    and the person is asked. A page in a call is left alone until all the rest is done. */
+    and the person is asked. While they are on, nothing new opens or loads (one-shell.ts later). A page in a call is left alone until all the rest is done. */
 export async function coverCheckAct<P>(e: Ending<P>): Promise<boolean | null> {
   const agreed = new Map<P, string>();
   let toldOfCall = false;
@@ -208,7 +208,8 @@ export async function coverCheckAct<P>(e: Ending<P>): Promise<boolean | null> {
     }
     if (clear && !found.length) return true;
     e.uncover();
-    const yes = await e.ask({ callActive: !!phone && !toldOfCall, typed: found.length > 0, silent: found.some(([, text]) => text === SILENT) });
+    const inCall = !!phone && (!toldOfCall || found.some(([p]) => p === phone));
+    const yes = await e.ask({ callActive: inCall, typed: found.some(([p]) => p !== phone), silent: found.some(([, text]) => text === SILENT) });
     if (e.over()) return null;
     if (!yes) return yes;
     if (phone) toldOfCall = true;

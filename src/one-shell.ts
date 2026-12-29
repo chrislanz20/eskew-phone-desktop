@@ -135,6 +135,10 @@ export class OneShell {
   private notices = 0;
   private buttonsColor = PAPER;
   private going: Going | null = null;
+  /** Everything is covered and asked, or already goes. What somebody wants opened meanwhile
+      waits here, the newest of each kind, and comes if the pages stay. */
+  private locked = false;
+  private readonly waiting = new Map<unknown, () => void>();
   private boxOpen = false;
   private readonly phonePage: Page;
   private casesPage: Page | null = null;
@@ -176,6 +180,8 @@ export class OneShell {
   /** What may be on the case side now (case-rules.ts caseView). Takes effect at
       once: nothing here waits. */
   showCases(view: "show" | "hide" | "none"): void {
+    if (view !== "show") this.waiting.clear(); // not for the next person
+    else if (!this.casesShown && this.later("show", () => this.showCases(view))) return;
     if (view === "none") this.dropCases();
     if (view === "show" && !this.cases) this.addCases();
     const shown = view === "show";
@@ -339,8 +345,8 @@ export class OneShell {
       if (d.reason === "clean-exit" || this.win.isDestroyed()) return;
       const soon = Date.now() - last < 30000;
       last = Date.now();
-      if (soon) again();
-      else open();
+      const act = (): void => (wc.isDestroyed() ? undefined : soon ? again() : open());
+      if (name === "bar" || !this.later(name, act)) act();
     });
   }
 
@@ -470,16 +476,21 @@ export class OneShell {
     this.stop();
     this.going = g;
     const ok = await coverCheckAct<Page>({
-      pages: g.pages,
+      // Asked for at the start of every look: from here nothing new opens (`later`).
+      pages: () => {
+        this.locked = g.kind !== "leave";
+        return g.pages();
+      },
       calling: () => (g.kind === "end" && this.deps.isCallActive() ? this.phonePage : null),
       cover: (p) => this.cover(p, g, g.words),
       uncover: () => {
+        this.locked = false;
         for (const p of this.allPages()) {
           this.uncover(p, g);
           p.used = false;
         }
       },
-      unsaved: (p) => unsaved(p.wc, p !== this.phonePage),
+      unsaved: (p) => unsaved(p.wc),
       used: (p) => p.used,
       ask: (f) => g.ask(f.typed, f.silent, f.callActive),
       over: () => this.going !== g,
@@ -496,20 +507,40 @@ export class OneShell {
     const g = this.going;
     if (!g) return;
     this.going = null;
+    this.locked = false;
     this.answer(null);
     for (const p of this.allPages()) this.uncover(p, g);
     if (g.kind === "end" && g.done) this.deps.stay();
+    setImmediate(() => {
+      if (this.locked || this.win.isDestroyed()) return;
+      const all = [...this.waiting.values()];
+      this.waiting.clear();
+      for (const act of all) act();
+    });
+  }
+
+  /** true = not now: `act` waits until nothing is about to end any more. */
+  private later(what: unknown, act: () => void): boolean {
+    if (this.locked) this.waiting.set(what, act);
+    return this.locked;
+  }
+
+  /** The person said yes to leaving the phone page: its own warning needn't ask again. */
+  get phoneMayGo(): boolean {
+    return this.phonePage.mayGo;
   }
 
   /** One page is closed or replaced: `act` does it. */
   private async leave(p: Page, yes: string, act: () => void): Promise<void> {
+    if (p.wc.isDestroyed() || this.later("leave", () => void this.leave(p, yes, act))) return;
+    this.waiting.delete("leave"); // this one is newer
     const where = p === this.casesPage ? "Cases" : p === this.phonePage ? "Phone" : "The second Cases window";
     const g: Going = {
       kind: "leave",
       page: p,
       pages: () => [p],
       words: "Loading...",
-      ask: (_typed, silent) => this.askInBar(silent ? `${where} isn't answering. Something typed there may not be saved.` : `${where} has typing that isn't saved.`, yes, "Keep it"),
+      ask: (_typed, silent) => this.askInBar(silent ? `${where} isn't answering. Something typed there may not be saved.` : `${where} has something that isn't saved.`, yes, "Keep it"),
     };
     if ((await this.go(g)) !== true) return;
     p.mayGo = true;
@@ -679,6 +710,8 @@ export class OneShell {
         return { action: "deny" };
       }
       if (isCasesUrl(url) || url.startsWith(`blob:${CASES_ORIGIN}/`)) {
+        const again = (): void => void (wc.isDestroyed() || wc.mainFrame.executeJavaScript(`window.open(${JSON.stringify(url)});0`, true).catch(() => undefined));
+        if (this.later("window", again)) return { action: "deny" };
         return {
           action: "allow",
           overrideBrowserWindowOptions: {
@@ -704,6 +737,10 @@ export class OneShell {
       }
       if (isCasesUrl(e.url)) {
         startedAt = e.url;
+        if (this.locked) {
+          e.preventDefault();
+          void this.leave(p, "Leave", () => (p === this.casesPage ? this.loadCases(e.url) : void wc.loadURL(e.url).catch(() => undefined)));
+        }
         return;
       }
       e.preventDefault();
@@ -826,7 +863,7 @@ export class OneShell {
   }
 
   private showCasesMessage(why: "offline" | "slow" | "stopped"): void {
-    if (!this.cases || this.page.up) return;
+    if (!this.cases || this.page.up || this.later("message", () => this.showCasesMessage(why))) return;
     this.stopLoadTimer();
     this.showingMessage = true;
     this.casesPage!.mayGo = true;
@@ -851,7 +888,8 @@ export class OneShell {
     if (!(by < 0 ? h.canGoBack() : h.canGoForward())) return;
     const go = (): void => (by < 0 ? h.goBack() : h.goForward());
     p.trip = { go, at: Date.now() };
-    go();
+    if (this.locked) void this.leave(p, "Leave", go);
+    else go();
   }
 
   /** Mouse back/forward buttons (Windows) move the case, like a browser. */
@@ -932,6 +970,8 @@ export class OneShell {
   /** A call rings or is answered: the phone is free at once, and the app stays. */
   callCameIn(): void {
     if (this.going?.page === this.phonePage) this.stop();
+    if (this.phonePage.why.has("load")) this.phone.webContents.stop(); // the page that rings is the one that stays
+    this.phonePage.mayGo = false;
     this.uncover(this.phonePage, "load");
     if (this.going?.kind !== "end") return;
     log.info("[one] a call came in: the app stays open");

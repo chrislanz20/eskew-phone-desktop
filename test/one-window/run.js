@@ -1056,7 +1056,7 @@ tests["a yes is only for what they were shown"] = async function () {
   const a = await behindCases("yes");
   const words = async () => (await a.bar()).words || "";
   const asks = (what, ms = 5000) => until(async () => what.test(await words()), ms);
-  const typedOnly = /^Something you typed isn't saved yet/;
+  const typedOnly = /^Something isn't saved yet/;
   const add = async (text) => { await a.in("cases", "note.focus()"); await a.write("cases", text); };
   const note = () => a.in("cases", "note.value");
   const quit = () => a.main("E.app.quit()").catch(() => {});
@@ -1179,6 +1179,40 @@ tests["nothing typed after the check is lost"] = async function () {
   state.slowPicture = false;
   await a.stop();
 };
+// The tenth review: work nobody typed, and Cases coming up while the app is on its way out.
+tests["a switch counts, and nothing opens while it ends"] = async function () {
+  let a = await behindCases("switch");
+  const words = async () => (await a.bar()).words || "", asks = () => until(async () => /isn't saved/.test(await words()), 5000);
+  await a.in("cases", "note.value = ''"); await a.click("bar", '[data-id="phone"]'); await sleep(400);
+  const quit = () => a.main("E.app.quit()").catch(() => {});
+  await a.in("phone", "window.own = (e) => e.preventDefault(); addEventListener('beforeunload', own)"); // what Workflows does for a switch
+  quit();
+  ok("a switch changed in the phone, nothing typed: quit asks", !!(await asks()) && !a.gone, a.gone ? "the app closed" : await words());
+  if (a.gone) return void (await a.stop());
+  const n = await a.in("bar", 'document.getElementById("yes").notice');
+  await a.click("phone", "#text"); await a.click("bar", "#yes");
+  ok("one more pressed while it asks, a yes: it asks about that one", !!(await until(async () => /isn't saved/.test(await words()) && (await a.in("bar", 'document.getElementById("yes").notice')) !== n, 5000)) && !a.gone);
+  await a.click("bar", "#no"); await sleep(300);
+  await a.in("phone", "removeEventListener('beforeunload', own); window.own = (e) => { e.returnValue = 'A call is on.'; }; addEventListener('beforeunload', own)"); // what the calling library does
+  quit();
+  ok("a page that only answers in words is heard too", !!(await asks()) && !a.gone);
+  await a.click("bar", "#no"); await a.in("phone", "removeEventListener('beforeunload', own)");
+  await a.stop();
+
+  state.on = null;
+  a = await launch("reset", { saved: true });
+  await until(async () => (await a.in("phone", "document.readyState")) === "complete"); await sleep(1500);
+  await a.main(`(() => { globalThis.exits = 0; E.app.relaunch = () => {}; E.app.exit = () => { exits++; }; const s = page("https://eskewphone.info").session; s.clearCache = () => new Promise((r) => setTimeout(r, 4000)); })()`);
+  await a.in("phone", "eskewDesktop.resetReload()"); await sleep(1200);
+  await a.in("phone", "eskewDesktop.phonePerson('ana', true)"); await sleep(1800);
+  const during = await a.cases(), early = await a.main("exits");
+  ok("Cases is turned on while Reset clears its files: it does not open", early === 0 && during.there === 0, JSON.stringify({ early, during }));
+  ok("and Reset goes ahead", !!(await until(async () => (await a.main("exits")) === 1, 8000)));
+  await until(async () => /true/.test(await a.covers()), 6000); await a.goBack();
+  ok("Go back: the app stays, and Cases opens then", !!(await until(async () => (await a.cases()).seen, 8000)));
+  state.on = true;
+  await a.stop();
+};
 tests["a download is only for who started it"] = async function () {
   const a = await behindCases("download");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-files-"));
@@ -1289,7 +1323,7 @@ process.on("exit", () => apps.forEach((a) => a.gone || a.proc?.kill("SIGKILL")))
       if (ONLY && ![...(ONLY === "opens every time" ? [] : ["layout"]), ...ONLY.split("|")].includes(name)) continue;
       console.log(`\n${name}`);
       try { await Promise.race([fn.call(ctx), new Promise((_, no) => setTimeout(() => no(new Error("took too long")), Math.max(100000, STARTS * 15000)).unref())]); } catch (e) { ok(name + ": ran to the end", false, e.message.split("\n")[0]); }
-      const held = [...(state.phoneSlow || []), ...(state.casesHeld || [])]; Object.assign(state, { phoneSlow: null, slowPicture: false, casesSlow: false, casesHeld: null, casesDown: false, phoneDown: false, phoneBlank: false, readFails: false }); held.forEach((f) => f());
+      const held = [...(state.phoneSlow || []), ...(state.casesHeld || [])]; Object.assign(state, { phoneSlow: null, slowPicture: false, casesSlow: false, casesHeld: null, casesDown: false, phoneDown: false, phoneBlank: false, readFails: false, on: true }); held.forEach((f) => f());
     }
   } finally {
     for (const a of apps) await a.stop();

@@ -1,15 +1,17 @@
 import { ipcRenderer } from "electron";
 
-// "Is there something typed on this page that isn't saved?" In the phone page and
-// every case page of the one-window app, from before the page's own code runs. The
-// page can not see it, and it changes nothing. It notes each box the person types in,
-// with what the box held before. Unsaved is any such box still on the page with other
-// words in it, or a page that itself asks before leaving. Search boxes and passwords
-// are not work and are skipped. The words stay here: the app only hears how many times
-// something was typed on this page, so typing after a question makes a new answer.
+// "Is there something on this page that isn't saved?" In the phone page and every
+// case page of the one-window app, from before the page's own code runs. The page can
+// not see it, and it changes nothing. It notes each box the person types in, with what
+// the box held before. Unsaved is any such box still on the page with other words in
+// it, OR a page that itself asks before leaving, as it would in a browser: only the page
+// knows about a switch. Search boxes and passwords are not work and are skipped. The
+// words stay here: the app only hears how many times something was typed (and, where the
+// page itself asks, pressed), so anything done after a question makes a new answer.
 
 const boxes = new Map<HTMLElement, string>();
 let times = 0;
+let presses = 0;
 const read = (el: HTMLElement): string => (el.isContentEditable ? el.innerText : (el as HTMLInputElement).value ?? "");
 
 function box(t: EventTarget | undefined): HTMLElement | null {
@@ -33,14 +35,18 @@ const note = (e: Event): void => {
 };
 window.addEventListener("beforeinput", note, true);
 window.addEventListener("input", note, true); // lists, ticks and dates have only this one
+for (const what of ["click", "pointerup", "drop"]) window.addEventListener(what, (e) => e.isTrusted && presses++, true);
 
-ipcRenderer.on("typing:look", (_e, answerTo: string, askPage: boolean) => {
+ipcRenderer.on("typing:look", (_e, answerTo: string) => {
   let typed = false;
   for (const [el, before] of boxes) {
     if (!el.isConnected) boxes.delete(el);
     else if (read(el).trim() !== "" && read(el) !== before) typed = true;
   }
-  const leaving = new Event("beforeunload", { cancelable: true });
-  if (askPage) window.dispatchEvent(leaving);
-  ipcRenderer.send(answerTo, typed || leaving.defaultPrevented ? `${performance.timeOrigin} ${times}` : "");
+  // The browser's own kind of event: a page may answer by words alone (a live call does).
+  const leaving = document.createEvent("BeforeUnloadEvent");
+  leaving.initEvent("beforeunload", false, true);
+  window.dispatchEvent(leaving);
+  const asks = leaving.defaultPrevented || leaving.returnValue !== "";
+  ipcRenderer.send(answerTo, typed || asks ? `${performance.timeOrigin} ${times}${asks ? ` ${presses}` : ""}` : "");
 });

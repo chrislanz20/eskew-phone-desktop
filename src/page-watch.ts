@@ -38,10 +38,9 @@ export async function showsNothing(wc: WebContents): Promise<boolean> {
 }
 
 let looks = 0;
-/** Is something typed on the page and not saved, as typing-preload.ts sees it? "" = no.
-    Anything typed later makes it another answer.
-    `askPage`: the page's own "leave without saving?" counts too. */
-export function unsaved(wc: WebContents, askPage: boolean): Promise<string> {
+/** Is there something on the page that isn't saved, typed or by the page's own "leave
+    without saving?" (typing-preload.ts)? "" = no. Anything done later is another answer. */
+export function unsaved(wc: WebContents): Promise<string> {
   // The address of what is on the screen now: a page still on its way holds nothing.
   if (wc.isDestroyed() || wc.isCrashed() || !wc.mainFrame.url.startsWith("https:")) return Promise.resolve("");
   const answerTo = `typing:is-${++looks}`;
@@ -55,6 +54,6 @@ export function unsaved(wc: WebContents, askPage: boolean): Promise<string> {
       done(typeof text === "string" ? text : SILENT);
     });
     // A key pressed just before the cover came down gets there first.
-    setTimeout(() => !wc.isDestroyed() && wc.send("typing:look", answerTo, askPage), 50);
+    setTimeout(() => !wc.isDestroyed() && wc.send("typing:look", answerTo), 50);
   });
 }

@@ -862,6 +862,7 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
   // instead; the default button keeps them on the call.
   page.on("will-prevent-unload", (event) => {
     if (win.isDestroyed()) return;
+    if (one?.phoneMayGo) return event.preventDefault(); // they were just asked in the bar
     // A sheet on a hidden or minimized window is never seen.
     if (win.isMinimized()) win.restore();
     win.show();
@@ -1001,7 +1002,9 @@ function oneWindowMenu(o: OneShell): OneWindowMenu {
 /** A call rings, starts or is answered. A yes to closing from before it doesn't
     count any more, even if the update has already been told to go (Mac). */
 function callMoved(): void {
-  one?.callCameIn();
+  if (!one) return;
+  clearLoadHangTimer(); // the page that rings is alive, and it is the one that stays
+  one.callCameIn();
 }
 
 async function askInBox(message: string, yes: string, no: string): Promise<boolean> {
