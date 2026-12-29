@@ -68,9 +68,9 @@ jobs:
       - name: "Mac: today's app updates itself"
         if: runner.os == 'macOS'
         run: |
-          printf '127.0.0.1 eskewphone.info www.eskewphone.info eskew-os.vercel.app github.com api.github.com\n' | sudo tee -a /etc/hosts > /dev/null
           mkdir feed; cp old/out/*.zip old/out/*.blockmap feed/
           (cd new && npx --no-install electron-builder --mac --publish never -c.extraMetadata.version=1.0.99) || exit 1
+          printf '127.0.0.1 eskewphone.info www.eskewphone.info eskew-os.vercel.app github.com api.github.com\n' | sudo tee -a /etc/hosts > /dev/null
           cp new/out/*1.0.99* new/out/latest-mac.yml feed/
           (cd feed && for f in "Eskew Phone"*; do mv "$f" "${f/Eskew Phone/Eskew-Phone}"; done; ls -l) # the names GitHub and latest-mac.yml give them
           for i in 1 2 3; do for way in quit button; do
