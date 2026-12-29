@@ -7,6 +7,7 @@ const fs = require("fs");
 const path = require("path");
 const dist = path.join(__dirname, "..", "..", "dist");
 const out = path.resolve(process.argv[2] || "shots/rules");
+const some = process.argv[3]?.split(","); // "11,12": only those
 const RULES = [
   ["1 one ringer", "one-shell.js", /cancel: d\.resourceType === "mainFrame" \|\| d\.resourceType === "subFrame"/, "cancel: false", "one ringer, and dialing only in the phone", "and never inside a case page"],
   ["2 the keyboard stays", "one-shell.js", /this\.phoneStatus = "ringing";/, 'this.phoneStatus = "ringing"; this.setPanel("open", { focus: true });', "a ring never takes the keyboard", "ring: every letter landed in the case box"],
@@ -18,11 +19,12 @@ const RULES = [
   ["8 a page with typing stays", "case-rules.js", /if \(!s\.up\)/, "if (true)", "a slow picture changes nothing", "27 seconds later it is the same page with the same words"],
   ["9 nobody before the phone says who", "case-rules.js", /return s\.live \? "show" : "none";/, 'return "show";', "nobody's cases before the phone says who", "yesterday's person on file, nobody confirmed: no case page, and none asked for"],
   ["10 off is off at once", "case-rules.js", /if \(cases === null \|\| /, "if (cases !== true || ", "the switch, on and off", "off: Cases is gone at once, the phone has the window"],
-  ["11 each window has its own warning", "one-shell.js", /if \(this\.deps\.closing\(\)\)\s+return;\s+e\.preventDefault\(\);\s+void this\.leave\(its/, "if (this.deps.closing() || this.casesPage?.mayGo) return; e.preventDefault(); void this.leave(its", "a second case window keeps its own warning", "closed while the first one reloads: it asks"],
-  ["12 covered before they are asked", "case-rules.js", /rest\.forEach\(\(p\) => e\.cover\(p\)\);/, "", "nothing typed after the check is lost", "Cases hangs while quitting: no word typed on the phone goes with the app"],
+  // Two guards say no here, the window's and its page's: both have to be wrong for a word to be lost.
+  ["11 each window has its own warning", "one-shell.js", /if \(p\.mayGo \|\| (this\.deps\.closing\(\)\)[\s\S]*?child\.on\("close", \(e\) => \{\s+if \()(this\.deps\.closing\(\)\))/, "if (p.mayGo || this.casesPage?.mayGo || $1this.casesPage?.mayGo || $2", "a second case window keeps its own warning", "closed while the first one reloads: it asks"],
+  ["12 covered before they are asked", "case-rules.js", /rest\.forEach\(\(p\) => e\.cover\(p\)\);/, "", "nothing typed after the check is lost", "Cases hangs while quitting, typed 0.7 s after the yes: no word goes with the app"],
   ["13 a call ends the question", "main.js", /one\?\.callCameIn\(\);/, "", "closing and updating ask first", "answered while it asks: the question goes, and the bar says why"],
   ["14 shortcuts go where the keyboard is", "case-rules.js", /if \(f\.window !== "main"\)/, "if (false)", "a second case window keeps its own warning", "Reload in the second window is for that window: it asks, and the phone stays as it is"],
-  ["15 a question to Sign out is for who pressed it", "one-shell.js", /if \(this\.going\?\.kind === "out"\)/, "if (false)", "the first person to answer for typing is the person", "somebody else signs in while it asks: the question goes and nobody is signed out"],
+  ["15 a question to Sign out is for who pressed it", "one-shell.js", /if \(this\.going\?\.kind === "out"\)/, "if (false)", "the first person to answer for typing is the person", "Stay signed in on the phone page: the bar stops asking, nothing is lost"],
   ["16 a closed panel never delays mending the phone", "case-rules.js", /return f\.read \? "later" : "page";/, 'return "later";', "a blank phone behind Cases", "the phone goes blank with the panel closed: mended by itself, as fast as today's app"],
   ["17 only an empty page is loaded again", "main.js", /\(0, page_watch_1\.showsNothing\)\(phonePage\(win\)\)/, "Promise.resolve(true)", "a blank phone behind Cases", "a healthy phone with the panel closed is never loaded again"],
   ["19 a page that doesn't answer is not empty", "page-watch.js", /setTimeout\(\(\) => r\(false\), 10000\)/, "setTimeout(() => r(true), 10000)", "a stuck phone behind Cases", "a healthy phone that stops answering for 30 s, panel closed: never loaded again, the unsent text is there"],
@@ -40,6 +42,7 @@ const RULES = [
 ];
 let bad = 0;
 RULES.forEach(([rule, file, from, to, only, mustFail], i) => {
+  if (some && !some.includes(rule.split(" ")[0])) return;
   const f = path.join(dist, file);
   const good = fs.readFileSync(f, "utf8");
   if ([...good.matchAll(new RegExp(from.source, "g"))].length !== 1) throw new Error("not found once: " + from);

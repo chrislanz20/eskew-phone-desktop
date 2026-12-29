@@ -1129,16 +1129,19 @@ tests["nothing typed after the check is lost"] = async function () {
   const yes = (a) => a.click("bar", "#yes").catch(() => {});
   const ends = (a, ms) => Promise.race([a.exited.then(() => true), sleep(ms).then(() => false)]);
 
-  let a = await start("late-hang");
-  const box = await a.spot("phone", "#text");
-  await a.in("cases", "setTimeout(() => { const t = Date.now(); while (Date.now() - t < 9000); }, 50); 1"); await sleep(200);
-  a.main("E.app.quit()").catch(() => {});
-  await a.asks(/isn't/); yes(a); await sleep(2200); // past the first look, in the middle of the last one
-  if (!a.gone) await a.hand("phone", "too late", "#text", box).catch(() => {});
-  await sleep(1500).then(() => a.ws.close());
-  const over = await ends(a, 20000); // Windows waits for the page that hangs
-  ok("Cases hangs while quitting: no word typed on the phone goes with the app", over ? state.typed.length === 0 : true, `${over ? "closed" : "open"}, the phone got ${JSON.stringify(state.typed)}`);
-  await a.stop();
+  let a;
+  for (const [name, when] of [["late-hang", 700], ["late-hang-2", 2200]]) { // while the pages are asked, and just before the app goes
+    a = await start(name);
+    const box = await a.spot("phone", "#text");
+    await a.in("cases", "setTimeout(() => { const t = Date.now(); while (Date.now() - t < 9000); }, 50); 1"); await sleep(200);
+    a.main("E.app.quit()").catch(() => {});
+    await a.asks(/isn't/); yes(a); await sleep(when);
+    if (!a.gone) await a.hand("phone", "too late", "#text", box).catch(() => {});
+    await sleep(1500).then(() => a.ws.close());
+    const over = await ends(a, 20000); // Windows waits for the page that hangs
+    ok(`Cases hangs while quitting, typed ${when / 1000} s after the yes: no word goes with the app`, over ? state.typed.length === 0 : true, `${over ? "closed" : "open"}, the phone got ${JSON.stringify(state.typed)}`);
+    await a.stop();
+  }
 
   a = await start("late-second");
   await a.click("cases", "#second");
