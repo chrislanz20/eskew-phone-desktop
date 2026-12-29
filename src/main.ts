@@ -616,9 +616,25 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
 
   loadAppUrl(win, initialUrl);
 
-  win.once("ready-to-show", () => {
-    win.show();
-  });
+  if (!one) {
+    win.once("ready-to-show", () => {
+      win.show();
+    });
+  } else {
+    // Windows skips that event now and then when other pages lie over the window's
+    // own (16 of 40 starts, measured), and the app would run without a window. So
+    // the bar having loaded is enough, or two seconds, whichever comes first.
+    let opened = false;
+    const open = (): void => {
+      if (opened || win.isDestroyed()) return;
+      opened = true;
+      if (!win.isVisible()) win.show();
+    };
+    win.once("show", open); // a Call link got there first
+    win.once("ready-to-show", open);
+    win.webContents.once("did-finish-load", open);
+    setTimeout(open, 2000);
+  }
 
   // Inject a CSS rule that makes the app's top bar draggable. The web app
   // has a sticky brand-colored header at the top of every dashboard page —
