@@ -1,0 +1,75 @@
+name: Test the installer (Windows)
+
+# A TEST ONLY. It can never release: read-only permission, no secrets, no signing, "--publish never",
+# and nothing leaves the machine except this run's own logs. No installer is uploaded.
+# Question: why does the Windows installer sometimes end in 2 seconds with nothing installed?
+on:
+  push:
+    branches: [test/installer-dec29]
+
+permissions:
+  contents: read
+
+jobs:
+  # A first install, straight after the build, on a machine that never had the app. 30 machines each.
+  fresh:
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        version: [ours, live]
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    steps: &steps
+      - name: Keep line endings as they are in the repo
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # ours: the one-window branch. live: origin/main, what staff have today.
+          ref: ${{ matrix.version == 'live' && '061840d951e300d597e9ac72070fdb8c70ab0d19' || 'e91b708018541fe47c3669ad3502514cd54b9205' }}
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: test-code
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - run: npm run build:ts
+      - name: Write down every program that starts and how it ends
+        shell: pwsh
+        run: |
+          auditpol /set /subcategory:"{0CCE922B-69AE-11D9-BED3-505054503030}" /success:enable
+          auditpol /set /subcategory:"{0CCE922C-69AE-11D9-BED3-505054503030}" /success:enable
+          reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit /v ProcessCreationIncludeCmdLine_Enabled /t REG_DWORD /d 1 /f
+      - name: Build the real Windows installer, unsigned, kept on this machine
+        run: npx --no-install electron-builder --win --publish never
+      - name: Install
+        shell: pwsh
+        run: ./test-code/test/installer/run.ps1 -Kind ${{ matrix.kind || 'fresh' }} -Times ${{ matrix.times || 1 }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installer-${{ matrix.version }}-${{ matrix.kind || 'fresh' }}-${{ matrix.n || 0 }}
+          path: installer-logs
+          retention-days: 14
+
+  # One build, 30 installs in a row: after an uninstall, and over a running app the two ways an update does it.
+  repeat:
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [ours, live]
+        kind: [after-uninstall, over-running, over-running-button]
+        times: [30]
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    steps: *steps
