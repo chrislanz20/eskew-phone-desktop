@@ -36,7 +36,7 @@ function cert() {
   return { key: fs.readFileSync(path.join(dir, "k.pem")), cert: fs.readFileSync(path.join(dir, "c.pem")) };
 }
 
-const state = { on: true, who: "ana", readFails: false, phoneSlow: null, slowPicture: false, caseLogins: 0, phoneLoads: [], casesLoads: [], phoneDown: false, phoneBlank: false, casesDown: false, casesSlow: false };
+const state = { on: true, who: "ana", readFails: false, phoneSlow: null, slowPicture: false, caseLogins: 0, phoneLoads: [], casesLoads: [], phoneDown: false, phoneBlank: false, casesDown: false, casesSlow: false, slowFiles: [] };
 let server;
 
 class App {
@@ -877,6 +877,51 @@ tests["a crashed phone behind Cases"] = async function () {
   // again every time, and never gets as far as closing itself to clear its files.
   ok("the phone crashes with the panel closed, four times: back each time, and the app never closes itself", back.length === 4 && back.every(Boolean) && !a.gone && (await a.shut().catch(() => false)) && (await a.caseKept().catch(() => false)), back.join());
   if (!a.gone) await a.quit().catch(() => {});
+};
+tests["a stuck phone behind Cases"] = async function () {
+  const a = await behindCases("stuck");
+  a.main(`page("https://eskewphone.info").reload()`).catch(() => {});
+  await until(() => a.in("phone", "document.readyState === 'complete' && !!window.born")); // the look comes 9 s from now
+  const born = await a.born();
+  await a.in("phone", "text.value = 'not sent yet'; 1");
+  await sleep(6500);
+  await a.in("phone", "setTimeout(() => { const t = Date.now(); while (Date.now() - t < 30000); }, 50); 1");
+  await sleep(33000); // nobody asks it anything meanwhile
+  const now = await until(a.born, 5000);
+  ok("a healthy phone that stops answering for 30 s, panel closed: never loaded again, the unsent text is there", !!born && now === born && (await a.in("phone", "text.value")) === "not sent yet" && (await a.shut()));
+  await a.click("bar", '[data-id="phone"]'); await sleep(7000);
+  ok("and still there with the panel open again", (await a.born()) === born && (await a.in("phone", "text.value")) === "not sent yet");
+  await a.stop();
+};
+tests["a download is only for who started it"] = async function () {
+  const a = await behindCases("download");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-files-"));
+  await a.main(`E.app.setPath("downloads", ${JSON.stringify(dir)})`);
+  await a.main(`(() => { globalThis.ended = []; E.session.fromPartition("persist:eskewos").on("will-download", (_e, i) => i.once("done", (_x, s) => ended.push(s))); })()`);
+  await a.in("cases", "note.value = ''");
+  const begin = async () => {
+    const n = state.slowFiles.length;
+    await a.in("cases", `(() => { const l = document.createElement("a"); l.href = "/slow.csv"; l.download = ""; document.body.append(l); l.click(); l.remove(); })()`);
+    return until(() => state.slowFiles.length > n && fs.readdirSync(dir).length > 0);
+  };
+  const out = async () => { a.in("phone", "signOut()").catch(() => {}); await until(async () => (await a.in("phone", "location.pathname")) === "/login"); await sleep(400); };
+  const back = async (who) => { await a.in("phone", `signIn('${who}')`).catch(() => {}); return until(async () => (await a.cases()).seen, 12000); };
+  const said = async () => { const seen = []; for (let i = 0; i < 25; i++) { const w = (await a.bar()).words; if (w) seen.push(w); await sleep(100); } return seen; };
+  const end = async (n) => { state.slowFiles.splice(0).forEach((f) => f()); await until(() => a.main(`ended.length >= ${n}`), 8000); };
+
+  await begin(); await end(1);
+  ok("a slow download, nobody leaves: the bar says where it is", (await said()).some((w) => /anas-slow-file/.test(w)));
+  await sleep(9000);
+  await begin(); await out(); await back("ana"); await end(2);
+  let words = await said();
+  ok("signed out and in again before it ends: no notice of it", words.length === 0, words[0] || "");
+  ok("and the file is in Downloads all the same", fs.readdirSync(dir).filter((f) => fs.readFileSync(path.join(dir, f), "utf8").endsWith("5,6")).length === 2, fs.readdirSync(dir).join());
+  await sleep(500);
+  await begin(); await out(); const bo = await back("bo"); await end(3);
+  words = await said();
+  ok("somebody else signs in before it ends: no file name and no Show it for them", bo && words.length === 0, `${await a.main("ended.join()")} ${words[0] || ""}`);
+  await a.quit().catch(() => {});
+  state.who = "ana";
 };
 tests["Sign out with no case page open"] = async function () {
   const ASK = "(async () => { const t = performance.now(); const v = await eskewDesktop.beforeSignOut(); return [v, Math.round(performance.now() - t)]; })()";

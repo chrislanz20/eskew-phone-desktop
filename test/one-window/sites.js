@@ -107,6 +107,10 @@ exports.start = async (cert, state) => {
     if (state.casesDown) return req.socket.destroy();
     if (state.casesSlow) return; // never answers
     if (req.url === "/file.csv") { res.writeHead(200, { "content-type": "text/csv", "content-disposition": 'attachment; filename="one-window-test.csv"' }); return res.end("made,up\n1,2\n"); }
+    if (req.url === "/slow.csv") { // half of it now, the rest when the test says so
+      res.writeHead(200, { "content-type": "text/csv", "content-disposition": 'attachment; filename="anas-slow-file.csv"', "content-length": "19" });
+      res.write("made,up\n1,"); res.on("error", () => {}); state.slowFiles.push(() => res.end("2\n3,4\n5,6")); return;
+    }
     if (req.url === "/never.png") return; // a picture that never comes
     if (req.url === "/favicon.ico") return res.writeHead(404).end();
     state.casesLoads.push(req.url);
