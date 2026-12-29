@@ -1,0 +1,72 @@
+name: Test one window (Windows)
+
+# A TEST ONLY. It can never release: read-only permission, no secrets, no
+# signing, "--publish never", and nothing is uploaded except this run's own
+# pictures and logs. Runs on the feature branch, or by hand.
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/cases-tab-dec28]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: one-window-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check:one-window
+      - run: npm run check:dial-link
+      - run: npm run check:ring-focus
+      - name: Build the real Windows installer, unsigned, kept on this machine
+        run: npx --no-install electron-builder --win --publish never
+      - name: Install it the way staff do
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem out\*-Setup.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'Eskew Phone.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'the app was not installed' }
+          Start-Sleep 5
+          Get-Process 'Eskew Phone' -ErrorAction SilentlyContinue | Stop-Process -Force
+          "EXE=$($exe.FullName)" >> $env:GITHUB_ENV
+      - name: A bigger screen, if this machine allows it
+        shell: pwsh
+        continue-on-error: true
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: Drive the installed app
+        shell: bash
+        run: node test/one-window/run.js --app "$EXE" --out shots/100
+      - name: Again at 125 percent
+        if: always()
+        shell: bash
+        run: node test/one-window/run.js --app "$EXE" --out shots/125 --scale 1.25
+      - name: Again at 150 percent
+        if: always()
+        shell: bash
+        run: node test/one-window/run.js --app "$EXE" --out shots/150 --scale 1.5
+      - name: Take each hard rule out and check the test notices
+        if: always()
+        shell: bash
+        run: node test/one-window/prove-rules.js shots/rules
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: one-window-windows
+          path: shots
+          retention-days: 7

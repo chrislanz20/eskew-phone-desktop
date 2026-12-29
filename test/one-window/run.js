@@ -25,7 +25,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = [];
 const ok = (name, pass, note = "") => { results.push({ name, pass: !!pass }); console.log(`${pass ? "PASS" : "FAIL"}  ${name}${note !== "" ? "  [" + note + "]" : ""}`); };
 const info = (m) => console.log(`      ${m}`);
-async function until(f, ms = 8000) { const t = Date.now(); let v; do { try { v = await f(); if (v) return v; } catch {} await sleep(100); } while (Date.now() - t < ms); return v; }
+let lastError = null;
+async function until(f, ms = 8000) { const t = Date.now(); let v; lastError = null; do { try { v = await f(); if (v) return v; } catch (e) { lastError = e; } await sleep(100); } while (Date.now() - t < ms); return v; }
 
 function cert() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-cert-"));
@@ -46,20 +47,21 @@ class App {
   exe() { return EXE ? [EXE, []] : [require(path.join(ROOT, "node_modules", "electron")), [ROOT]]; }
   async start({ saved = false } = {}) {
     if (saved) fs.writeFileSync(path.join(this.dir, "one-window.json"), '{"on":true}');
-    const port = 9300 + Math.floor(Math.random() * 600);
     const [exe, first] = this.exe();
-    this.proc = cp.spawn(exe, [`--inspect=${port}`, ...first, ...this.args()], { stdio: ["ignore", "pipe", "pipe"] });
+    this.proc = cp.spawn(exe, ["--inspect=127.0.0.1:0", ...first, ...this.args()], { stdio: ["ignore", "pipe", "pipe"] });
     this.log = fs.createWriteStream(path.join(OUT, `${this.name}.log`), { flags: "a" });
     this.proc.stdout.pipe(this.log); this.proc.stderr.pipe(this.log);
     this.exited = new Promise((r) => this.proc.on("exit", (c) => { this.gone = true; r(c); }));
-    const list = await until(async () => (await fetch(`http://127.0.0.1:${port}/json`)).json(), 40000);
-    this.ws = new WebSocket(list[0].webSocketDebuggerUrl);
+    let text = "";
+    this.proc.stderr.on("data", (d) => (text += d));
+    const url = await until(() => text.match(/Debugger listening on (ws:\S+)/)?.[1], 40000);
+    this.ws = new WebSocket(url);
     await new Promise((r, j) => { this.ws.onopen = r; this.ws.onerror = j; });
     this.n = 0; this.waits = new Map();
     this.ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id) { this.waits.get(d.id)?.(d); this.waits.delete(d.id); } };
     this.ws.onclose = () => { for (const w of this.waits.values()) w({ result: { exceptionDetails: { text: "closed" } } }); this.waits.clear(); };
     // Nothing may leave the machine or open on it: record instead.
-    await until(() => this.main(`(() => {
+    const ready = await until(() => this.main(`(() => {
       const from = (f) => process.getBuiltinModule("module").createRequire(f);
       const e = from(process.execPath)("electron"); globalThis.E = e; globalThis.req = from(e.app.getAppPath() + "/dist/main.js"); globalThis.out = globalThis.out || [];
       if (!e.shell.__s) { e.shell.openExternal = async (u) => { out.push(u); }; e.shell.showItemInFolder = (f) => { out.push("show:" + f); }; e.shell.__s = 1;
@@ -68,11 +70,13 @@ class App {
       globalThis.page = (o) => pages().filter((w) => w.getURL().startsWith(o)).sort((a, b) => a.id - b.id)[0];
       globalThis.main_ = () => e.BrowserWindow.getAllWindows().sort((a, b) => a.id - b.id).find((w) => w.getTitle() !== "Cases" );
       return e.app.isReady() && !!main_(); })()`), 20000);
+    if (!ready) throw new Error("the app did not get ready: " + (lastError?.message ?? "not yet"));
     await this.front();
     return this;
   }
   /** The keyboard checks mean nothing unless the app really is in front. */
   async front() {
+    if (process.env.ONE_WINDOW_NO_FRONT) return;
     await until(() => this.main(`(() => { const w = main_(); if (!w.isVisible()) return false; E.app.focus({ steal: true }); w.focus(); return w.isFocused(); })()`), 8000);
     await sleep(200);
   }
@@ -461,6 +465,7 @@ const tests = {
   },
 };
 
+for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(130));
 process.on("exit", () => apps.forEach((a) => a.gone || a.proc?.kill("SIGKILL"))); // never leave an app running
 (async () => {
   server = await sites.start(cert(), state);
