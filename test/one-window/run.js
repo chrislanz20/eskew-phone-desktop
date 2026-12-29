@@ -1283,11 +1283,12 @@ tests["everything pressed under a cover goes through one gate"] = async function
   ok("Quit, a second window slow, then Calls to file and everything else that can be pressed: nothing happens, then or later", /Closing/.test(under) && /Closing/.test(still) && asked && JSON.stringify(end) === JSON.stringify({ path: was, born: true, dials: 0, loads: had, outside, zoom: 0 }), `${under} | ${still} | ${asked} | ${had} ${outside} ${was} | ${JSON.stringify(end)}`);
   if (a.gone) return;
 
+  await a.in("cases", "history.pushState(null, '', '/matters')");
   await a.in("cases", busy(5000)); await sleep(200);
   await a.in("bar", 'window.shell.press("calls-to-file")'); await sleep(300);
   a.main("E.app.quit()").catch(() => {}); await sleep(400);
   const late = await a.covers(); await asks(); await a.click("bar", "#no"); await sleep(1500);
-  ok("Calls to file while Cases is too busy to hear it, then Quit: it is not kept for later", /Closing/.test(late) && (await path()) === was, `${late} | ${await path()}`);
+  ok("Calls to file while Cases is too busy to hear it, then Quit: it is not kept for later", /Closing/.test(late) && (await path()) === "/matters", `${late} | ${await path()}`);
   await a.click("bar", '[data-id="calls-to-file"]'); await sleep(800);
   ok("pressed with nothing covered, it works", (await path()) === "/phone-notes", await path());
 
@@ -1296,10 +1297,12 @@ tests["everything pressed under a cover goes through one gate"] = async function
   await a.in("cases", busy(4000)); await sleep(200);
   a.in("phone", "signOut()").catch(() => {}); await sleep(400);
   const out = await a.covers();
-  await a.main('tray("Reload")'); await sleep(1500);
-  const same = (await a.in("phone", "born").catch(() => "")) === now, held = await a.covers(); await a.shot("32-tray-reload-while-signing-out");
+  await a.main('tray("Reload")'); await sleep(300);
+  const held = await a.covers(); await a.shot("32-tray-reload-while-signing-out");
+  // Cases says nothing for so long that it asks, for the same press of Sign out.
+  const stillAsked = !!(await asks()), same = (await a.in("phone", "born").catch(() => "")) === now; await a.click("bar", "#yes").catch(() => {});
   const left = !!(await until(async () => (await a.in("phone", "location.pathname")) === "/login", 9000));
-  ok("Sign out, Cases slow, Reload from the tray: the phone stays, and Sign out goes through", /Signing/.test(out) && same && /Signing/.test(held) && left, `${out} | ${same} | ${held} | ${left}`);
+  ok("Sign out, Cases slow, Reload from the tray: the phone stays, and Sign out goes through", /Signing/.test(out) && same && /Signing/.test(held) && stillAsked && left, `${out} | ${same} | ${held} | ${stillAsked} | ${left}`);
   await sleep(1500); const at = await a.in("phone", "born"); await a.main('tray("Reload")');
   ok("the tray's Reload with nothing covered: the phone loads again", !!(await until(async () => { const b = await a.in("phone", "born"); return b && b !== at; }, 6000)));
   await a.stop();
