@@ -1213,6 +1213,45 @@ tests["a switch counts, and nothing opens while it ends"] = async function () {
   state.on = true;
   await a.stop();
 };
+// The eleventh review: a Reload pressed under the covers came later and dropped a call, and of two crashed windows one came back.
+tests["what is pressed while all is covered is dropped"] = async function () {
+  const a = await behindCases("dropped");
+  const asks = () => until(async () => /isn't/.test((await a.bar()).words || ""), 6000);
+  const reload = () => a.main(`E.Menu.getApplicationMenu().items.find((i) => i.label === "&View").submenu.items.find((i) => i.label === "Reload").click()`);
+  const hang = async () => { await a.in("cases", "setTimeout(() => { const t = Date.now(); while (Date.now() - t < 5000); }, 50); 1"); await sleep(200); };
+  await a.in("cases", "note.value = ''"); await a.click("bar", '[data-id="phone"]'); await sleep(400);
+  await a.front(); await a.click("phone", "#text");
+  const born = await a.in("phone", "born");
+  await hang();
+  a.in("phone", "window.said = null; signOut().then((s) => { window.said = s; })").catch(() => {}); await sleep(400);
+  const covers = await a.covers();
+  await reload(); await sleep(200);
+  await a.in("phone", "ring(true)").catch(() => {}); await sleep(300); await a.click("phone", "#answer").catch(() => {});
+  const asked = !!(await asks()); await a.click("bar", "#no"); await sleep(4000);
+  const now = await a.in("phone", "[born === " + JSON.stringify(born) + ", osc.context.state].join()").catch((e) => String(e));
+  ok("Reload pressed on the phone while Sign out checks, a call is answered, Sign out is cancelled: the call goes on", /Signing/.test(covers) && asked && now === "true,running", `[${covers}] ${asked} ${now}`);
+  if (now !== "true,running") return void (await a.stop());
+
+  await a.in("phone", "window.own = (e) => { e.returnValue = 'A call is on.'; }; addEventListener('beforeunload', own)"); // what the calling library does
+  await a.main(`globalThis.boxes = []; E.dialog.showMessageBoxSync = (_w, b) => { boxes.push(b.message + " " + b.detail); return 0; }; 1`);
+  await a.click("phone", "#text"); await reload(); await sleep(1500);
+  const box = await a.main("boxes.join()");
+  ok("Reload in a call: today's own box, a live call will hang up", box === "Leave this page? A live call will hang up and unsaved changes will be lost." && (await a.in("phone", "born")) === born, box);
+  await a.in("phone", "removeEventListener('beforeunload', own)"); await a.click("phone", "#end"); await sleep(400);
+
+  const others = "E.BrowserWindow.getAllWindows().filter((w) => w !== main_())";
+  const births = () => Promise.race([a.main(`Promise.all(${others}.map((w) => w.webContents.mainFrame.executeJavaScript("document.readyState === 'complete' && window.born || ''").catch(() => "")))`), sleep(1500).then(() => [])]);
+  await a.click("cases", "#second"); await until(async () => (await births()).filter(Boolean).length === 1);
+  await a.click("cases", "#second"); await until(async () => (await births()).filter(Boolean).length === 2);
+  const were = await births();
+  await hang(); a.main("E.app.quit()").catch(() => {}); await sleep(400);
+  const under = await a.covers();
+  await a.main(`${others}.forEach((w) => w.webContents.forcefullyCrashRenderer()); 1`);
+  await asks(); await a.shot("30-two-crashed-while-closing"); await a.click("bar", "#no");
+  const back = await until(async () => { const b = (await births()).filter(Boolean); return b.length === 2 && b.every((x) => !were.includes(x)); }, 12000);
+  ok("two Cases windows crash while the app is closing, and it stays: both come back", were.length === 2 && /Closing/.test(under) && !!back, `${were} | ${under} | ${await births()}`);
+  await a.stop();
+};
 tests["a download is only for who started it"] = async function () {
   const a = await behindCases("download");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-files-"));

@@ -92,6 +92,8 @@ interface Page {
   mayGo: boolean;
   /** Where the person just sent it, to finish the trip after a yes. */
   trip: { go: () => void; at: number };
+  /** It crashed and is not open again yet: this opens it. */
+  mend: (() => void) | null;
 }
 
 /** One at a time: quit, restart or reset ("end"), sign out ("out"), one case page ("leave"). */
@@ -135,10 +137,9 @@ export class OneShell {
   private notices = 0;
   private buttonsColor = PAPER;
   private going: Going | null = null;
-  /** Everything is covered and asked, or already goes. What somebody wants opened meanwhile
-      waits here, the newest of each kind, and comes if the pages stay. */
+  /** Everything is covered and asked, or already goes. What a person presses now is dropped. */
   private locked = false;
-  private readonly waiting = new Map<unknown, () => void>();
+  private casesWait = false;
   private boxOpen = false;
   private readonly phonePage: Page;
   private casesPage: Page | null = null;
@@ -180,8 +181,8 @@ export class OneShell {
   /** What may be on the case side now (case-rules.ts caseView). Takes effect at
       once: nothing here waits. */
   showCases(view: "show" | "hide" | "none"): void {
-    if (view !== "show") this.waiting.clear(); // not for the next person
-    else if (!this.casesShown && this.later("show", () => this.showCases(view))) return;
+    this.casesWait = view === "show" && !this.casesShown && this.locked; // unlock() turns them on
+    if (this.casesWait) return;
     if (view === "none") this.dropCases();
     if (view === "show" && !this.cases) this.addCases();
     const shown = view === "show";
@@ -338,15 +339,20 @@ export class OneShell {
   /** The one repair for a page that dies: it is opened again, and one that dies
       again within 30 seconds gets `again` instead. (The phone page has today's, in
       main.ts.) No other page is touched for it. */
-  private mend(wc: WebContents, name: string, open: () => void, again: () => void): void {
+  private mend(wc: WebContents, name: string, open: () => void, again: () => void, p?: Page): void {
     let last = -Infinity;
     wc.on("render-process-gone", (_e, d) => {
       log.error(`[one] ${name} page gone: ${d.reason}`);
       if (d.reason === "clean-exit" || this.win.isDestroyed()) return;
-      const soon = Date.now() - last < 30000;
+      let act: (() => void) | null = Date.now() - last < 30000 ? again : open;
       last = Date.now();
-      const act = (): void => (wc.isDestroyed() ? undefined : soon ? again() : open());
-      if (name === "bar" || !this.later(name, act)) act();
+      if (!p) return act();
+      this.uncover(p, "load"); // what was on its way is gone too
+      p.mend = () => {
+        act?.();
+        act = null; // once
+      };
+      if (!this.locked) this.unlock();
     });
   }
 
@@ -378,6 +384,7 @@ export class OneShell {
       next: "",
       mayGo: false,
       trip: { go: () => undefined, at: 0 },
+      mend: null,
     };
     const fit = (): void => p.cover?.setBounds(p.area());
     if (own) on.on("bounds-changed", fit);
@@ -402,6 +409,7 @@ export class OneShell {
       this.uncover(p, "load");
     };
     p.wc.on("did-navigate", () => {
+      p.mend = null;
       settle();
       if (this.going?.page === p) this.stop(); // the page that was asked about is gone
     });
@@ -464,7 +472,7 @@ export class OneShell {
     const p = this.allPages().find((x) => x.cover?.webContents === cover);
     if (!p) return;
     this.stop();
-    if (!p.why.has("load")) return;
+    if (!p.why.has("load") || p.mend) return; // a page that crashed has nothing to go back to
     if (p === this.casesPage) this.stayOnPage();
     else p.wc.stop();
     this.uncover(p, "load");
@@ -476,7 +484,7 @@ export class OneShell {
     this.stop();
     this.going = g;
     const ok = await coverCheckAct<Page>({
-      // Asked for at the start of every look: from here nothing new opens (`later`).
+      // Asked for at the start of every look: from here nothing new opens.
       pages: () => {
         this.locked = g.kind !== "leave";
         return g.pages();
@@ -484,11 +492,11 @@ export class OneShell {
       calling: () => (g.kind === "end" && this.deps.isCallActive() ? this.phonePage : null),
       cover: (p) => this.cover(p, g, g.words),
       uncover: () => {
-        this.locked = false;
         for (const p of this.allPages()) {
           this.uncover(p, g);
           p.used = false;
         }
+        this.unlock();
       },
       unsaved: (p) => unsaved(p.wc),
       used: (p) => p.used,
@@ -507,22 +515,18 @@ export class OneShell {
     const g = this.going;
     if (!g) return;
     this.going = null;
-    this.locked = false;
     this.answer(null);
     for (const p of this.allPages()) this.uncover(p, g);
     if (g.kind === "end" && g.done) this.deps.stay();
-    setImmediate(() => {
-      if (this.locked || this.win.isDestroyed()) return;
-      const all = [...this.waiting.values()];
-      this.waiting.clear();
-      for (const act of all) act();
-    });
+    this.unlock();
   }
 
-  /** true = not now: `act` waits until nothing is about to end any more. */
-  private later(what: unknown, act: () => void): boolean {
-    if (this.locked) this.waiting.set(what, act);
-    return this.locked;
+  /** The covers are off. The two things that waited: Cases turned on, and pages that crashed. */
+  private unlock(): void {
+    this.locked = false;
+    if (this.win.isDestroyed()) return;
+    if (this.casesWait) this.showCases("show");
+    for (const p of this.allPages()) p.mend?.();
   }
 
   /** The person said yes to leaving the phone page: its own warning needn't ask again. */
@@ -532,8 +536,7 @@ export class OneShell {
 
   /** One page is closed or replaced: `act` does it. */
   private async leave(p: Page, yes: string, act: () => void): Promise<void> {
-    if (p.wc.isDestroyed() || this.later("leave", () => void this.leave(p, yes, act))) return;
-    this.waiting.delete("leave"); // this one is newer
+    if (p.wc.isDestroyed() || this.locked) return;
     const where = p === this.casesPage ? "Cases" : p === this.phonePage ? "Phone" : "The second Cases window";
     const g: Going = {
       kind: "leave",
@@ -642,6 +645,7 @@ export class OneShell {
     if (!isCasesUrl(url)) return;
     const wc = this.cases?.webContents;
     if (!wc || !this.casesShown) return openOutside(url); // as in today's app
+    if (this.locked) return;
     // The phone site asks twice when its first try gives it no window back, and
     // people double click. One press, one page.
     const now = Date.now();
@@ -693,7 +697,7 @@ export class OneShell {
       if (wc !== this.cases?.webContents) return;
       this.page = NO_PAGE;
       this.showCasesMessage("stopped");
-    });
+    }, p);
     this.whenStuck(p, "Reload Cases", () => wc.forcefullyCrashRenderer());
   }
 
@@ -710,8 +714,7 @@ export class OneShell {
         return { action: "deny" };
       }
       if (isCasesUrl(url) || url.startsWith(`blob:${CASES_ORIGIN}/`)) {
-        const again = (): void => void (wc.isDestroyed() || wc.mainFrame.executeJavaScript(`window.open(${JSON.stringify(url)});0`, true).catch(() => undefined));
-        if (this.later("window", again)) return { action: "deny" };
+        if (this.locked) return { action: "deny" };
         return {
           action: "allow",
           overrideBrowserWindowOptions: {
@@ -737,11 +740,7 @@ export class OneShell {
       }
       if (isCasesUrl(e.url)) {
         startedAt = e.url;
-        if (this.locked) {
-          e.preventDefault();
-          void this.leave(p, "Leave", () => (p === this.casesPage ? this.loadCases(e.url) : void wc.loadURL(e.url).catch(() => undefined)));
-        }
-        return;
+        return this.locked ? e.preventDefault() : undefined;
       }
       e.preventDefault();
       if (!e.url.startsWith("file:")) this.followFromCases(e.url); // file: = something dropped on the page
@@ -783,7 +782,7 @@ export class OneShell {
       this.mend(its.wc, "second case", () => its.wc.reload(), () => {
         close();
         this.tell("The second Cases window stopped working, so it was closed. Open it again.", "OK", undefined, 60000);
-      });
+      }, its);
       this.whenStuck(its, "Close it", close);
       this.applyCaseRules(its, child);
     });
@@ -863,7 +862,7 @@ export class OneShell {
   }
 
   private showCasesMessage(why: "offline" | "slow" | "stopped"): void {
-    if (!this.cases || this.page.up || this.later("message", () => this.showCasesMessage(why))) return;
+    if (!this.cases || this.page.up) return;
     this.stopLoadTimer();
     this.showingMessage = true;
     this.casesPage!.mayGo = true;
@@ -885,11 +884,11 @@ export class OneShell {
 
   private step(p: Page, by: 1 | -1): void {
     const h = p.wc.navigationHistory;
+    if (this.locked) return;
     if (!(by < 0 ? h.canGoBack() : h.canGoForward())) return;
     const go = (): void => (by < 0 ? h.goBack() : h.goForward());
     p.trip = { go, at: Date.now() };
-    if (this.locked) void this.leave(p, "Leave", go);
-    else go();
+    go();
   }
 
   /** Mouse back/forward buttons (Windows) move the case, like a browser. */
@@ -904,7 +903,7 @@ export class OneShell {
       page itself asks first, and nothing covers it. */
   reloadActive(fresh: boolean): void {
     const p = this.shortcutPage();
-    if (!p) return;
+    if (!p || this.locked) return;
     if (p.is === "cases") return this.reloadCases();
     const go = (): void => (fresh ? p.page.wc.reloadIgnoringCache() : p.page.wc.reload());
     if (p.is === "phone" && this.deps.isCallActive()) go();

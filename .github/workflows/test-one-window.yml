@@ -18,7 +18,7 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 110
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
     steps:
@@ -74,7 +74,7 @@ jobs:
         run: node test/one-window/run.js --app "$EXE" --out shots/150 --scale 1.5
       - name: Take each hard rule out and check the test notices
         if: ${{ !cancelled() && env.EXE }}
-        timeout-minutes: 30
+        timeout-minutes: 40
         shell: bash
         run: node test/one-window/prove-rules.js shots/rules
       - uses: actions/upload-artifact@v4

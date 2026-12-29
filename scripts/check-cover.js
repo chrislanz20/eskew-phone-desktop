@@ -13,8 +13,10 @@
 //      pressed, it gives the page back
 //   O  while everything that would end is covered, nothing new opens or loads: no Cases,
 //      no second window, no link; and once the question is answered and the app stays, Cases comes
+//   C  a live call is never dropped by a page that loads again
+//   M  a page that crashed is mended once nothing is about to end, every window of them
 //   S  somebody who only ever says yes gets there
-// Five days are written out: the orders the ninth and tenth reviews found.
+// Seven days are written out: the orders the ninth, tenth and eleventh reviews found.
 "use strict";
 const path = require("path"), Module = require("module"), { EventEmitter } = require("events");
 const arg = (n, d) => { const i = process.argv.indexOf("--" + n); return i > 0 ? process.argv[i + 1] : d; };
@@ -77,22 +79,23 @@ class Contents extends EventEmitter {
   reload() { return this.goes(this.url, true); } reloadIgnoringCache() { return this.reload(); }
   /** One trip, as the browser engine makes it. */
   goes(url, byApp) {
-    if (this === day.phone && day.call) return Promise.resolve(); // its own page asks first, as today (main.ts): they stay
     if (!byApp) { let no = false; this.emit("will-navigate", { url, preventDefault: () => (no = true) }); if (no) return Promise.resolve(); }
-    if (day.lock() && day.locked.has(this)) day.failed = new Broken("O", `${day.name(this)} loads ${url} while everything is covered`);
+    if (!url.startsWith("file:") && day.lock() && day.locked.has(this)) day.failed = new Broken("O", `${day.name(this)} loads ${url} while everything is covered`);
+    const inCall = this === day.phone && !!day.call; // Reload pressed in a call is today's own: only the page's warning asks
     const mine = (this.trip = {}), go = () => {
       if (this.trip !== mine || this.gone) return;
       if (this.warns() && !this.hung) { let ok = false; this.emit("will-prevent-unload", { preventDefault: () => (ok = true) }); if (!ok) { this.trip = null; return; } }
+      if (inCall && (this.hung || !day.call)) { day.call = null; this.asToday = true; } // a page that hangs has no warning
       if (!byApp) this.leftByPage = this.words.slice(); // a link on the page itself, as in any browser
       if (this.loading) { this.emit("did-fail-load", {}, -3, "", this.to, true); }
       this.loading = true; this.to = url;
       this.emit("did-start-loading"); this.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, url });
-      const how = day.r();
+      const how = this.crashed ? 0.5 : day.r();
       if (day.neverArrives || how < 0.1) return; // the site never answers
       setTimeout(() => {
         if (this.trip !== mine || this.gone) return;
         if (how < 0.2) { this.loading = false; this.trip = null; this.emit("did-fail-load", {}, -3, "", url, true); return this.stopped(); } // it was a download
-        if (how < 0.27) { this.replaced(); this.url = "chrome-error://x"; this.loading = false; this.trip = null; this.emit("did-fail-load", {}, -105, "", url, true); return this.stopped(); }
+        if (how < 0.27) { this.replaced(); this.url = "chrome-error://x"; this.crashed = false; this.loading = false; this.trip = null; this.emit("did-fail-load", {}, -105, "", url, true); return this.stopped(); }
         this.replaced(); this.url = url; this.crashed = false; this.trip = null; this.loading = this.pictures = true; this.emit("did-navigate", {}, url);
         this.emit("dom-ready");
         setTimeout(() => { if (this.trip || this.gone) return; this.loading = this.pictures = false; (this.whenLoaded || []).splice(0).forEach((f) => f()); this.stopped(); }, day.r() < 0.4 ? 20000 : 50);
@@ -104,7 +107,7 @@ class Contents extends EventEmitter {
   stop() { if (this.trip) { this.trip = null; this.loading = false; this.emit("did-fail-load", {}, -3, "", this.to, true); } this.stopped(); }
   stopped() { this.emit("did-stop-loading"); }
   /** Everything on the page is gone. */
-  replaced(own) { const by = this.leftByPage || []; this.leftByPage = null; if (!own) day.lost(this, this.words.filter((w) => !by.includes(w))); this.words = []; this.times = this.presses = 0; this.nav++; this.hung = false; this.waiting = []; }
+  replaced(own) { own ||= this.asToday; if (this === day.phone && day.call && !own) throw (day.failed = new Broken("C", "the phone page is loaded again and the call is gone")); const by = this.leftByPage || []; this.leftByPage = null; this.asToday = false; if (!own) day.lost(this, this.words.filter((w) => !by.includes(w))); this.words = []; this.times = this.presses = 0; this.nav++; this.hung = false; this.waiting = []; }
   forcefullyCrashRenderer() { this.dies(); }
   dies(own) { this.replaced(own); this.crashed = true; this.trip = null; this.loading = this.pictures = false; this.emit("render-process-gone", {}, { reason: "crashed" }); }
   close() { if (this.gone) return; if (!this.cover && !day.over) day.lost(this, this.words); this.gone = true; if (focused === this) focused = null; }
@@ -153,7 +156,7 @@ class Day {
     });
     this.phone = this.shell.phone.webContents; this.phone.url = PHONE + "/calls"; this.phone.nav = 1;
     this.phone.guard = this.r() < 0.6;
-    this.phone.on("will-prevent-unload", (e) => this.shell.phoneMayGo && e.preventDefault()); // else today's box: they stay
+    this.phone.on("will-prevent-unload", (e) => this.shell.phoneMayGo && e.preventDefault()); // main.ts; else today's box about the call, and they stay
     if (!off) { this.shell.showCases("show"); this.found(); this.arrives(); } if (this.r() < 0.7) this.shell.setPanel("open");
     if (!off && this.r() < 0.6) this.second();
     await pass(100); this.trail = [];
@@ -225,7 +228,7 @@ class Day {
   }
   /** Every page there is lies under a "Closing..." or "Signing out...": the app is asking them or already goes. */
   lock() {
-    const all = this.pages().filter((p) => p !== this.phone || !this.call), end = all.length && all.every((p) => /^(Closing|Signing)/.test(this.coverOf(p)?.shows || ""));
+    const all = this.pages().filter((p) => p !== this.phone || !this.call), kind = this.shell.going?.kind, end = kind && kind !== "leave" && !this.asking() && all.length && all.every((p) => /^(Closing|Signing)/.test(this.coverOf(p)?.shows || ""));
     this.locked = end ? new Set(all) : null; return !!end;
   }
   /** Somebody wants something new; while all is covered it must wait. */
@@ -293,6 +296,7 @@ class Day {
       openSecond: () => this.wants(() => this.second()), closeSecond: () => child?.close(),
       hangs: () => { if (typed.hung) return; typed.hung = true; const nav = typed.nav; if (typed !== this.phone) setTimeout(() => typed.hung && nav === typed.nav && typed.emit("unresponsive"), 5000); },
       wakes: () => this.wake(typed), crash: () => { if (typed !== this.phone) typed.dies(true); },
+      crashAll: () => this.pages().forEach((p) => p !== this.phone && p.dies(true)),
       ring: () => this.rings(false), answer: () => this.rings(true), hangUp: () => { this.call = null; this.shell.onCallActive(false); },
       yes: () => this.press(true), no: () => this.press(false),
       back: () => this.goBack(typed), panel: () => this.shell.press("phone"), barCrash: () => this.shell.ready(),
@@ -303,11 +307,13 @@ class Day {
     const cover = this.coverOf(p); if (!cover || !this.shell.goBackFrom) return;
     this.shell.goBackFrom(cover); seen.wentBack++;
     this.pages().forEach((x) => this.covered(x) || x.words.forEach((w) => w.shown.clear()));
-    if (this.coverOf(p) === cover) this.failed = new Broken("B", `"Go back" was pressed and ${this.name(p)} is still covered`);
+    if (this.coverOf(p) === cover && !p.crashed) this.failed = new Broken("B", `"Go back" was pressed and ${this.name(p)} is still covered`);
   }
   check() {
     if (this.failed) throw this.failed;
     this.lock(); this.found();
+    const down = !this.over && !this.shell.locked && !this.asking() && this.pages().find((p) => p !== this.phone && p.crashed && !p.trip);
+    if (down) { if (this.down !== down) { this.down = down; this.downAt = T.now; } else if (T.now - this.downAt > 1000) throw new Broken("M", `${this.name(down)} crashed and stays that way`); } else this.down = null;
     if (!this.locked && !this.shell.locked && !this.over && !this.asking() && this.wantsCases && !this.cases) { if (this.owed ? T.now - this.owed > 1000 : ((this.owed = T.now), false)) throw new Broken("O", "Cases was turned on and never came"); } else this.owed = 0;
     for (const p of this.pages()) {
       const c = this.coverOf(p);
@@ -318,7 +324,7 @@ class Day {
   async step(name, ms) { if (process.env.SAY) console.log(T.now - 1e9, name, ms, this.pages().map((p) => `${this.name(p)}${this.covered(p) ? " covered" : ""} ${p.words.map((w) => w.id + (w.shown.size ? "+" : ""))}`).join(" | ")); this.trail.push(name); this.steps()[name](); await quiet(); this.check(); await pass(ms); this.check(); }
   async live() {
     await this.open((this.wantsCases = this.r() < 0.75) === false);
-    const OFTEN = ["type", "type", "typeAgain", "typeAgain", "flip", "quit", "restart", "reset", "reload", "openCase", "closeSecond", "yes", "yes", "yes", "openSecond"];
+    const OFTEN = ["type", "type", "typeAgain", "typeAgain", "flip", "quit", "restart", "reset", "ring", "answer", "hangUp", "reload", "openCase", "closeSecond", "yes", "yes", "yes", "openSecond"];
     for (let i = 0; i < STEPS && !this.over; i++) await this.step(this.one([...Object.keys(this.steps()), ...OFTEN, ...OFTEN]), this.one([0, 5, 30, 55, 80, 300, 1000, 1600, 6000, 26000]));
     if (this.over) return;
     // Nobody touches anything but Yes: the app must close.
@@ -331,13 +337,19 @@ class Day {
   }
 }
 
-/** The three orders of the ninth review, the two of the tenth. */
+/** The three orders of the ninth review, the two of the tenth, the two of the eleventh. */
 const WRITTEN = {
   "Cases hangs while quitting, words typed on the phone meanwhile": async (d) => { d.r = () => 0.9; await d.open(); d.shell.setPanel("open"); d.cases.hung = true; d.end("Close anyway"); await pass(700); d.type(d.phone); d.type(d.phone); await pass(500); d.wake(d.cases); await pass(9000); },
   "a second window reloads slowly, typing goes on before the new page is there": async (d) => { d.r = () => 0.9; await d.open(); d.second(); const w = d.children[0], p = w.webContents; p.guard = false; d.type(p); d.shell.reloadActive(false); await pass(200); d.press(true); await pass(300); d.type(p); d.type(p); await pass(14000); },
   "a picture is still loading, words typed after the question": async (d) => { d.r = () => 0.3; await d.open(); d.phone.loading = d.phone.pictures = true; d.type(d.phone); d.end("Close anyway"); await pass(1700); d.type(d.phone); d.press(true); await pass(4000); if (!d.over && !d.asking()) throw new Broken("K", "nothing was asked"); },
   "a switch in the phone, nothing typed, then quit": async (d) => { d.r = () => 0.5; await d.open(); d.shell.setPanel("open"); d.flip(d.phone); d.end("Close anyway"); await pass(4000); if (!d.over && !d.asking()) throw new Broken("K", "nothing was asked"); },
   "Reset, Cases is turned on while the cache clears, a note is typed there": async (d) => { d.r = () => 0.5; await d.open(true); d.end("Reset now", () => new Promise((r) => setTimeout(r, 9000))); await pass(1000); d.wants(() => d.shell.showCases("show")); await pass(4000); if (d.cases) { d.type(d.cases); d.type(d.cases); } await pass(9000); },
+  "Sign out asks, Reload on the phone, a call is answered, Sign out is cancelled": async (d) => {
+    d.r = () => 0.5; await d.open(); d.shell.setPanel("open"); d.type(d.cases); d.cases.hung = true; void d.shell.okToSignOut(); await pass(300);
+    focusedWindow = d.win; d.phone.focus(); d.shell.reloadActive(false); await pass(100); d.rings(false); d.rings(true); await pass(3000); d.press(false); await pass(3000); d.press(true); await pass(9000); },
+  "two windows crash while the app is quitting, and it stays": async (d) => {
+    d.r = () => 0.5; await d.open(); d.second(); d.second(); d.type(d.phone); d.cases.hung = true; d.end("Close anyway"); await pass(300);
+    d.children.forEach((w) => w.webContents.dies(true)); await pass(3000); d.wake(d.cases); d.press(false); await pass(100); d.check(); await pass(9000); },
 };
 (async () => {
   const broke = {};
@@ -347,6 +359,6 @@ const WRITTEN = {
   for (let s = FIRST; s < FIRST + DAYS; s++) await run(`seed ${s}`, s, (d) => d.live());
   const n = Object.values(broke).reduce((a, b) => a + b.length, 0);
   for (const [rule, list] of Object.entries(broke).sort()) console.log(`BROKEN ${rule}, ${list.length} days. First: ${list[0]}`);
-  console.log(`check-cover: 5 written days and ${DAYS} days of ${STEPS} steps, ${n} broken. ${JSON.stringify(seen)}`);
+  console.log(`check-cover: 7 written days and ${DAYS} days of ${STEPS} steps, ${n} broken. ${JSON.stringify(seen)}`);
   process.exit(n ? 1 : 0);
 })();

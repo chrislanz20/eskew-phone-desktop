@@ -69,6 +69,7 @@ for (const callActive of tf) for (const typed of tf) {
   // RULE 4: closing asks when anything would be lost, and only then.
   eq(r.leaveQuestion({ callActive, typed }) === null, !callActive && !typed);
   eq(/isn't answering/.test(r.leaveQuestion({ callActive, typed, silent: true })), true, "a page that says nothing is asked about");
+  for (const silent of tf) eq(/hangs up/.test(r.leaveQuestion({ callActive, typed, silent }) || ""), callActive, "in a call it says that closing hangs up");
 }
 
 // A shortcut is for the window with the keyboard.
