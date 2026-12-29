@@ -24,8 +24,6 @@
       button:disabled { color: #b9b4b0; }
       button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
       svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
-      /* Windows puts its own window buttons at the right end of this bar. */
-      #right, #notice, body:not(.open):not(.wide) #left { padding-right: calc(10px + 100vw - env(titlebar-area-width, 100vw)); }
       .grow { flex: 1; }
       .title { font-weight: 600; }
       .open #phone { display: none; }
@@ -48,6 +46,8 @@
       .loading:not(.wide) #loading { display: block; }
       @keyframes go { from { left: -30%; } to { left: 100%; } }
       @media (prefers-reduced-motion: reduce) { #loading { animation: none; width: 100%; } }
+      /* Windows puts its own window buttons at the right end of this bar. */
+      #right, #notice, body:not(.open):not(.wide) #left { padding-right: calc(10px + 100vw - env(titlebar-area-width, 100vw)); }
     </style>
   </head>
   <body>

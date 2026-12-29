@@ -114,7 +114,14 @@ class App {
   bounds() { return this.main(`(() => { const w = main_(); return { content: w.getContentSize(), views: w.contentView.children.map((v) => v.getBounds()) }; })()`); }
   size(w, h) { return this.main(`main_().setContentSize(${w}, ${h})`).then(() => sleep(400)); }
   bar() { return this.in("bar", `({ cls: document.body.className, phone: document.body.dataset.phone, words: document.body.classList.contains("notice") ? document.getElementById("words").textContent : null })`); }
+  /** Every button in the bar can be seen and pressed: none under Windows' own. */
+  async barClear(where) {
+    const over = await this.in("bar", `(() => { const o = navigator.windowControlsOverlay; const end = o && o.visible ? o.getTitlebarAreaRect().right : innerWidth;
+      return [...document.querySelectorAll("button")].filter((b) => b.getClientRects().length).filter((b) => { const r = b.getBoundingClientRect(); const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return b.contains(top) && (r.right > end || r.left < 0); }).map((b) => b.textContent.trim() || b.title); })()`);
+    ok(`${where}: every button in the bar is clear of the window's own`, over.length === 0, over.join(", "));
+  }
   async shot(name) {
+    if (!name.includes("off") || name.includes("offline")) await this.barClear(name);
     const file = path.join(OUT, `${name}${SCALE ? "-" + SCALE : ""}.png`);
     if (process.platform === "darwin") {
       const id = (await this.main(`main_().getMediaSourceId()`)).split(":")[1];
