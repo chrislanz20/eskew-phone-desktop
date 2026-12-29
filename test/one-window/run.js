@@ -666,7 +666,7 @@ const tests = {
     ok("the cover says why, and has Go back within 5 seconds", await until(async () => (await a.covers()) === "Loading...,true", 5000), await a.covers());
     await a.shot("27-go-back");
     await a.goBack(); state.casesHeld.splice(0).forEach((f) => f()); state.casesHeld = null; await sleep(1000);
-    ok("Go back: the page and its words are there, and can be typed on", (await a.in("cases", "born")) === stay && (await a.covers()) === "" && (await a.hand("cases", "!", "#note", at)) === "page" && (await until(async () => /^kept.*!|!.*kept/.test(await a.in("cases", "note.value")), 2000)), await a.in("cases", "note.value"));
+    ok("Go back: the page and its words are there, and can be typed on", (await a.in("cases", "born")) === stay && (await a.covers()) === "" && (await a.hand("cases", "!", "#note", at)) === "page" && (await until(async () => (await a.in("cases", "note.value.replace('!', '|')")).split("|").length === 2 && (await a.in("cases", "note.value.replace('!', '')")) === "kept", 2000)), await a.in("cases", "note.value"));
     await a.in("cases", "note.value = ''");
     await until(async () => !(await a.bar()).words, 12000); // that line leaves by itself
   },
@@ -1133,7 +1133,7 @@ tests["nothing typed after the check is lost"] = async function () {
   const box = await a.spot("phone", "#text");
   await a.in("cases", "setTimeout(() => { const t = Date.now(); while (Date.now() - t < 9000); }, 50); 1"); await sleep(200);
   a.main("E.app.quit()").catch(() => {});
-  await a.asks(/isn't/); yes(a); await sleep(700);
+  await a.asks(/isn't/); yes(a); await sleep(2200); // past the first look, in the middle of the last one
   if (!a.gone) await a.hand("phone", "too late", "#text", box).catch(() => {});
   await sleep(1500).then(() => a.ws.close());
   const over = await ends(a, 20000); // Windows waits for the page that hangs
