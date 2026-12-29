@@ -1,4 +1,4 @@
-name: Test one window (Windows)
+name: Test notices (Windows)
 
 # A TEST ONLY. It can never release: read-only permission, no secrets, no
 # signing, "--publish never", and nothing is uploaded except this run's own
@@ -6,13 +6,13 @@ name: Test one window (Windows)
 on:
   workflow_dispatch:
   push:
-    branches: [feat/cases-tab-dec28]
+    branches: [test/notices-dec29]
 
 permissions:
   contents: read
 
 concurrency:
-  group: one-window-${{ github.ref }}
+  group: notices-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -32,17 +32,14 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run check:one-window
-      - run: npm run check:orders
-      - run: npm run check:dial-link
-      - run: npm run check:ring-focus
+      - run: npm run build:ts
       - name: Build the real Windows installer, unsigned, kept on this machine
         run: npx --no-install electron-builder --win --publish never
       - name: Install it the way staff do
         shell: pwsh
         run: |
           $setup = Get-ChildItem out\*-Setup.exe | Select-Object -First 1
-          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          foreach ($i in 1..6) { $p = Start-Process $setup.FullName -ArgumentList '/S' -Wait -PassThru; if ($p.ExitCode -eq 0) { break } }
           $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'Eskew Phone.exe' | Select-Object -First 1
           if (-not $exe) { throw 'the app was not installed' }
           Start-Sleep 5
@@ -52,30 +49,9 @@ jobs:
         shell: pwsh
         continue-on-error: true
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
-      - name: Open the installed app 40 times
-        timeout-minutes: 12
+      - name: The notices only
         shell: bash
-        run: node test/one-window/run.js --app "$EXE" --out shots/starts --only "opens every time" --starts 40
-      - name: Drive the installed app
-        if: ${{ !cancelled() && env.EXE }}
-        timeout-minutes: 15
-        shell: bash
-        run: node test/one-window/run.js --app "$EXE" --out shots/100
-      - name: Again at 125 percent
-        if: ${{ !cancelled() && env.EXE }}
-        timeout-minutes: 15
-        shell: bash
-        run: node test/one-window/run.js --app "$EXE" --out shots/125 --scale 1.25
-      - name: Again at 150 percent
-        if: ${{ !cancelled() && env.EXE }}
-        timeout-minutes: 15
-        shell: bash
-        run: node test/one-window/run.js --app "$EXE" --out shots/150 --scale 1.5
-      - name: Take each hard rule out and check the test notices
-        if: ${{ !cancelled() && env.EXE }}
-        timeout-minutes: 30
-        shell: bash
-        run: node test/one-window/prove-rules.js shots/rules
+        run: node test/one-window/run.js --app "$EXE" --out shots/100 --only "every notice of a saved file goes at Sign out"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

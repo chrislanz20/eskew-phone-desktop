@@ -948,6 +948,8 @@ tests["every notice of a saved file goes at Sign out"] = async function () {
     }
     state.slowFiles.splice(0).forEach((f) => f());
     const up = await until(() => a.main(`N.all.length === ${from + n}`), 10000);
+    info(await a.main("JSON.stringify({ all: N.all.length, supported: E.Notification.isSupported(), focused: main_().isFocused(), min: main_().isMinimized(), proto: Object.getOwnPropertyNames(E.Notification.prototype), own: Object.getOwnPropertyNames(new E.Notification({ title: 'x' })), patched: String(new E.Notification({ title: 'x' }).show).slice(0, 60) })"));
+    info(`files ${fs.readdirSync(dir)} bar ${(await a.bar()).words}`);
     await a.main(`N.all[${from}].emit("click")`);
     ok(`${n} up: a click shows the file`, up && (await a.main("N.opened.length")) === 1, await a.main("JSON.stringify([N.all.length, N.opened])"));
     if (n === 2) await sleep(12000); // long enough for Windows to call them closed and move them to its list
