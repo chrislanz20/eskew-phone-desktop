@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15, macos-14] # GitHub had no free Mac for the first, twice
+        os: [macos-latest, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     defaults: { run: { shell: bash } }
@@ -67,6 +67,7 @@ jobs:
           diff <(cd un-old && find . | sort) <(cd un-new && find . | sort) && echo "same files and links in both zips" | tee -a installer-logs/mac-zip.txt
       - name: "Mac: today's app updates itself"
         if: runner.os == 'macOS'
+        timeout-minutes: 30
         run: |
           mkdir feed; cp old/out/*.zip old/out/*.blockmap feed/
           (cd new && npx --no-install electron-builder --mac --publish never -c.extraMetadata.version=1.0.99) || exit 1
