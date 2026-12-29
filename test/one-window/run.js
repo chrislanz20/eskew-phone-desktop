@@ -297,6 +297,7 @@ const tests = {
     ok("the phone site is loaded once in the whole app", (await phones()) === 1 && (await a.main("E.BrowserWindow.getAllWindows().length")) === 1, await phones());
     ok("and never inside a case page", state.phoneLoads.length === loads);
     ok("and never sent to the browser", !(await a.main("out")).some((u) => u.includes("eskewphone.info")));
+    await a.in("phone", "document.getElementById('confirm').style.display='none'");
     ok("each site keeps its own login storage", (await a.main(`page("https://eskewphone.info").session !== page("https://eskew-os.vercel.app").session`)) && (await a.in("cases", "typeof window.eskewDesktop + typeof window.shell + typeof require")) === "undefinedundefinedundefined");
   },
 
@@ -417,7 +418,7 @@ const tests = {
     await a.in("cases", "note.value = ''");
     await a.click("cases", "#note"); await a.type("not saved yet");
     a.main("E.app.quit()").catch(() => {});
-    ok("quit asks first", await until(async () => /isn't saved/.test((await a.bar()).words || ""), 4000), (await a.bar()).words);
+    ok("quit asks first", await until(async () => /isn't saved/.test((await a.bar()).words || ""), 4000));
     await a.shot("13-quit-asks");
     await a.click("bar", "#no"); await sleep(400);
     ok("Keep it open keeps everything", !a.gone && (await a.in("cases", "note.value")) === "not saved yet");

@@ -25,6 +25,7 @@ import { type DialRequest } from "./dial-link";
 import { attachContextMenu } from "./edit-menu";
 import { log } from "./logger";
 import {
+  BAR_H,
   CASES_ORIGIN,
   freeName,
   isCasesUrl,
@@ -46,6 +47,9 @@ const RETRY_LINK = "eskewapp://retry";
 const PAPER = "#f6f6f6"; // the case site's own page colour
 const LOAD_TIMEOUT_MS = 25000;
 const SLIDE_MS = 150;
+
+/** Windows' own minimize, maximize and close buttons, inside our bar. */
+export const WINDOW_BUTTONS = { color: PAPER, symbolColor: "#241f1b", height: BAR_H - 1 };
 
 export type PhoneStatus = "ok" | "ringing" | "call" | "signin" | "offline";
 
@@ -76,6 +80,7 @@ export class OneShell {
   private info: Notice | null = null;
   private infoTimer: NodeJS.Timeout | null = null;
   private updateReady = false;
+  private buttonsColor = PAPER;
   /** The person said "leave" to the question; the next unload may go ahead. */
   private mayLeave = false;
   /** Where the page was going when it was stopped, to finish the trip on "leave". */
@@ -656,6 +661,13 @@ export class OneShell {
       this.ask ??
       this.info ??
       (this.updateReady ? { text: "An update is ready. It takes a few seconds.", yes: "Restart now", no: "Later", tone: "info" as const } : null);
+    if (process.platform === "win32") {
+      const color = n ? (n.tone === "ask" ? "#771605" : "#241f1b") : this.panel === "closed" ? PAPER : "#171b22";
+      if (color !== this.buttonsColor) {
+        this.buttonsColor = color;
+        this.win.setTitleBarOverlay({ ...WINDOW_BUTTONS, color, symbolColor: color === PAPER ? "#241f1b" : "#ffffff" });
+      }
+    }
     this.win.webContents.send("shell:state", {
       mac: process.platform === "darwin" && !this.win.isFullScreen(),
       panel: this.panel,

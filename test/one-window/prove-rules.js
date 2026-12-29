@@ -8,7 +8,7 @@ const path = require("path");
 const dist = path.join(__dirname, "..", "..", "dist");
 const out = path.resolve(process.argv[2] || "shots/rules");
 const RULES = [
-  ["1 one ringer", "one-shell.js", /cancel: d\.resourceType/, "cancel: false && d.resourceType", "one ringer, and dialing only in the phone", "and never inside a case page"],
+  ["1 one ringer", "one-shell.js", /cancel: d\.resourceType === "mainFrame" \|\| d\.resourceType === "subFrame"/, "cancel: false", "one ringer, and dialing only in the phone", "and never inside a case page"],
   ["2 the keyboard stays", "one-shell.js", /this\.phoneStatus = "ringing";/, 'this.phoneStatus = "ringing"; this.setPanel("open", { focus: true });', "a ring never takes the keyboard", "ring: every letter landed in the case box"],
   ["3 no reload in a call", "one-window.js", /return !f\.callActive && !f\.typed;/, "return true;", "a ring never takes the keyboard|sound and wake during a call", "wake waits for a half-typed text"],
   ["4 ask before closing", "main.js", /if \(one && !closeApproved\) \{/, "if (false) {", "closing and updating ask first", "quit asks first"],

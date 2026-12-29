@@ -21,7 +21,7 @@ import {
 } from "./recovery";
 import { log } from "./logger";
 import { handleIncomingCall } from "./incoming-call";
-import { OneShell } from "./one-shell";
+import { OneShell, WINDOW_BUTTONS } from "./one-shell";
 import { mayReloadPhone, maySwap, parseSwitch } from "./one-window";
 import { readSavedSwitch, saveSwitch } from "./one-switch";
 import { attachContextMenu, installApplicationMenu, type OneWindowMenu } from "./edit-menu";
@@ -497,7 +497,10 @@ function createMainWindow(
     // the ~28px strip that the default title bar otherwise takes. The web
     // app's purple header has plenty of padding for the lights to sit cleanly
     // in the top-left.
-    titleBarStyle: "hiddenInset",
+    titleBarStyle: casesOn && process.platform === "win32" ? "hidden" : "hiddenInset",
+    // One header on Windows too: the minimize, maximize and close buttons sit in
+    // our own bar (one-shell.ts keeps their colours in step with it).
+    ...(casesOn && process.platform === "win32" ? { titleBarOverlay: WINDOW_BUTTONS } : {}),
     trafficLightPosition: casesOn ? { x: 16, y: 13 } : { x: 16, y: 18 },
     webPreferences: casesOn ? {
       contextIsolation: true,
