@@ -189,27 +189,57 @@ export class Leaving {
   }
 }
 
-// ---- 5. Ending the app: quit, restart, update, reset ------------------------
+// ---- 5. A yes is only for what the person was shown -------------------------
 
-/** What the person was told about calls when they were asked. */
-export type Asked = { readonly call: number | null };
-
-/** The app may end only if nothing has rung or been answered since the person was
-    asked. Looked at right before it ends, however long the question was open. */
-export class Ending {
-  private calls = 0;
+/** Each call that starts or is answered is a new one. */
+export class Calls {
+  private count = 0;
   constructor(private readonly onCall: () => boolean) {}
 
   /** A call starts to ring or to dial, or is answered. */
-  callMoved(): void {
-    this.calls++;
+  moved(): void {
+    this.count++;
   }
-  /** Taken together with the words of the question. */
-  ask(): Asked {
-    return { call: this.onCall() ? this.calls : null };
+  now(): number | null {
+    return this.onCall() ? this.count : null;
   }
-  may(a: Asked): boolean {
-    return !this.onCall() || a.call === this.calls;
+}
+
+/** What would be gone if it went ahead this moment. A mark for each thing typed and
+    not saved: other words in the same box are another mark. */
+export interface Loss {
+  readonly call: number | null;
+  readonly words: readonly string[];
+}
+
+/** Quit, restart for an update, reset, sign out, or leaving a case page: they all come
+    through here. A yes starts it over: everything is looked at again, and only what
+    the person was shown and said yes to is skipped. Something new is a new question.
+    true = go ahead now, with nothing to wait for in between. Otherwise the answer
+    that ended it: false = no, null = the question went away.
+    `look`: null = nobody needs an answer any more. `ask`: `first` = nothing was asked
+    or begun yet. `last`: what has to be done before the end; then all is looked at again. */
+export async function agree(
+  look: () => Promise<Loss | null>,
+  ask: (fresh: { call: boolean; typed: boolean }, first: boolean) => Promise<boolean | null>,
+  last?: () => Promise<void>
+): Promise<boolean | null> {
+  let call: number | null = null;
+  const words = new Set<string>();
+  for (let first = true; ; first = false) {
+    const now = await look();
+    if (!now) return null;
+    const fresh = { call: now.call !== null && now.call !== call, typed: now.words.some((w) => !words.has(w)) };
+    if (fresh.call || fresh.typed) {
+      const yes = await ask(fresh, first);
+      if (!yes) return yes;
+      call = now.call ?? call;
+      for (const w of now.words) words.add(w);
+    } else if (last) {
+      const todo = last;
+      last = undefined;
+      await todo();
+    } else return true;
   }
 }
 

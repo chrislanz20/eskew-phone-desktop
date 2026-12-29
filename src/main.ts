@@ -22,7 +22,7 @@ import {
 import { log } from "./logger";
 import { handleIncomingCall } from "./incoming-call";
 import { OneShell, WINDOW_BUTTONS } from "./one-shell";
-import { CallWaiting, caseView, Ending, isPerson, NOBODY, ownerAtStart, ownerGone, ownerHears, ownerWiped, personLeft, phoneLook, type Asked, type Owner } from "./case-rules";
+import { Calls, CallWaiting, caseView, isPerson, NOBODY, ownerAtStart, ownerGone, ownerHears, ownerWiped, personLeft, phoneLook, type Owner } from "./case-rules";
 import { clearCaseLogin, readOwner, sameOnDisk, saveOwner } from "./one-switch";
 import { attachContextMenu, installApplicationMenu, type OneWindowMenu } from "./edit-menu";
 import { sawTyping, showsNothing } from "./page-watch";
@@ -577,7 +577,8 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
   one = casesOn
     ? new OneShell(win, {
         isCallActive,
-        asked: () => ending.ask(),
+        callNow: () => calls.now(),
+        used: usedAfterYes,
         closing: () => closeApproved,
         dial: openDial,
         showWindow,
@@ -884,7 +885,7 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
     // refused. Undo it, or the next click on the window's X really quits
     // instead of hiding to the tray, and the phone stops ringing.
     isQuitting = false;
-    closeApproved = false;
+    closeApproved = goingDown = false;
     // The page stays put, so the load we may have started will never finish —
     // don't let the hang backstop read that as a stuck load and reload.
     clearLoadHangTimer();
@@ -935,8 +936,7 @@ export function quitApp(): void {
 // the installer would never run. quitAndInstall then exits + installs + relaunch.
 async function applyUpdate(): Promise<void> {
   if (one) {
-    const asked = await one.okToClose("Restart now");
-    if (!asked || !lastLook(asked)) return one.offerUpdate();
+    if (!(await one.okToEnd("Restart now"))) return one.offerUpdate();
     closeApproved = true;
   }
   log.info("[main] applying downloaded update");
@@ -996,24 +996,26 @@ function oneWindowMenu(o: OneShell): OneWindowMenu {
 }
 
 // Ending the app: nothing goes ahead over a call the person wasn't told about.
-const ending = new Ending(isCallActive);
+const calls = new Calls(isCallActive);
+/** The app is on its way out this moment: nobody can be asked any more. */
+let goingDown = false;
 
 /** A call rings, starts or is answered. */
 function callMoved(): void {
-  ending.callMoved();
+  calls.moved();
   if (!one) return;
   // A yes from before this call doesn't count any more, even if the update has
   // already been told to go and is still on its way (Mac).
-  if (closeApproved) isQuitting = closeApproved = false;
+  if (closeApproved) isQuitting = closeApproved = goingDown = false;
   one.callCameIn();
 }
 
-/** Right before the app ends, with nothing to wait for in between. */
-function lastLook(asked: Asked): boolean {
-  if (ending.may(asked)) return true;
-  log.info("[main] a call came in — the app stays open");
-  one?.stayedForCall();
-  return false;
+/** Nor does it when they go on working before the update gets going (a Mac may need
+    a moment): the next try asks again. */
+function usedAfterYes(): void {
+  if (!closeApproved || goingDown) return;
+  isQuitting = closeApproved = false;
+  one?.offerUpdate();
 }
 
 async function askInBox(message: string, yes: string, no: string): Promise<boolean> {
@@ -1187,19 +1189,22 @@ app.whenReady().then(() => {
       relaunchWithCacheWipe();
       return;
     }
-    const asked = one && (await one.okToClose("Reset now"));
-    if (one && !asked) return;
-    if (mainWindow.isDestroyed()) return;
     const ses = phonePage(mainWindow).session;
-    try {
-      await ses.clearStorageData({
-        storages: ["serviceworkers", "cachestorage", "shadercache"],
-      });
-      await ses.clearCache();
-    } catch {
-      /* fall through to relaunch regardless */
+    const clear = async (): Promise<void> => {
+      try {
+        await ses.clearStorageData({
+          storages: ["serviceworkers", "cachestorage", "shadercache"],
+        });
+        await ses.clearCache();
+      } catch {
+        /* fall through to relaunch regardless */
+      }
+    };
+    if (one) {
+      if (!(await one.okToEnd("Reset now", clear))) return;
+    } else {
+      await clear();
     }
-    if (asked && !lastLook(asked)) return;
     relaunchWithCacheWipe();
   });
 
@@ -1384,20 +1389,20 @@ app.on("before-quit", (event) => {
   if (one && !closeApproved) {
     event.preventDefault();
     isQuitting = false;
-    void one.okToClose("Close anyway").then(async (asked) => {
-      if (!asked) return;
-      if (owner.out) {
-        // Signed out: their pages and their case login do not outlive the app.
-        setOwner(ownerGone(owner));
-        await Promise.race([wiping, new Promise((r) => setTimeout(r, 3000))]);
-      }
-      if (!lastLook(asked)) return;
+    const last = async (): Promise<void> => {
+      if (!owner.out) return;
+      // Signed out: their pages and their case login do not outlive the app.
+      setOwner(ownerGone(owner));
+      await Promise.race([wiping, new Promise((r) => setTimeout(r, 3000))]);
+    };
+    void one.okToEnd("Close anyway", last).then((ok) => {
+      if (!ok) return;
       closeApproved = true;
       app.quit();
     });
     return;
   }
-  isQuitting = true;
+  isQuitting = goingDown = true;
   // A clean quit (tray Quit / Cmd+Q / OS shutdown) normally clears the
   // running-flag so the next launch skips the cache wipe. But if recovery was
   // ever triggered this session and never confirmed healthy again

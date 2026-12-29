@@ -933,6 +933,141 @@ tests["a press counts only for the question it started on"] = async function () 
   }
 };
 
+for (const when of ["idle", "in a call", "with a question open", "while Sign out asks"]) {
+  tests["the top bar crashes " + when] = async function () {
+    const a = await behindCases("bar-" + when.replace(/ /g, "-"));
+    const born = await a.born();
+    // A page that is down never answers: give it a second.
+    const soon = (p) => Promise.race([p, sleep(1000).then(() => { throw new Error("the bar is down"); })]);
+    const bar = () => soon(a.bar());
+    const words = async () => (await bar()).words || "";
+    const number = () => a.in("bar", 'document.getElementById("yes").notice');
+    const crash = async (ms = 6000) => {
+      await a.in("bar", "window.before = 1");
+      a.main(`page("file:").forcefullyCrashRenderer()`).catch(() => {});
+      await sleep(300);
+      return until(async () => (await soon(a.in("bar", "!window.before && document.readyState === 'complete' && !!document.body.className"))), ms);
+    };
+    const same = async () => (await a.born()) === born && (await a.caseKept());
+    const heard = async () => { const s = await a.in("phone", "sound()"); return s.state === "running" && s.level > 0.5; };
+    try {
+      if (when === "idle") {
+        const back = !!(await crash());
+        ok("idle: the bar comes back by itself", back);
+        if (!back) return;
+        ok("idle: the phone and Cases are the same pages, words and all", await same());
+        await a.click("bar", '[data-id="phone"]');
+        ok("idle: its buttons work", await until(async () => !(await a.shut())));
+        ok("again within 30 seconds: it still comes back, showing the open panel", !!(await crash(12000)) && /(^|\s)open/.test((await bar()).cls) && (await same()), (await bar()).cls);
+        await a.main(`req("./main.js").onUpdateReady("9.9.9")`); await sleep(300);
+        ok("an update ready: offered again on the new bar", !!(await crash(12000)) && /update is ready/.test(await words()));
+        // The same repair for a second case window.
+        const other = "E.BrowserWindow.getAllWindows().find((w) => w !== main_())";
+        const its = (js) => soon(a.main(`${other}.webContents.mainFrame.executeJavaScript(${JSON.stringify(js)})`));
+        await a.click("cases", "#second");
+        await until(() => its("document.readyState === 'complete' && !!window.born")); const was = await its("window.born");
+        a.main(`${other}.webContents.forcefullyCrashRenderer()`).catch(() => {}); await sleep(300);
+        ok("a second case window that crashes comes back by itself", !!(await until(async () => { const b = await its("window.born"); return b && b !== was; }, 6000)) && (await same()));
+      }
+      if (when === "in a call") {
+        await a.in("phone", "ring(true)"); await sleep(400);
+        const rang = !!(await crash());
+        ok("ringing: the bar comes back and says it is ringing", rang && (await bar()).phone === "ringing");
+        if (!rang) return;
+        await a.click("phone", "#answer"); await sleep(300);
+        const back = !!(await crash(12000));
+        ok("in a call: the bar comes back and shows the call", back && (await bar()).phone === "call");
+        ok("in a call: the sound never stops and no page loads again", (await heard()) && (await same()));
+        await a.shot("24-bar-back-in-a-call");
+      }
+      if (when === "with a question open") {
+        await a.in("phone", "ring(true)"); await sleep(300); await a.click("phone", "#answer");
+        a.main("E.app.quit()").catch(() => {});
+        await until(async () => /on a call/.test(await words()), 4000);
+        const asked = await words(), n = await number();
+        const back = !!(await crash());
+        ok("with a question open: the same question is asked again", back && !!asked && (await until(async () => (await words()) === asked, 3000)) && (await number()) !== n, back ? await words() : "no bar");
+        if (!back) return;
+        await a.in("bar", `window.shell.press("yes", ${JSON.stringify(n)})`); await sleep(1500);
+        ok("with a question open: a press from before the crash is no answer", !a.gone && (await words()) === asked && (await heard()));
+        await a.click("bar", "#no"); await sleep(400);
+        ok("with a question open: Keep it open keeps all of it", !a.gone && (await words()) === "" && (await heard()) && (await same()));
+        a.main("E.app.quit()").catch(() => {});
+        await until(async () => /on a call/.test(await words()), 4000);
+        a.click("bar", "#yes").catch(() => {});
+        ok("with a question open: and Close anyway closes the app", await Promise.race([a.exited.then(() => true), sleep(1500).then(() => a.ws.close()).then(() => a.exited).then(() => true), sleep(9000).then(() => false)]));
+      }
+      if (when === "while Sign out asks") {
+        a.in("phone", "window.said = null; signOut().then((s) => { window.said = s; })").catch(() => {});
+        await until(async () => /isn't saved/.test(await words()), 6000);
+        const back = !!(await crash());
+        ok("while Sign out asks: asked again, and nobody is signed out by it", back && !!(await until(async () => /isn't saved/.test(await words()), 3000)) && (await a.in("phone", "[window.said, location.pathname].join()")) === ",/calls");
+        if (!back) return;
+        await a.click("bar", "#no");
+        ok("while Sign out asks: Keep it open keeps them signed in", !!(await until(async () => (await a.in("phone", "said")) === "kept", 4000)) && (await same()));
+      }
+    } finally {
+      if (!a.gone) await a.stop();
+    }
+  };
+}
+tests["a yes is only for what they were shown"] = async function () {
+  const a = await behindCases("yes");
+  const words = async () => (await a.bar()).words || "";
+  const asks = (what, ms = 5000) => until(async () => what.test(await words()), ms);
+  const typedOnly = /^Something you typed isn't saved yet/;
+  const add = async (text) => { await a.in("cases", "note.focus()"); await a.write("cases", text); };
+  const note = () => a.in("cases", "note.value");
+  const quit = () => a.main("E.app.quit()").catch(() => {});
+  /** Press yes; then the same question is back, for the new words, and nothing is gone. */
+  const again = async (what, name, keeps) => {
+    const n = await a.in("bar", 'document.getElementById("yes").notice');
+    a.click("bar", "#yes").catch(() => {});
+    const asked = await until(async () => what.test(await words()) && (await a.in("bar", 'document.getElementById("yes").notice')) !== n, 5000);
+    const kept = !a.gone && (await keeps().catch(() => false));
+    ok(name, !!asked && kept, a.gone ? "the app closed" : await words().catch(() => ""));
+    return !!asked && kept;
+  };
+
+  // First the ones that keep the app open whatever happens, then the ones that may close it.
+  a.in("phone", "window.said = null; signOut().then((s) => { window.said = s; })").catch(() => {});
+  await asks(/isn't saved/); await add(" and more");
+  if (await again(/isn't saved/, "Sign out, more words typed while it asks, Sign out anyway: it asks about those", async () => (await a.in("phone", "[window.said, location.pathname].join()")) === ",/calls" && (await note()) === "half a note and more")) {
+    await a.click("bar", "#no"); await until(async () => (await a.in("phone", "said")) === "kept", 4000);
+  } else { await until(async () => (await a.in("phone", "location.pathname")) === "/login"); await a.in("phone", "signIn('ana')").catch(() => {}); await until(async () => (await a.cases()).seen); await sleep(700); }
+  const page = await a.in("cases", "born");
+  await a.click("bar", '[data-id="reload"]'); await asks(/isn't saved/); await add(" plus");
+  if (await again(/isn't saved/, "Reload, more words typed while it asks, a yes: it asks about those", async () => (await a.in("cases", "born")) === page && / plus$/.test(await note()))) await a.click("bar", "#no");
+  else await settle(a);
+
+  await a.in("cases", "note.value = ''");
+  await a.main(`(() => { const u = req("electron-updater").autoUpdater; globalThis.installed = 0; u.quitAndInstall = () => { installed++; }; })()`);
+  await a.main(`req("./main.js").onUpdateReady("9.9.9")`); await sleep(300);
+  await add("one"); await a.click("bar", "#yes"); await asks(typedOnly); await add(" two");
+  if (await again(typedOnly, "Restart now, more words typed while it asks, a yes: it asks about those", async () => (await a.main("installed")) === 0)) {
+    await a.click("bar", "#yes"); await sleep(800);
+    ok("a yes to those as well: the update goes ahead", (await a.main("installed")) === 1, await a.main("installed"));
+  }
+  // A Mac may need a moment between "install" and closing: they typed on in that moment.
+  await add(" three"); await a.main(`globalThis.ended = 0; E.app.once("before-quit", (e) => { ended = e.defaultPrevented ? 0 : 1; e.preventDefault(); }); 1`);
+  quit(); await sleep(1500);
+  ok("words typed after the yes and before the app closes: asked again", (await a.main("ended")) === 0 && typedOnly.test(await words()), await words());
+  if (typedOnly.test(await words())) await a.click("bar", "#no");
+  if (/update is ready/.test(await words())) await a.click("bar", "#no");
+
+  await a.in("cases", "note.value = ''"); await sleep(200);
+  await a.in("phone", "ring(true)"); await sleep(300); await a.click("phone", "#answer"); await sleep(300);
+  quit(); await asks(/on a call/);
+  await add("typed while it asks");
+  await a.click("phone", "#end"); await sleep(400);
+  if (!(await again(typedOnly, "quit in a call, words typed while it asks, the call ends, Close anyway: it asks about the words", async () => (await note()) === "typed while it asks"))) return void (await a.stop());
+  await a.shot("25-asked-about-the-new-words");
+  await a.click("phone", "#text"); await a.write("phone", "hello");
+  if (!(await again(typedOnly, "and words typed in the phone meanwhile: the same", async () => (await a.in("phone", "text.value")) === "hello"))) return void (await a.stop());
+  a.click("bar", "#yes").catch(() => {});
+  ok("nothing new since: Close anyway closes the app", await Promise.race([a.exited.then(() => true), sleep(1500).then(() => a.ws.close()).then(() => a.exited).then(() => true), sleep(9000).then(() => false)]));
+};
+
 tests["a download is only for who started it"] = async function () {
   const a = await behindCases("download");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-files-"));

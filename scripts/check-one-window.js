@@ -71,18 +71,14 @@ for (const callActive of tf) for (const typed of tf) {
   eq(r.leaveQuestion({ callActive, typed }) === null, !callActive && !typed);
 }
 
-// A yes is good for the call they were told about, and for no other.
+// Each call, and each answer, is another number. (What a yes is good for: check-orders.js, G and K.)
 let onCall = false;
-const end = new o.Ending(() => onCall), quiet = end.ask();
-eq([quiet.call, end.may(quiet)], [null, true], "no call: go");
-onCall = true; end.callMoved();
-eq(end.may(quiet), false, "a call began after the question");
-const told = end.ask();
-eq(end.may(told), true, "they were told it hangs up, and said yes");
-end.callMoved();
-eq(end.may(told), false, "answered, or another call, since they were told");
+const calls = new o.Calls(() => onCall);
+eq(calls.now(), null, "no call");
+onCall = true; calls.moved(); const rang = calls.now(); calls.moved();
+eq(typeof rang === "number" && calls.now() !== rang, true, "answered since they were told");
 onCall = false;
-eq(end.may(quiet), true, "over again: go");
+eq(calls.now(), null, "over");
 
 // A shortcut is for the window with the keyboard.
 for (const casesShown of tf) for (const panelClosed of tf) for (const last of ["cases", "phone"]) {

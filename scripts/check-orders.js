@@ -14,6 +14,8 @@
 //   F  the switch going off takes the cases away at once, until the next start
 //   G  the app never ends (quit, restart for an update, reset) over a call the
 //      person wasn't told about, at whatever step the call rings or is answered
+//   K  nor over typing they weren't asked about: words typed while the question was
+//      open, or after a yes, are asked about too, in the phone, Cases or a second window
 //   H  after sleep the phone page is fresh at once, half-typed text or not; only a
 //      call holds that back
 //   I  a shortcut is for the page with the keyboard, in whichever window
@@ -23,11 +25,12 @@
 // --old plays the real rules of 1505443 (Dec 29), read from git, with the one look
 // before the question, the wait for a draft and the "main window's page" that
 // main.ts and one-shell.ts had then. --old 7335f93 does the same for that one, which
-// didn't look at a phone page behind a closed panel.
+// didn't look at a phone page behind a closed panel, and --old dc6dae1 for the one that
+// looked for typing only once.
 "use strict";
 const arg = (n, d) => { const i = process.argv.indexOf("--" + n); return i > 0 ? Number(process.argv[i + 1]) : d; };
 const OLD = process.argv.includes("--old") && (/^[0-9a-f]{7,}$/.exec(process.argv[process.argv.indexOf("--old") + 1] || "") || ["1505443"])[0];
-const FIRST = OLD === "1505443";
+const FIRST = OLD === "1505443", BLIND = FIRST || OLD === "7335f93";
 const DAYS = arg("days", 3000), STEPS = 60;
 function oldRules() {
   const ts = require("typescript"), src = require("child_process").execSync(`git show ${OLD}:src/case-rules.ts`, { cwd: __dirname }).toString();
@@ -35,15 +38,24 @@ function oldRules() {
   new Function("exports", ts.transpileModule(src, { compilerOptions: { module: 1, target: 9 } }).outputText)(m.exports);
   return m.exports;
 }
-const { CallWaiting, NOBODY, NO_PAGE, Leaving, arrived, caseView, opened, ownerAtStart, ownerGone, ownerHears, ownerWiped, parseOwner, personLeft, settled, shortcutFor, whenSlow, whenTyping, Ending, phoneLook } = OLD ? oldRules() : require("../dist/case-rules.js");
+const { CallWaiting, NOBODY, NO_PAGE, Leaving, arrived, caseView, opened, ownerAtStart, ownerGone, ownerHears, ownerWiped, parseOwner, personLeft, settled, shortcutFor, whenSlow, whenTyping, Calls, agree: realAgree, phoneLook } = OLD ? oldRules() : require("../dist/case-rules.js");
 
 const random = (seed) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const PEOPLE = ["ana", "bo", "cy"];
 /** What 1505443 did where the rules had no name yet. */
-const LastLook = FIRST ? class { callMoved() {} ask() { return {}; } may() { return true; } } : Ending;
+const CallNumbers = OLD ? class { constructor(on) { this.on = on; this.n = 0; } moved() { this.n++; } now() { return this.on() ? this.n : null; } } : Calls;
+/** Before there was one rule: one look, one question, and at the end only the call looked at again. */
+const agree = !OLD ? realAgree : async (look, ask, last) => {
+  const a = await look(); if (!a) return null;
+  if ((a.call !== null || a.words.length) && !(await ask({ call: a.call !== null, typed: a.words.length > 0 }, true))) return null;
+  await last();
+  const b = await look(); if (!b) return null;
+  if (!FIRST && b.call !== null && b.call !== a.call) return ask({ call: true, typed: false }, false);
+  return true;
+};
 const keyFor = FIRST ? (f) => (!f.casesShown || (f.last === "phone" && !f.panelClosed) ? "phone" : "cases") : shortcutFor;
-const lookAt = OLD ? (f) => (f.onScreen ? "picture" : "later") : phoneLook;
-const LATER = OLD ? 30000 : 2500;
+const lookAt = BLIND ? (f) => (f.onScreen ? "picture" : "later") : phoneLook;
+const LATER = BLIND ? 30000 : 2500;
 
 const OFTEN = ["signIn", "sameAgain", "signOut", "readOk", "wipeWorks", "openCase", "caseArrives", "caseFills", "type", "callPress", "phoneOpens", "reload", "secondOpens", "secondLeaves", "ring", "answer", "hangUp", "endPressed", "endYes", "endWorks", "draft", "wakes", "keysToSecond", "shortcut", "phoneBlank", "phoneCrash"];
 
@@ -79,7 +91,7 @@ class Day {
     this.shell = this.owner.win;
     this.phone = "loading"; this.plan = [...MORNING];
     this.call = null; this.calls = 0; this.end = null; this.draft = false; this.deaf = false; this.keys = "cases"; this.last = "cases";
-    this.ending = new LastLook(() => this.call !== null);
+    this.callNumbers = new CallNumbers(() => this.call !== null); this.marks ??= 0;
     this.sick = null; this.check = null; this.tries = 0; this.fineSince = null;
     this.follow(); this.settleKeys();
     if (link) this.press("link");
@@ -112,13 +124,33 @@ class Day {
   /** A call rings, or is answered. */
   callMoved(state) {
     this.call = `${++this.calls} ${state}`;
-    this.ending.callMoved();
-    if (!FIRST && this.end?.at === "asking") { this.end = null; seen.callStoppedIt++; }
+    this.callNumbers.moved();
+    if (!FIRST && this.end?.at === "asking") { this.end.answer(null); seen.callStoppedIt++; }
+  }
+  /** Everything typed and not saved, where this person can have typed it. */
+  words() {
+    const w = this.draft ? [this.draft] : [];
+    if (this.shown()) { if (this.view.typed) w.push(this.view.mark); if (this.second?.typed) w.push(this.second.mark); }
+    return w;
+  }
+  /** Quit, Restart now, Reset: one-shell.ts okToEnd, with the person answering in steps of their own. */
+  begin() {
+    const e = this.end = { at: "looking", told: null, shown: new Set() };
+    const wait = (at) => new Promise((r) => { e.at = at; e.answer = (v) => { e.at = "looking"; r(v); }; });
+    const look = async () => (this.end === e ? { call: this.callNumbers.now(), words: this.words() } : null);
+    const ask = async (fresh, first) => {
+      if (fresh.call && !first) { seen.callStoppedIt++; return null; }
+      if (!first) seen.askedAgain++;
+      if (fresh.call) e.told = this.call;
+      if (fresh.typed) this.words().forEach((w) => e.shown.add(w));
+      return wait("asking");
+    };
+    agree(look, ask, () => wait("working")).then((ok) => { if (this.end !== e) return; this.end = null; if (ok) this.ends(e); }).catch((x) => (this.failed = x));
   }
   /** The very last moment. Right here a call is up, or none is. */
-  ends() {
-    const e = this.end; this.end = null;
-    if (!this.ending.may(e.asked)) { seen.callStoppedIt++; return; }
+  ends(e) {
+    const lost = this.words().find((w) => !e.shown.has(w));
+    if (lost) broken("K", `the app closed over ${lost}, and nobody asked about it`);
     if (this.call !== null && this.call !== e.told) broken("G", `the app closed on call ${this.call}, and they were told ${e.told ? "of " + e.told : "of none"}`);
     seen.ended++;
     this.closed();
@@ -218,14 +250,12 @@ class Day {
       answer: () => { if (this.call?.endsWith("ringing")) this.callMoved("answered"); },
       hangUp: () => { this.call = null; if (this.sick?.since === Infinity) this.sick.since = this.now + 30000; },
       endPressed: () => { // Quit, Restart now, Reset
-        if (this.end) return;
-        const asked = this.ending.ask(), told = this.call;
-        this.end = { asked, told, at: told || (this.shown() && typed) || this.draft ? "asking" : "working" };
+        if (!this.end) this.begin();
       },
-      endNo: () => { if (this.end?.at === "asking") this.end = null; },
-      endYes: () => { if (this.end?.at === "asking") this.end.at = "working"; }, // files to clear, a login to wipe
-      endWorks: () => { if (this.end?.at === "working") this.ends(); },
-      draft: () => { if (this.phone === "ready") this.draft = true; },
+      endNo: () => { if (this.end?.at === "asking") this.end.answer(false); },
+      endYes: () => { if (this.end?.at === "asking") this.end.answer(true); }, // files to clear, a login to wipe
+      endWorks: () => { if (this.end?.at === "working") this.end.answer(); },
+      draft: () => { if (this.phone === "ready") this.draft = `draft ${++this.marks}`; },
       sent: () => { this.draft = false; },
       wakes: () => {
         if (this.call) return; // the call lived through it: nothing dropped
@@ -257,9 +287,9 @@ class Day {
       caseFills: () => { if (v) v.empty = false; },
       caseFinishes: () => { if (v && v.arrived) v.page = settled(v.page); if (v && v.arrived) v.at = Infinity; },
       caseFails: () => { if (!v || v.arrived || v.message) return; if (typed) broken("C", "a failed page took the place of one with typing"); v.message = true; v.real = false; v.page = NO_PAGE; },
-      type: () => { if (!this.shown() || v.message || !v.real || v.empty) return; if (whenTyping(v.page) === "stop") { v.leave.reset(); v.page = settled(v.page); v.arrived = true; v.at = Infinity; } v.typed = this.here; },
+      type: () => { if (!this.shown() || v.message || !v.real || v.empty) return; if (whenTyping(v.page) === "stop") { v.leave.reset(); v.page = settled(v.page); v.arrived = true; v.at = Infinity; } v.typed = this.here; v.mark = `note ${++this.marks}`; },
       reload: () => { if (this.shown() && !typed && v.real) { v.leave.allow(); v.at = this.now; v.arrived = false; v.page = opened(v.page); } },
-      secondOpens: () => { if (this.shown() && v.real) this.second ??= { typed: this.r() < 0.7 ? this.here : null, leave: this.leave() }; },
+      secondOpens: () => { if (this.shown() && v.real) this.second ??= { typed: this.r() < 0.7 ? this.here : null, mark: `second ${++this.marks}`, leave: this.leave() }; },
       secondLeaves: () => { // closed, or sent to another page
         const w = this.second; if (!w || !this.shown()) return;
         if (w.typed && w.leave.mayGo) broken("C", "a second case window lost its words without a question");
@@ -324,7 +354,8 @@ class Day {
       this.trail.push(name);
       await all[name]();
       await this.pass(this.one([0, 300, 600, 3000, 26000, 70000]));
-      await null; await null;
+      await new Promise(setImmediate); // the app's own steps take no time next to a person's
+      if (this.failed) { const x = this.failed; this.failed = null; throw x; }
       this.look();
     }
     // The day ends: ten quiet minutes answer every press.
@@ -335,7 +366,7 @@ class Day {
   }
 }
 
-const ends = {}, seen = { stepsWithCases: 0, wordsBack: 0, ended: 0, callStoppedIt: 0, wakes: 0, shortcuts: 0, crashes: 0, mendedBlank: 0, heldForCall: 0 };
+const ends = {}, seen = { stepsWithCases: 0, wordsBack: 0, ended: 0, callStoppedIt: 0, askedAgain: 0, wakes: 0, shortcuts: 0, crashes: 0, mendedBlank: 0, heldForCall: 0 };
 (async () => {
   const first = arg("seed", 1), broke = {};
   for (let s = first; s < first + DAYS; s++) {
