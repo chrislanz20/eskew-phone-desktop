@@ -71,6 +71,8 @@ class App {
       const e = from(process.execPath)("electron"); globalThis.E = e; globalThis.req = from(e.app.getAppPath() + "/dist/main.js"); globalThis.out = globalThis.out || [];
       if (!e.shell.__s) { e.shell.openExternal = async (u) => { out.push(u); }; e.shell.showItemInFolder = (f) => { out.push("show:" + f); }; e.shell.__s = 1;
         const cpm = req("child_process"); cpm.spawn = (c, a) => { out.push("spawn:" + a[a.length - 1]); return { on() {}, unref() {} }; }; }
+      // This Electron can hide a view but not say whether it is hidden: note it.
+      const V = e.View.prototype; if (!V.was_) { V.was_ = V.setVisible; V.setVisible = function (on) { this.on_ = on; return this.was_(on); }; }
       // From the windows, never getAllWebContents(): this test can cut in while the app is in the
       // middle of making a page, and Electron itself falls over when a half-made one is asked its address.
       globalThis.pages = () => e.BrowserWindow.getAllWindows().flatMap((w) => [w.webContents, ...w.contentView.children.map((v) => v.webContents)]).filter((w) => w && !w.isDestroyed());
@@ -139,7 +141,7 @@ class App {
       const w = E.BrowserWindow.getAllWindows().find((x) => x.webContents === p || x.contentView.children.some((v) => v.webContents === p));
       const own = w.contentView.children.find((v) => v.webContents === p), b = own ? own.getBounds() : { x: 0, y: 0 }, at = ${JSON.stringify(at)};
       const x = b.x + at.x, y = b.y + at.y;
-      const top = [...w.contentView.children].reverse().find((v) => { const r = v.getBounds(); return v.getVisible() && x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height; });
+      const top = [...w.contentView.children].reverse().find((v) => { const r = v.getBounds(); return v.on_ !== false && x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height; });
       const hit = top ? top.webContents : w.webContents, t = top ? top.getBounds() : { x: 0, y: 0 };
       hit.focus();
       for (const type of ["mouseDown", "mouseUp"]) hit.sendInputEvent({ type, x: x - t.x, y: y - t.y, button: "left", clickCount: 1 });
@@ -160,9 +162,9 @@ class App {
     await sleep(150);
   }
   /** The words on the covers that can be seen now, and whether "Go back" is there. */
-  covers() { return this.main(`Promise.all(E.BrowserWindow.getAllWindows().flatMap((w) => w.contentView.children).filter((v) => v.getVisible() && v.webContents.getURL().includes("cover.html")).map((v) => v.webContents.mainFrame.executeJavaScript("[document.getElementById('words').textContent, getComputedStyle(document.getElementById('back')).visibility === 'visible'].join()"))).then((a) => a.sort().join(" | "))`); }
+  covers() { return this.main(`Promise.all(E.BrowserWindow.getAllWindows().flatMap((w) => w.contentView.children).filter((v) => v.on_ !== false && v.webContents.getURL().includes("cover.html")).map((v) => v.webContents.mainFrame.executeJavaScript("[document.getElementById('words').textContent, getComputedStyle(document.getElementById('back')).visibility === 'visible'].join()"))).then((a) => a.sort().join(" | "))`); }
   /** Press "Go back" on the first cover that can be seen. */
-  goBack() { return this.main(`(() => { const v = E.BrowserWindow.getAllWindows().flatMap((w) => w.contentView.children).find((v) => v.getVisible() && v.webContents.getURL().includes("cover.html")); if (!v) return false; v.webContents.mainFrame.executeJavaScript("(() => { const r = document.getElementById('back').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()").then(([x, y]) => { for (const type of ["mouseDown", "mouseUp"]) v.webContents.sendInputEvent({ type, x: Math.round(x), y: Math.round(y), button: "left", clickCount: 1 }); }); return true; })()`).then((v) => sleep(500).then(() => v)); }
+  goBack() { return this.main(`(() => { const v = E.BrowserWindow.getAllWindows().flatMap((w) => w.contentView.children).find((v) => v.on_ !== false && v.webContents.getURL().includes("cover.html")); if (!v) return false; v.webContents.mainFrame.executeJavaScript("(() => { const r = document.getElementById('back').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()").then(([x, y]) => { for (const type of ["mouseDown", "mouseUp"]) v.webContents.sendInputEvent({ type, x: Math.round(x), y: Math.round(y), button: "left", clickCount: 1 }); }); return true; })()`).then((v) => sleep(500).then(() => v)); }
   /** Words for a page, not a check of the keyboard: works even if Windows keeps another program in front. */
   async write(site, text) {
     for (const c of text) await this.main(`page(${JSON.stringify({ phone: "https://eskewphone.info", cases: "https://eskew-os.vercel.app" }[site])}).sendInputEvent({ type: "char", keyCode: ${JSON.stringify(c)} })`);
