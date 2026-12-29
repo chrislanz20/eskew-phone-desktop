@@ -5,14 +5,18 @@
 #   over-closed          /S --updated over the closed app (what an update taken at quit really meets)
 #   over-running         /S --updated over the open app (an update taken as the app quits)
 #   over-running-button  --updated --force-run over the open app (an update taken with the button)
-param([string]$Kind = 'fresh', [int]$Times = 1)
+# With -Old, the first copy in every over-* try is made by that installer (today's), and -Setup goes over it.
+#   self-update-quit, self-update-button   today's app fetches and installs it all by itself
+param([string]$Kind = 'fresh', [int]$Times = 1, [string]$Dir = 'out', [string]$Old = '', [string]$Version = '')
 $ErrorActionPreference = 'Continue'
 $logs = Join-Path $PWD 'installer-logs'
 New-Item -ItemType Directory -Force $logs | Out-Null
-$setup = Get-ChildItem out\*-Setup.exe | Select-Object -First 1
+$newSetup = Get-ChildItem "$Dir\*-Setup.exe" | Select-Object -First 1; $setup = $newSetup
+$oldSetup = if ($Old) { Get-ChildItem "$Old\*-Setup.exe" | Select-Object -First 1 }
 $programs = "$env:LOCALAPPDATA\Programs"
 $uninstallKeys = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
-$goodAsar = (Get-FileHash 'out\win-unpacked\resources\app.asar').Hash
+$newAsar = (Get-FileHash "$Dir\win-unpacked\resources\app.asar").Hash; $goodAsar = $newAsar
+$oldAsar = if ($Old) { (Get-FileHash "$Old\win-unpacked\resources\app.asar").Hash }
 $script:rows = @()
 
 function Exe { Get-ChildItem $programs -Recurse -Filter 'Eskew Phone.exe' -ErrorAction SilentlyContinue | Select-Object -First 1 }
@@ -105,6 +109,14 @@ function Uninstall {
   return "NOT GONE after 60 s, code $($p.ExitCode), left $((Leftover) -join ' ')"
 }
 
+# Today's installer makes the first copy, as on a staffer's machine. It is the one that can crash: try again.
+function OldCopy([int]$n) {
+  Write-Host "  uninstall: $(Uninstall)"
+  $script:setup = $oldSetup; $script:goodAsar = $oldAsar
+  for ($i = 0; $i -lt 6; $i++) { if (Install 'made-by-old' @('/S') $n $i) { break } }
+  $script:setup = $newSetup; $script:goodAsar = $newAsar
+}
+
 function OpenApp {
   Start-Process (Exe).FullName
   for ($i = 0; $i -lt 40 -and (Apps).Count -lt 3; $i++) { Start-Sleep -Milliseconds 500 }
@@ -129,13 +141,24 @@ if ($Kind -eq 'fresh') {
       if ($Kind -like 'after-uninstall*') {
         Write-Host "  uninstall: $(Uninstall)"
         $null = Install $Kind $(if ($Kind -eq 'after-uninstall') { @('/S') } else { @('/S', '--updated') }) $n 0
+      } elseif ($Kind -like 'self-update-*') {
+        OldCopy $n
+        Remove-Item -Recurse "$env:LOCALAPPDATA\*updater\pending" -ErrorAction SilentlyContinue
+        $ErrorActionPreference = 'Continue'
+        node --experimental-websocket "$PSScriptRoot\self-update.js" (Exe).FullName feed ($Kind -replace 'self-update-', '') $Version $logs
+        $now = Exe; $asar = if ($now) { Join-Path $now.DirectoryName 'resources\app.asar' }
+        Write-Host "  files are the new ones: $($asar -and (Get-FileHash $asar).Hash -eq $newAsar); entries in Windows' list: $(@(Entry).Count) $((Entry | ForEach-Object { $_.GetValue('DisplayVersion') + ' ' + $_.PSChildName }) -join ' | '); eskewphone link: $((Get-ItemProperty 'HKCU:\Software\Classes\eskewphone\shell\open\command' -ErrorAction SilentlyContinue).'(default)'); left: $((Leftover) -join ' ')"
       } else {
-        if (-not (Exe)) { $null = Install 'mend' @('/S') $n 0 }
+        if ($oldSetup) { OldCopy $n } elseif (-not (Exe)) { $null = Install 'mend' @('/S') $n 0 }
         if ($Kind -eq 'over-closed') { StopApp } else { Write-Host "  open: $(OpenApp) programs" }
         $null = Install $Kind $(if ($Kind -ne 'over-running-button') { @('/S', '--updated') } else { @('--updated', '--force-run') }) $n 0
       }
     }
   } finally { StopApp; Set-Content $hosts $hostsWas -NoNewline; ipconfig /flushdns | Out-Null }
 }
+if (-not (Exe)) { $null = Install 'last' @('/S') 0 0 }
+Entry | ForEach-Object { $k = $_; "$($k.PSChildName)"; $k.GetValueNames() | Sort-Object | ForEach-Object { "  $_ = $($k.GetValue($_))" } } | Tee-Object "$logs\windows-list.txt"
+Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs", ([Environment]::GetFolderPath('Desktop')) -Recurse -Filter 'Eskew*' | ForEach-Object { $_.FullName } | Tee-Object "$logs\shortcuts.txt"
+Get-ChildItem (Exe).DirectoryName -Recurse -File | ForEach-Object { $_.FullName.Substring((Exe).DirectoryName.Length + 1) } | Sort-Object | Set-Content "$logs\installed-files.txt"
 $script:rows | Group-Object kind | ForEach-Object { Write-Host "$($_.Name): $(@($_.Group | Where-Object { -not $_.good }).Count) bad of $($_.Count)" }
 exit 0
