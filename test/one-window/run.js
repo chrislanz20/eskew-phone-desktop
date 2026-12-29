@@ -1133,7 +1133,7 @@ tests["nothing typed after the check is lost"] = async function () {
   const box = await a.spot("phone", "#text");
   await a.in("cases", "setTimeout(() => { const t = Date.now(); while (Date.now() - t < 9000); }, 50); 1"); await sleep(200);
   a.main("E.app.quit()").catch(() => {});
-  await a.asks(/isn't/); yes(a); await sleep(700);
+  await a.asks(/isn't/); yes(a); await sleep(2200); // past the first look, in the middle of the last one
   if (!a.gone) await a.hand("phone", "too late", "#text", box).catch(() => {});
   for (let i = 0; i < 12 && !a.gone; i++) { console.log(`      look ${i}: gone=${!!a.gone} bar=${JSON.stringify(await Promise.race([a.words().catch((e) => String(e)), sleep(900).then(() => "no answer")]))} typed=${state.typed.length}`); await sleep(400); }
   a.ws.close();
