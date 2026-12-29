@@ -27,31 +27,29 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: ee9a7854e5bb170045bd2d66f5beb3862c487e63
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - run: npm ci
       - run: npm run build:ts
-      - name: Build the real Windows installer, unsigned, kept on this machine
-        run: npx --no-install electron-builder --win --publish never
-      - name: Install it the way staff do
-        shell: pwsh
-        run: |
-          $setup = Get-ChildItem out\*-Setup.exe | Select-Object -First 1
-          foreach ($i in 1..6) { $p = Start-Process $setup.FullName -ArgumentList '/S' -Wait -PassThru; if ($p.ExitCode -eq 0) { break } }
-          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'Eskew Phone.exe' | Select-Object -First 1
-          if (-not $exe) { throw 'the app was not installed' }
-          Start-Sleep 5
-          Get-Process 'Eskew Phone' -ErrorAction SilentlyContinue | Stop-Process -Force
-          "EXE=$($exe.FullName)" >> $env:GITHUB_ENV
       - name: A bigger screen, if this machine allows it
         shell: pwsh
         continue-on-error: true
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
-      - name: The new test on the old app
+      - name: The new test on the new code
         shell: bash
-        run: node test/one-window/run.js --app "$EXE" --out shots/old --only "nothing typed after the check is lost"
+        run: node test/one-window/run.js --out shots/new --only "a switch counts, and nothing opens while it ends"
+      - name: The rules that changed
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: node test/one-window/prove-rules.js shots/rules 11,12,13,15,29,30
+      - name: The new test on the code before it
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: mkdir before && git archive 231d775 src assets | tar -x -C before && cp -r before/src before/assets . && npm run build:ts && node test/one-window/run.js --out shots/before --only "a switch counts, and nothing opens while it ends"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
