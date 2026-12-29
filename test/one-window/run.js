@@ -1187,7 +1187,7 @@ tests["a switch counts, and nothing opens while it ends"] = async function () {
   const quit = () => a.main("E.app.quit()").catch(() => {});
   await a.in("phone", "window.own = (e) => e.preventDefault(); addEventListener('beforeunload', own)"); // what Workflows does for a switch
   quit();
-  ok("a switch changed in the phone, nothing typed: quit asks", !!(await asks()) && !a.gone, a.gone ? "the app closed" : await words());
+  ok("a switch changed in the phone, nothing typed: quit asks", !!(await asks().catch(() => false)) && !a.gone, a.gone ? "the app closed" : await words());
   if (a.gone) return void (await a.stop());
   const n = await a.in("bar", 'document.getElementById("yes").notice');
   await a.click("phone", "#text"); await a.click("bar", "#yes");
