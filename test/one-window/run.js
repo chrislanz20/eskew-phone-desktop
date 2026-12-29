@@ -1287,8 +1287,9 @@ tests["everything pressed under a cover goes through one gate"] = async function
   await a.in("cases", busy(5000)); await sleep(200);
   await a.in("bar", 'window.shell.press("calls-to-file")'); await sleep(300);
   a.main("E.app.quit()").catch(() => {}); await sleep(400);
-  const late = await a.covers(); await asks(); await a.click("bar", "#no"); await sleep(1500);
-  ok("Calls to file while Cases is too busy to hear it, then Quit: it is not kept for later", /Closing/.test(late) && (await path()) === "/matters", `${late} | ${await path()}`);
+  const late = await a.covers(); await asks(); await a.click("bar", "#no"); await path(); await sleep(1500); // path(): Cases answers again
+  const stayed = await path();
+  ok("Calls to file while Cases is too busy to hear it, then Quit: it is not kept for later", /Closing/.test(late) && stayed === "/matters", `${late} | ${stayed}`);
   await a.click("bar", '[data-id="calls-to-file"]'); await sleep(800);
   ok("pressed with nothing covered, it works", (await path()) === "/phone-notes", await path());
 

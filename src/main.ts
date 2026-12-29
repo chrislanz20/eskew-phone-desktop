@@ -1312,8 +1312,8 @@ app.whenReady().then(() => {
   ipcMain.on("cases:going-to", (e, url: unknown) => {
     if (one && typeof url === "string") one.goingTo(e.sender, url);
   });
-  // The page may have been too busy to hear the press until now: it asks once more.
-  ipcMain.handle("cases:may-file", (e) => !!one?.isCasePage(e.sender) && one.may("calls-to-file"));
+  // The page may have been too busy to hear the press until now: it asks whether it still counts.
+  ipcMain.handle("cases:may-file", (e) => !!one?.isCasePage(e.sender) && one.mayFile());
   ipcMain.on("cases:no-phone-item", (e) => {
     if (one?.isCasePage(e.sender)) one.noPhoneItem();
   });

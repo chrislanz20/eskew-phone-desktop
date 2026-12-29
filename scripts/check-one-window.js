@@ -107,7 +107,7 @@ const read = (f) => fs.readFileSync(path.join(__dirname, "../src", f), "utf8").r
 const asked = (body) => [...body.matchAll(/\b(?:one|this)\??\.(?:command|may)\("([^"]+)"|\b(?:press|may)\("([^"]+)"/g)].map((m) => m[1] || m[2]);
 const gated = (what, body) => {
   const names = asked(body);
-  assert(names.length || /one\.(press|callLink)\(/.test(body), `${what} acts without asking the gate`);
+  assert(names.length || /one\.(press|callLink|mayFile)\(/.test(body), `${what} acts without asking the gate`);
   for (const name of names) assert(name in COMMANDS, `${what}: "${name}" is not in the table`);
   n++;
 };

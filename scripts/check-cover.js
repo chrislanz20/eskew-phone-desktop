@@ -17,7 +17,7 @@
 //   M  a page that crashed is mended once nothing is about to end, every window of them
 //   D  what a person presses while all is covered does nothing, then or later
 //   S  somebody who only ever says yes gets there
-// Ten days are written out: the orders the ninth to the twelfth reviews found. Then every
+// Eleven days are written out: the orders the ninth to the twelfth reviews found. Then every
 // command in src/commands.ts is pressed under every cover there is.
 "use strict";
 const path = require("path"), Module = require("module"), { EventEmitter } = require("events");
@@ -64,7 +64,7 @@ class Contents extends EventEmitter {
   send(channel, ...a) {
     if (this.gone || this.crashed) return;
     if (channel === "shell:state") return day.sees(a[0]);
-    if (channel === "cases:calls-to-file") return this.whenAwake(() => (!day.shell.may || day.shell.may("calls-to-file")) && this.clicked()); // cases-preload.ts
+    if (channel === "cases:calls-to-file") return this.whenAwake(() => (day.shell.mayFile ? day.shell.mayFile() : !day.shell.may || day.shell.may("calls-to-file")) && this.clicked()); // cases-preload.ts
     if (channel !== "typing:look") return;
     const nav = this.nav;
     setTimeout(() => this.whenAwake(() => nav === this.nav && !this.gone && this.ipc.emit(a[0], {}, this.answer(a.length < 2 || a[1]))), day.r() * 40);
@@ -382,6 +382,10 @@ const WRITTEN = {
   "Calls to file, Cases is too busy to hear it, then Quit": async (d) => {
     d.r = () => 0.5; await d.open(); d.shell.setPanel("open"); d.cases.hung = true; d.shell.press("calls-to-file"); await pass(200); d.type(d.phone); d.end("Close anyway"); await pass(400);
     d.wake(d.cases); await pass(3000); d.check(); if (d.cases.clicks) throw new Broken("D", "it was kept, and clicked under the cover"); },
+  "Calls to file, Cases is too busy to hear it, Quit, No, and only then it wakes": async (d) => {
+    d.r = () => 0.5; await d.open(); d.shell.setPanel("open"); d.cases.hung = true; d.shell.press("calls-to-file"); await pass(200); d.type(d.phone); d.end("Close anyway"); await pass(6000);
+    if (!d.asking()) throw new Broken("D", "it never asked"); d.press(false); await pass(500); d.wake(d.cases); await pass(3000); d.check(); if (d.cases.clicks) throw new Broken("D", "it was kept until the cover was off");
+    d.shell.press("calls-to-file"); await pass(100); if (d.cases.clicks !== 1) throw new Broken("D", "pressed again it does nothing"); },
   "two windows crash while the app is quitting, and it stays": async (d) => {
     d.r = () => 0.5; await d.open(); d.second(); d.second(); d.type(d.phone); d.cases.hung = true; d.end("Close anyway"); await pass(300);
     d.children.forEach((w) => w.webContents.dies(true)); await pass(3000); d.wake(d.cases); d.press(false); await pass(100); d.check(); await pass(9000); },
@@ -428,6 +432,6 @@ async function table(run) {
   for (let s = FIRST; s < FIRST + DAYS; s++) await run(`seed ${s}`, s, (d) => d.live());
   const n = Object.values(broke).reduce((a, b) => a + b.length, 0) + (NO_TABLE ? 1 : 0);
   for (const [rule, list] of Object.entries(broke).sort()) console.log(`BROKEN ${rule}, ${list.length} days. First: ${list[0]}`);
-  console.log(`check-cover: 10 written days and ${DAYS} days of ${STEPS} steps, ${n} broken. ${JSON.stringify(seen)}`);
+  console.log(`check-cover: 11 written days and ${DAYS} days of ${STEPS} steps, ${n} broken. ${JSON.stringify(seen)}`);
   process.exit(n ? 1 : 0);
 })();

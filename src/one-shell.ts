@@ -145,6 +145,8 @@ export class OneShell {
   /** Everything is covered and asked, or already goes. What a person presses now is dropped. */
   private locked = false;
   private casesWait = false;
+  /** Calls to file was pressed and Cases has not heard it yet. A cover ends that. */
+  private filing = false;
   private boxOpen = false;
   private readonly phonePage: Page;
   private casesPage: Page | null = null;
@@ -425,6 +427,7 @@ export class OneShell {
   private cover(p: Page, why: unknown, words: string): void {
     if (p.wc.isDestroyed()) return;
     p.why.add(why);
+    if (p === this.casesPage) this.filing = false;
     if (p.why.size > 1) return;
     if (!p.cover) {
       p.cover = new WebContentsView({ webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(__dirname, "shell-preload.js") } });
@@ -1088,8 +1091,16 @@ export class OneShell {
 
   private callsToFile(): void {
     if (this.panel === "wide") this.setPanel("open");
+    this.filing = true;
     this.cases?.webContents.send("cases:calls-to-file");
     this.lastFocused = "cases";
+  }
+
+  /** Cases has heard "Calls to file", maybe long after the press: is it still wanted? */
+  mayFile(): boolean {
+    const wanted = this.filing && this.may("calls-to-file");
+    this.filing = false;
+    return wanted;
   }
 
   private zoom(step: number | null): void {
