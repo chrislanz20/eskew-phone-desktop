@@ -921,8 +921,9 @@ tests["a press counts only for the question it started on"] = async function () 
     if (way === "Enter") for (const type of ["keyDown", "char"]) await send({ type, keyCode: "Return", modifiers: ["isAutoRepeat"] }).catch(() => {});
     if (way === "a press still on its way") await a.in("bar", `window.shell.press("yes", ${JSON.stringify(at.n)})`);
     await sleep(2000);
-    ok(`${way}: nothing quits, the call goes on and it still asks`, !a.gone && /on a call/.test(await words()) && (await a.in("phone", "osc.context.state")) === "running" && (await shown()) === 0);
-    if (a.gone) continue;
+    const calm = await (async () => !a.gone && /on a call/.test(await words()) && (await a.in("phone", "osc.context.state")) === "running" && (await shown()) === 0)().catch(() => false); // no page to ask: it is closing
+    ok(`${way}: nothing quits, the call goes on and it still asks`, calm);
+    if (!calm) { await a.stop(); continue; }
     await a.click("bar", "#no"); await sleep(300);
     if (/^Saved /.test(await words())) { await a.click("bar", "#yes"); ok(`${way}: a fresh click on Show it works`, (await shown()) === 1); }
     a.main("E.app.quit()").catch(() => {});
