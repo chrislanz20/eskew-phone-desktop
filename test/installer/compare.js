@@ -14,7 +14,7 @@ for (const yml of b.filter((f) => /^latest.*yml$/.test(f))) {
   const [x, y] = [old, neu].map((d) => yaml.load(fs.readFileSync(path.join(d, "out", yml), "utf8")));
   const shape = (o) => JSON.stringify(o, (k, v) => (["sha512", "size", "releaseDate", "blockMapSize"].includes(k) ? typeof v : v));
   line(shape(x) === shape(y), `${yml} fields: ${shape(y)}${shape(x) === shape(y) ? "" : "  OLD: " + shape(x)}`);
-  for (const f of y.files) { const body = fs.readFileSync(path.join(neu, "out", f.url)); line(sha(body, "sha512", "base64") === f.sha512 && body.length === f.size, `${yml}: ${f.url} is the file it describes (sha512, size)`); }
+  for (const f of y.files) { const body = fs.readFileSync([f.url, f.url.replace("Eskew-Phone", "Eskew Phone")].map((n) => path.join(neu, "out", n)).find(fs.existsSync)); line(sha(body, "sha512", "base64") === f.sha512 && body.length === f.size, `${yml}: ${f.url} is the file it describes (sha512, size)`); }
   line(y.files.some((f) => f.url === y.path && f.sha512 === y.sha512), `${yml}: path and sha512 name one of its files`);
 }
 for (const m of b.filter((f) => f.endsWith(".blockmap"))) {
