@@ -179,7 +179,9 @@ async function readTextUnderCursor(wc: WebContents, x: number, y: number): Promi
 export function attachContextMenu(
   win: BrowserWindow,
   wc: WebContents = win.webContents,
-  may: (name: Command) => boolean = () => true // the one-window app: nothing while it is covered
+  // The one-window app: nothing while it is covered, and one rule for where a link goes.
+  may: (name: Command) => boolean = () => true,
+  inBrowser: (url: string) => string | null = (url) => url
 ): void {
   wc.on("context-menu", async (_event, params) => {
     const flags = params.editFlags;
@@ -244,20 +246,15 @@ export function attachContextMenu(
     // and share links out of this app constantly.
     if (params.linkURL) {
       if (items.length > 0) items.push({ type: "separator" });
+      const target = inBrowser(params.linkURL);
       items.push(
         {
           label: "Copy Link",
           click: () => clipboard.writeText(params.linkURL),
         },
-        {
-          label: "Open Link in Browser",
-          click: () => {
-            if (!may("open-link")) return;
-            if (params.linkURL.startsWith("http://") || params.linkURL.startsWith("https://")) {
-              shell.openExternal(params.linkURL);
-            }
-          },
-        },
+        ...(target
+          ? [{ label: "Open Link in Browser", click: () => void (may("open-link") && /^https?:\/\//.test(target) && shell.openExternal(target)) }]
+          : []),
       );
     }
 

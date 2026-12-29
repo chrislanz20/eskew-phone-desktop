@@ -64,6 +64,19 @@ for (const fake of ["https://eskew-os.vercel.app.evil.test/", "http://eskew-os.v
 }
 eq(r.routeFromPhone(`${cases}/matters/1`).to, "cases");
 
+// ONE RULE for where a link goes, and every way of opening one asks it: a phone page that could
+// ring never leaves for the browser, however its address is written.
+for (const p of ["/", "/calls", "/Calls", "//calls", "/calls/9", "/login", "/auth/x", "/newpage", "/share/../calls"]) for (const site of [phone, "http://eskewphone.info", "https://www.eskewphone.info", "https://me@eskewphone.info", "https://eskewphone.info."]) {
+  eq(["panel", "dial"].includes(r.routeFromCases(site + p).to), true, `from Cases: ${site}${p}`);
+  eq(r.routeFromPhone(site + p).to, "nowhere", `from the phone: ${site}${p}`);
+  eq([r.browserLink("cases", site + p), r.browserLink("phone", site + p)], [null, null], `right-click: ${site}${p}`);
+  eq(r.redirectTarget(`${cases}/go`, site + p), site + p, "a case page that sends them to the phone: decided by the phone's address");
+}
+eq(r.browserLink("cases", `${phone}/calls?dial=3175550100`), null);
+for (const u of [`${phone}/share/recording/x`, "https://example.com/court", "http://example.com/"]) for (const side of ["cases", "phone"]) eq(r.browserLink(side, u), u, u);
+eq([r.browserLink("cases", `${cases}/matters/1`), r.browserLink("phone", `${cases}/matters/1`)], [`${cases}/matters/1`, `${cases}/matters/1`], "a case may be opened in Chrome");
+for (const u of ["tel:3175550100", "eskewphone://dial?number=3175550100", "javascript:alert(1)", "file:///x", "x"]) eq(r.browserLink("cases", u), null, u);
+
 const tf = [true, false];
 for (const callActive of tf) for (const typed of tf) {
   // RULE 4: closing asks when anything would be lost, and only then.
@@ -139,11 +152,14 @@ for (const deed of new Set([...deeds.matchAll(/this\.(?!deps|setPanel|isWide|not
   eq(calls.length, OWN[deed] || 0, `${deed} is called past the gate: ${calls.join(" | ")}`);
   eq(new RegExp(`\\n  (?:async )?${deed}\\(`).test(S), false, `${deed} can be called from outside`);
 }
+for (const side of ["cases", "phone"]) eq(S.includes(`browserLink("${side}", url)`), true, `the ${side} right-click menu asks where a link goes`);
+eq((E.match(/openExternal\(/g) || []).length, 1, "the right-click menu opens a link in one place");
+eq((S.match(/openExternal\(/g) || []).length, 1, "and the window in one place, which refuses a phone page by itself");
 for (const f of ["deps.dial(", "deps.retryPhone(", "openInChrome("]) eq(rest.split(f).length, 1, `${f} past the gate`);
 for (const [event, len] of [["will-navigate", 600], ["will-redirect", 250], ["will-prevent-unload", 250], ["app-command", 200], ['close"', 300]]) {
   const all = S.split(event.endsWith('"') ? `.on("${event}` : `.on("${event}"`).slice(1);
   eq(all.length > 0, true, event);
-  for (const b of all) if (!/^, \(e\) => \{\s+if \(isPhoneUrl/.test(b)) gated(event, b.slice(0, len));
+  for (const b of all) if (!/^, \(e\) => \{\s+if \(isPhoneUrl|^, \(\) => this\.putBack\(\)/.test(b)) gated(event, b.slice(0, len));
 }
 for (const b of S.split("setWindowOpenHandler(").slice(1)) assert(/this\.(command|may|followFromPhone)\(/.test(b.slice(0, 700)), "a new window past the gate"), n++;
 // And no name in the table that nothing asks about: a gate taken out leaves one behind.

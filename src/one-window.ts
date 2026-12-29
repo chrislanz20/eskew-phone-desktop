@@ -53,16 +53,19 @@ function originOf(raw: string): string | null {
   }
 }
 
-/** The signed-in screens of the phone site. Opening one of these anywhere but
-    the panel would be a second phone on the same computer, and it would ring. */
-const PHONE_SCREENS = new Set([
-  "", "analytics", "calls", "contacts", "dialer", "login", "messages",
-  "phones-today", "settings", "team", "voicemails", "workflows",
-]);
+/** The phone site's pages for people without a sign-in. No call can ring on them. */
+const PHONE_PUBLIC = new Set(["api", "api-docs", "app-privacy", "privacy-policy", "share", "sms-consent", "terms"]);
 
+/** Any other page of the phone site, however its address is written. Opened anywhere
+    but the panel it would be a second phone on the same computer, and it would ring. */
 export function isPhoneScreen(raw: string): boolean {
-  if (!isPhoneUrl(raw)) return false;
-  return PHONE_SCREENS.has(new URL(raw).pathname.split("/")[1] ?? "");
+  try {
+    const u = new URL(raw), host = u.hostname.replace(/\.$/, ""), own = new URL(PHONE_ORIGIN).hostname;
+    if (!/^https?:$/.test(u.protocol) || (host !== own && !host.endsWith(`.${own}`))) return false;
+    return !PHONE_PUBLIC.has(u.pathname.split("/")[1] ?? "");
+  } catch {
+    return false;
+  }
 }
 
 export type Route =
@@ -103,8 +106,8 @@ export function routeFromCases(raw: string): Route {
       const req = parseDialLink(`${DIAL_SCHEME}://dial?${q.toString()}`);
       return req ? { to: "dial", req } : { to: "cannot-dial" };
     }
-    return isPhoneScreen(raw) ? { to: "panel" } : { to: "browser", url: raw };
   }
+  if (isPhoneScreen(raw)) return { to: "panel" };
   if (scheme === "https:" || scheme === "http:" || scheme === "mailto:") return { to: "browser", url: raw };
   return { to: "nowhere" };
 }
@@ -116,11 +119,19 @@ export function routeFromPhone(raw: string): Route {
   return /^(https?|mailto):/i.test(raw) ? { to: "browser", url: raw } : { to: "nowhere" };
 }
 
+/** "Open Link in Browser": the address to open, by the same rule as a click. null = not
+    offered. A case is: people open one in Chrome for Claude. */
+export function browserLink(from: "cases" | "phone", raw: string): string | null {
+  const r = from === "cases" ? routeFromCases(raw) : routeFromPhone(raw);
+  return r.to === "cases" ? raw : r.to === "browser" && !r.url.startsWith("mailto:") ? r.url : null;
+}
+
 /** A case page that sends the person to another site. A stored file goes to the
     browser as it is (the address is already signed). Anything else starts again
     from the case page's own address, so a sign-in that begins in the browser
     also ends there. */
 export function redirectTarget(startedAt: string, to: string): string {
+  if (isPhoneScreen(to)) return to; // it opens the panel
   try {
     const u = new URL(to);
     if (u.hostname.endsWith(".supabase.co") && u.pathname.startsWith("/storage/")) return to;

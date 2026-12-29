@@ -30,9 +30,11 @@ import { attachContextMenu } from "./edit-menu";
 import { log } from "./logger";
 import {
   BAR_H,
+  browserLink,
   CASES_ORIGIN,
   freeName,
   isCasesUrl,
+  isPhoneScreen,
   isPhoneUrl,
   layout,
   leaveQuestion,
@@ -83,7 +85,7 @@ type Notice = { n: number; text: string; yes?: string; no?: string; tone: "ask" 
 /** A page somebody can type on: the phone, Cases, or a second Cases window. */
 interface Page {
   readonly wc: WebContents;
-  readonly host: Electron.View;
+  host: Electron.View;
   readonly area: () => Electron.Rectangle;
   /** Made when it is first needed. */
   cover: WebContentsView | null;
@@ -154,6 +156,9 @@ export class OneShell {
   private phoneUsed = false;
   private lastOpened = { url: "", at: 0 };
   private readonly caseWindows = new Map<BrowserWindow, Page>();
+  /** The phone page's own window, while a system box locks ours in a call. */
+  private lifted: BrowserWindow | null = null;
+  private callTimer: NodeJS.Timeout | null = null;
 
   constructor(readonly win: BrowserWindow, private readonly deps: ShellDeps) {
     this.phone = new WebContentsView({
@@ -263,8 +268,73 @@ export class OneShell {
     const [w, h] = this.win.getContentSize();
     const at = layout(w, h, this.panelNow());
     this.cases?.setBounds(at.cases);
-    this.phone.setBounds(at.phone);
+    this.phone.setBounds(this.lifted ? this.fill(this.lifted) : at.phone);
     this.push();
+  }
+
+  private fill(w: BrowserWindow): Electron.Rectangle {
+    const [width, height] = w.getContentSize();
+    return { x: 0, y: 0, width, height };
+  }
+
+  /** A file picker, the print box or a page's own question locks the whole window until it
+      is closed, Answer and End with it. In a call the phone page then moves, as it is, to a
+      small window on top, right where its panel was, and comes back when the box is closed. */
+  private keepCallInReach(): void {
+    const inCall = !this.win.isDestroyed() && (this.phoneStatus === "ringing" || this.deps.isCallActive());
+    if (!inCall && this.callTimer) clearInterval(this.callTimer);
+    if (!inCall) this.callTimer = null;
+    else this.callTimer ??= setInterval(() => this.keepCallInReach(), 300);
+    const stuck = inCall && !this.win.isEnabled() && this.win.isVisible() && !this.win.isMinimized();
+    if (stuck === !!this.lifted) return;
+    log.info(`[one] the window is ${stuck ? "locked in a call: the phone moves to its own" : "free: the phone is back"}`);
+    if (stuck) this.lift();
+    else this.putBack();
+  }
+
+  private lift(): void {
+    const at = this.win.getContentBounds();
+    const { phone } = layout(at.width, at.height, "open");
+    const w = new BrowserWindow({
+      ...phone,
+      x: at.x + at.width - phone.width,
+      y: at.y + phone.y,
+      title: "Eskew Phone",
+      backgroundColor: "#171b22",
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      show: false,
+      webPreferences: { sandbox: true },
+    });
+    w.removeMenu();
+    this.lifted = w;
+    w.on("resize", () => this.place());
+    w.on("focus", () => (this.phonePage.why.size ? this.phonePage.cover! : this.phone).webContents.focus());
+    w.on("close", () => this.putBack()); // the page must never go down with it
+    this.movePhone(w);
+    w.showInactive(); // the keyboard stays in the box
+  }
+
+  private putBack(): void {
+    const w = this.lifted;
+    this.lifted = null;
+    if (!w) return;
+    if (!this.win.isDestroyed()) this.movePhone(this.win);
+    w.destroy();
+  }
+
+  private movePhone(to: BrowserWindow): void {
+    const p = this.phonePage;
+    for (const v of [this.phone, p.cover]) {
+      if (!v) continue;
+      p.host.removeChildView(v);
+      to.contentView.addChildView(v);
+    }
+    p.host = to.contentView;
+    this.place();
   }
 
   /** With no cases to show, the phone has the whole window. */
@@ -284,7 +354,7 @@ export class OneShell {
       this.focusLast();
     }
     if (was === next) return;
-    const slides = this.casesShown && ((was === "closed" && next === "open") || (was === "open" && next === "closed"));
+    const slides = this.casesShown && !this.lifted && ((was === "closed" && next === "open") || (was === "open" && next === "closed"));
     if (!slides || !this.win.isVisible() || this.win.isMinimized() || !richAnimation()) {
       this.place();
       return;
@@ -614,6 +684,7 @@ export class OneShell {
     this.phoneStatus = "ringing";
     if (this.panel === "closed") this.setPanel("open");
     else this.push();
+    this.keepCallInReach();
   }
 
   onRingOver(): void {
@@ -628,13 +699,14 @@ export class OneShell {
   setPhoneStatus(s: PhoneStatus): void {
     this.phoneStatus = s;
     this.push();
+    this.keepCallInReach();
   }
 
   // ---- The phone site -----------------------------------------------------
 
   private setUpPhone(): void {
     const wc = this.phone.webContents;
-    attachContextMenu(this.win, wc, (name) => this.may(name));
+    attachContextMenu(this.win, wc, (name) => this.may(name), (url) => browserLink("phone", url));
     wc.on("focus", () => (this.lastFocused = "phone"));
     wc.setWindowOpenHandler(({ url }) => {
       this.followFromPhone(url);
@@ -653,6 +725,7 @@ export class OneShell {
     wc.on("did-navigate", (_e, url) => {
       this.phoneArrived = isPhoneUrl(url);
       this.signOutOver(); // the page that asked is gone
+      this.onRingOver(); // and the one that rang
     });
     // The bar is the handle that moves the window. A page's own drag areas would
     // swallow clicks, and its top bar no longer needs room for the Mac's buttons.
@@ -757,7 +830,7 @@ export class OneShell {
   /** The rules every case page gets, in the main window or a second one. */
   private applyCaseRules(p: Page, owner: BrowserWindow): void {
     const wc = p.wc;
-    attachContextMenu(owner, wc, (name) => this.may(name));
+    attachContextMenu(owner, wc, (name) => this.may(name), (url) => browserLink("cases", url));
     wc.setUserAgent(`${wc.getUserAgent()} EskewPhoneDesktop/${app.getVersion()}`);
 
     wc.setWindowOpenHandler(({ url }) => {
@@ -1189,6 +1262,8 @@ export class OneShell {
   dispose(): void {
     for (const t of [this.slideTimer, this.loadTimer, this.signinTimer, this.infoTimer]) if (t) clearTimeout(t);
     this.slideTimer = null;
+    if (this.callTimer) clearInterval(this.callTimer);
+    this.lifted?.destroy();
     this.dropCases();
     this.bare(this.phonePage);
     if (!this.phone.webContents.isDestroyed()) this.phone.webContents.close();
@@ -1214,7 +1289,7 @@ function richAnimation(): boolean {
 }
 
 function openOutside(url: string): void {
-  if (/^(https?|mailto):/i.test(url)) shell.openExternal(url).catch(() => undefined);
+  if (/^(https?|mailto):/i.test(url) && !isPhoneScreen(url)) shell.openExternal(url).catch(() => undefined);
 }
 
 // ---------------------------------------------------------------------------

@@ -92,7 +92,7 @@ class Contents extends EventEmitter {
     const mine = (this.trip = {}), go = () => {
       if (this.trip !== mine || this.gone) return;
       if (this.warns() && !this.hung) { let ok = false; this.emit("will-prevent-unload", { preventDefault: () => (ok = true) }); if (!ok) { this.trip = null; return; } }
-      if (inCall && (this.hung || !day.call)) { day.call = null; this.asToday = true; } // a page that hangs has no warning
+      if (inCall && (this.hung || !day.call)) { day.call = null; day.untold = true; /* it couldn't say so: the app is told by the next page */ this.asToday = true; } // a page that hangs has no warning
       if (!byApp) this.leftByPage = this.words.slice(); // a link on the page itself, as in any browser
       if (this.loading) { this.emit("did-fail-load", {}, -3, "", this.to, true); }
       this.loading = true; this.to = url;
@@ -127,9 +127,11 @@ class View extends EventEmitter {
   setVisible(on) { this.on_ = on; } setBackgroundColor() {}
 }
 class Window extends EventEmitter {
-  constructor(prefs = {}) { super(); this.contentView = new View(); this.webContents = new Contents(prefs); this.webContents.cover = false; }
+  static all = [];
+  constructor(prefs = {}) { super(); Window.all.push(this); this.contentView = new View(); this.webContents = new Contents(prefs); this.webContents.cover = false; }
   static getFocusedWindow() { return focusedWindow; } static fromWebContents() { return null; }
   isDestroyed() { return !!this.gone; } isMinimized() { return false; } isVisible() { return true; } isFocused() { return focusedWindow === this; } isFullScreen() { return false; }
+  isEnabled() { return !this.boxed; } getContentBounds() { return { x: 0, y: 0, width: 1400, height: 900 }; } removeMenu() {} // boxed: a file picker or the print box locks it
   getContentSize() { return [1400, 900]; } setTitleBarOverlay() {} hide() {} showInactive() {} close() { let no = false; this.emit("close", { preventDefault: () => (no = true) }); if (!no) this.destroy(); }
   loadFile() { return Promise.resolve(); }
   destroy() { if (this.gone) return; this.gone = true; this.webContents.close(); if (focusedWindow === this) focusedWindow = day.win; this.emit("closed"); }
@@ -146,11 +148,11 @@ const { OneShell } = require(path.join(DIST, "one-shell.js"));
 // ---- a day ---------------------------------------------------------------------
 class Broken extends Error { constructor(rule, why) { super(`${rule}: ${why}`); this.rule = rule; } }
 const random = (s) => () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-const seen = { ended: 0, replaced: 0, typed: 0, switched: 0, askedForWhileCovered: 0, keysOnACover: 0, asked: 0, askedTwice: 0, callStoppedIt: 0, wentBack: 0, yesInARow: 0, pressedUnderACover: 0 };
+const seen = { ended: 0, replaced: 0, typed: 0, switched: 0, askedForWhileCovered: 0, keysOnACover: 0, asked: 0, askedTwice: 0, callStoppedIt: 0, wentBack: 0, yesInARow: 0, pressedUnderACover: 0, lifted: 0 };
 const CASES = "https://eskew-os.vercel.app", PHONE = "https://eskewphone.info";
 
 class Day {
-  constructor(seed) { this.r = random(seed); this.trail = []; this.call = null; this.calls = 0; this.word = 0; this.approved = false; this.box = null; this.children = []; T.list.clear(); }
+  constructor(seed) { this.r = random(seed); this.trail = []; this.call = null; this.calls = 0; this.word = 0; Window.all = []; this.approved = false; this.box = null; this.children = []; T.list.clear(); }
   slow() { const x = this.r(); return x < 0.5 ? 60 : x < 0.8 ? 3000 : 12000; }
   one(list) { return list[Math.floor(this.r() * list.length)]; }
   async open(off) {
@@ -182,7 +184,7 @@ class Day {
     this.children.push(w); this.cases.emit("did-create-window", w); focusedWindow = w; w.webContents.focus(); w.emit("focus");
   }
   pages() { return [this.phone, ...(this.cases ? [this.cases] : []), ...this.children.filter((w) => !w.gone).map((w) => w.webContents)].filter((p) => !p.gone); }
-  windowOf(p) { return this.children.find((w) => w.webContents === p) || this.win; }
+  windowOf(p) { if (p === this.phone && this.shell.lifted) return this.shell.lifted; return this.children.find((w) => w.webContents === p) || this.win; }
   /** Is anything lying over it? */
   covered(p) {
     const w = this.windowOf(p), all = w.contentView.children, own = all.findIndex((v) => v.webContents === p);
@@ -289,6 +291,7 @@ class Day {
     }).catch((e) => (this.failed ??= e));
   }
   rings(answered) {
+    if (!this.call && !answered) this.untold = false;
     const was = this.approved;
     if (answered) { if (!this.call || this.call.answered) return; this.call = { ...this.call, answered: true, moves: ++this.calls, told: false }; }
     else { if (this.call) return; this.call = { answered: false, moves: ++this.calls, told: false }; this.shell.onRing(); }
@@ -323,7 +326,8 @@ class Day {
       hangs: () => { if (typed.hung) return; typed.hung = true; const nav = typed.nav; if (typed !== this.phone) setTimeout(() => typed.hung && nav === typed.nav && typed.emit("unresponsive"), 5000); },
       wakes: () => this.wake(typed), crash: () => { if (typed !== this.phone) typed.dies(true); },
       crashAll: () => this.pages().forEach((p) => p !== this.phone && p.dies(true)),
-      ring: () => this.rings(false), answer: () => this.rings(true), hangUp: () => { this.call = null; this.shell.onCallActive(false); },
+      boxOpens: () => { this.win.boxed = true; }, boxCloses: () => { this.win.boxed = false; }, shutsSmall: () => this.shell.lifted?.close(),
+      ring: () => this.rings(false), answer: () => this.rings(true), hangUp: () => { this.call = null; this.untold = false; this.shell.onCallActive(false); },
       yes: () => this.press(true), no: () => this.press(false),
       back: () => this.goBack(typed), panel: () => this.shell.press("phone"), barCrash: () => this.shell.ready(),
     };
@@ -337,6 +341,12 @@ class Day {
   }
   check() {
     if (this.failed) throw this.failed;
+    // A box that locks the window never keeps anybody from Answer and End, and the phone comes home after it.
+    const view = this.shell.phone, homes = Window.all.filter((w) => !w.gone && w.contentView.children.includes(view)), away = homes[0] !== this.win, should = !!this.call && !!this.win.boxed;
+    if (homes.length !== 1) throw new Broken("L", `the phone page is in ${homes.length} windows`);
+    if (away === should || (away && this.untold)) this.awry = 0;
+    else if (T.now - (this.awry ||= T.now) > 1000) throw new Broken("L", should ? "a call, the window is locked, and nobody can press Answer or End" : "the phone page never came back");
+    if (away) seen.lifted++;
     this.lock(); this.found();
     const down = !this.over && !this.shell.locked && !this.asking() && this.pages().find((p) => p !== this.phone && p.crashed && !p.trip);
     if (down) { if (this.down !== down) { this.down = down; this.downAt = T.now; } else if (T.now - this.downAt > 1000) throw new Broken("M", `${this.name(down)} crashed and stays that way`); } else this.down = null;
@@ -354,7 +364,7 @@ class Day {
     for (let i = 0; i < STEPS && !this.over; i++) await this.step(this.one([...Object.keys(this.steps()), ...OFTEN, ...OFTEN]), this.one([0, 5, 30, 55, 80, 300, 1000, 1600, 6000, 26000]));
     if (this.over) return;
     // Nobody touches anything but Yes: the app must close.
-    this.call = null; this.pages().forEach((p) => this.wake(p)); if (this.asking()) this.press(false);
+    this.steps().hangUp(); this.pages().forEach((p) => this.wake(p)); if (this.asking()) this.press(false);
     await pass(30000); this.trail.push("quits for good"); this.end("Close anyway");
     for (let i = 0; i < 6 && !this.over; i++) { await pass(5000); this.check(); this.press(true); }
     await pass(5000); this.check();
@@ -397,6 +407,10 @@ const WRITTEN = {
   "Quit, and a Sign out pressed before the cover is heard late": async (d) => {
     d.r = () => 0.5; await d.open(); d.cases.hung = true; d.end("Close anyway"); await pass(300); const g = d.shell.going; const go = d.pressSignOut(); await pass(10);
     if (d.shell.going !== g || (await go) !== false) throw new Broken("D", "it took the place of Quit"); },
+  "a file picker is open in Cases, a call rings, is answered, and ends": async (d) => {
+    d.r = () => 0.5; await d.open(); d.win.boxed = true; d.rings(false); await pass(1500); d.check(); d.rings(true); await pass(1500); d.check(); d.win.boxed = false; await pass(1500); d.check(); d.win.boxed = true; await pass(1500); d.check(); d.call = null; d.shell.onCallActive(false); await pass(1500); d.check(); },
+  "a call in the small window, and the app is told to quit": async (d) => {
+    d.r = () => 0.5; await d.open(); d.rings(false); d.rings(true); d.win.boxed = true; await pass(1500); d.type(d.phone); d.end("Close anyway"); await pass(3000); if (!d.asking()) throw new Broken("G", "nothing was asked"); d.press(false); await pass(1500); d.check(); if (d.covered(d.phone)) throw new Broken("P", "it is still covered"); },
   "two windows crash while the app is quitting, and it stays": async (d) => {
     d.r = () => 0.5; await d.open(); d.second(); d.second(); d.type(d.phone); d.cases.hung = true; d.end("Close anyway"); await pass(300);
     d.children.forEach((w) => w.webContents.dies(true)); await pass(3000); d.wake(d.cases); d.press(false); await pass(100); d.check(); await pass(9000); },
@@ -443,6 +457,6 @@ async function table(run) {
   for (let s = FIRST; s < FIRST + DAYS; s++) await run(`seed ${s}`, s, (d) => d.live());
   const n = Object.values(broke).reduce((a, b) => a + b.length, 0) + (NO_TABLE ? 1 : 0);
   for (const [rule, list] of Object.entries(broke).sort()) console.log(`BROKEN ${rule}, ${list.length} days. First: ${list[0]}`);
-  console.log(`check-cover: 14 written days and ${DAYS} days of ${STEPS} steps, ${n} broken. ${JSON.stringify(seen)}`);
+  console.log(`check-cover: ${Object.keys(WRITTEN).length} written days and ${DAYS} days of ${STEPS} steps, ${n} broken. ${JSON.stringify(seen)}`);
   process.exit(n ? 1 : 0);
 })();

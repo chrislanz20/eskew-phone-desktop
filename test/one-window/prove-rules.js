@@ -43,6 +43,8 @@ const RULES = [
   ["32 every crashed window is mended", "one-shell.js", /p\.mend\?\.\(\);/, "if (p.mend) { const one = p.mend; this.allPages().forEach((x) => (x.mend = null)); return one(); }", "what is pressed while all is covered is dropped", "two Cases windows crash while the app is closing, and it stays: both come back"],
   ["33 the tray asks the gate too", "main.js", /if \(one\)\s+return one\.command\("tray-reload"\);/, "", "everything pressed under a cover goes through one gate", "Sign out, Cases slow, Reload from the tray: the phone stays, and Sign out goes through"],
   ["34 Calls to file is never kept", "cases-preload.js", /if \(!\(await electron_1\.ipcRenderer\.invoke\("cases:may-file"\)\)\)\s+return;/, "", "everything pressed under a cover goes through one gate", "Calls to file while Cases is too busy to hear it, then Quit: it is not kept for later"],
+  ["35 the phone is lifted over a locked window", "one-shell.js", /const stuck = inCall && /, "const stuck = false && ", "a box over the window never keeps a call from being answered", "the file picker is open in Cases, a call rings: a real click answers it, another hangs up"],
+  ["36 a right-click asks where a link goes", "one-window.js", /(?<=function browserLink\(from, raw\) \{\s)/, "return raw;", "every way to open a phone link stays in the app", "right-click on a phone link never offers the browser; on any other it does"],
   // Last: without the rule the app closes and opens itself, and that copy is nobody's to stop.
   ["18 a crash mended long ago is over", "case-rules.js", /return f\.read \? "later" : "page";/, 'return "later";', "a crashed phone behind Cases", "the phone crashes with the panel closed, four times: back each time, and the app never closes itself"],
 ];

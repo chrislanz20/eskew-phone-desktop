@@ -154,10 +154,10 @@ class App {
     const js = `(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: Math.round(r.x + 30), y: Math.round(r.y + 15) }; })()`;
     return site === "second" ? this.main(`E.BrowserWindow.getAllWindows().find((w) => w !== main_()).webContents.mainFrame.executeJavaScript(${JSON.stringify(js)})`) : this.in(site, js);
   }
-  /** A click by Windows itself, at a spot on the case page. */
-  async realClick(at) {
+  /** A click by Windows itself, at a spot on the case page, or on the phone page in whichever window it is. */
+  async realClick(at, site = "cases") {
     if (!WIN) return;
-    const p = await this.main(`(() => { const w = main_(), b = w.getContentBounds(), v = w.contentView.children[0].getBounds(); return E.screen.dipToScreenPoint({ x: b.x + v.x + ${at.x}, y: b.y + v.y + ${at.y} }); })()`);
+    const p = await this.main(`(() => { const p = page(${JSON.stringify(site === "phone" ? "https://eskewphone.info" : "https://eskew-os.vercel.app")}), w = E.BrowserWindow.getAllWindows().find((x) => x.contentView.children.some((v) => v.webContents === p)), b = w.getContentBounds(), v = w.contentView.children.find((x) => x.webContents === p).getBounds(); return E.screen.dipToScreenPoint({ x: b.x + v.x + ${at.x}, y: b.y + v.y + ${at.y} }); })()`);
     cp.spawnSync("powershell", ["-NoProfile", "-Command", `Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(int f, int x, int y, int d, int e);' -Name M -Namespace W; [W.M]::SetProcessDPIAware(); [W.M]::SetCursorPos(${Math.round(p.x)}, ${Math.round(p.y)}); [W.M]::mouse_event(2,0,0,0,0); [W.M]::mouse_event(4,0,0,0,0)`]);
     await sleep(150);
   }
@@ -1408,6 +1408,84 @@ tests["Sign out with no case page open"] = async function () {
   state.on = true;
 };
 
+/** Closes the system box that lies over the main window, as its own X does. */
+const shutBox = async (a) => {
+  const h = await a.main("main_().getNativeWindowHandle().readUInt32LE(0)");
+  cp.spawnSync("powershell", ["-NoProfile", "-Command", `Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint c); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);' -Name B -Namespace W; [W.B]::PostMessage([W.B]::GetWindow([IntPtr]${h}, 6), 16, 0, 0)`]);
+  await sleep(300);
+};
+tests["a box over the window never keeps a call from being answered"] = async function () {
+  if (!WIN) return info("Windows only: it takes real clicks on a locked window");
+  // The other copies this test keeps open lie in the same spot.
+  const others = apps.filter((x) => !x.gone); for (const o of others) await o.main("main_().hide()");
+  const a = await behindCases("system-box");
+  await a.in("cases", "note.value = ''"); await a.click("bar", '[data-id="phone"]'); await sleep(400);
+  const born = await a.in("phone", "born"), file = path.join(OUT, "attach-me.txt"); fs.writeFileSync(file, "made up");
+  const locked = (want) => until(async () => (await a.main("main_().isEnabled()")) === !want, 6000);
+  const home = () => a.main(`main_().contentView.children.some((v) => v.webContents === page("https://eskewphone.info"))`);
+  const says = () => a.in("phone", `getComputedStyle($("ring")).display === "none" ? "no call" : $("what").textContent`);
+  const press = async (sel) => { await a.realClick(await a.spot("phone", sel), "phone"); await sleep(600); };
+  const sounds = async () => { const s = await a.in("phone", "sound()"); await sleep(400); const t = await a.in("phone", "sound()"); return s.level > 0 && t.t > s.t; };
+  const BOXES = {
+    "the file picker": () => a.click("cases", "#up"),
+    "the print window": () => a.in("cases", "setTimeout(() => print(), 50); 1"),
+    "a page's own question": () => a.in("cases", "setTimeout(() => confirm('Delete this?'), 50); 1"),
+  };
+  for (const [box, open] of Object.entries(BOXES)) {
+    const n = Object.keys(BOXES).indexOf(box) + 1, got = [];
+    open().catch(() => {}); const is = await locked(true); await sleep(1200);
+    await a.in("phone", "ring(true)"); await sleep(1200); await a.shot(`33-${n}-call-over-a-box`);
+    await press("#answer"); got.push(await says(), await sounds());
+    await press("#end"); got.push(await says());
+    ok(`${box} is open in Cases, a call rings: a real click answers it, another hangs up`, is && got.join() === "On a call,true,no call", `locked: ${is}; ${got}`);
+    ok(`${box}: it stays open, and with no call the phone is back in its place`, (await locked(true)) && (await home()) && (await a.main("E.BrowserWindow.getAllWindows().length")) === 1);
+    await shutBox(a); const free = await locked(false); await sleep(400);
+    await a.in("phone", "ring(true)"); await sleep(600); const still = await home(); await press("#answer");
+    ok(`${box} is closed: calls are answered in the panel, on the same page`, free && still && (await says()) === "On a call" && (await a.in("phone", "born")) === born, `${free} ${still} ${await says()}`);
+    if (n === 1) {
+      await open(); await locked(true); await sleep(900); await press("#end");
+      ok("a picker opened in the middle of a call: a real click hangs up", (await says()) === "no call" && (await home()), await says());
+      await shutBox(a); await locked(false);
+    } else await press("#end");
+  }
+  // It rings while they type the name of a file: the letters stay in the picker, and the file arrives.
+  for (const [site, open, sel] of [["cases", BOXES["the file picker"], "#up"], ["phone", () => a.in("phone", "(() => { const i = document.createElement('input'); i.type = 'file'; i.id = 'own'; document.body.append(i); i.click(); })()"), "#own"]]) {
+    await a.front(); await open(); const is = await locked(true); await sleep(1500);
+    await a.in("phone", "ring(true)"); await sleep(1200); await a.type(file);
+    cp.spawnSync("powershell", ["-NoProfile", "-Command", "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')"]);
+    const name = await until(() => a.in(site, `document.querySelector("${sel}").files[0]?.name`), 6000); await locked(false); await sleep(600);
+    ok(`a call rings while a file is chosen in ${site}: the letters stay in the picker, the file arrives, the call still rings`, is && name === "attach-me.txt" && (await home()) && (await says()) === "Incoming call", `${name}; ${await says()}`);
+    await press("#answer"); await press("#end");
+  }
+  ok("after all of it: the same phone page, one window", (await a.in("phone", "born")) === born && (await a.main("E.BrowserWindow.getAllWindows().length")) === 1);
+  await a.stop(); for (const o of others) if (!o.gone) await o.main("main_().showInactive()");
+};
+
+tests["every way to open a phone link stays in the app"] = async function () {
+  const a = await behindCases("phone-links");
+  // What a right-click offers, and what each offer does. The menu itself is not drawn.
+  await a.main(`(() => { const make = E.Menu.buildFromTemplate; E.Menu.buildFromTemplate = (t) => { const m = make.call(E.Menu, t); m.popup = () => {}; globalThis.shown = m.items.map((i) => i.label); globalThis.pick = (l) => m.items.find((i) => i.label === l)?.click(); return m; }; return 1; })()`);
+  const second = `E.BrowserWindow.getAllWindows().find((w) => w !== main_()).webContents`, first = `page("https://eskew-os.vercel.app")`;
+  const press = async (wc, sel, button, modifiers = []) => {
+    const at = await a.main(`${wc}.mainFrame.executeJavaScript(${JSON.stringify(`(() => { const e = document.querySelector("${sel}"); e.scrollIntoView({ block: "nearest" }); const r = e.getClientRects()[0]; return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`)})`);
+    await a.main(`(() => { globalThis.shown = null; for (const type of ["mouseDown", "mouseUp"]) ${wc}.sendInputEvent({ type, x: ${at.x}, y: ${at.y}, button: "${button}", clickCount: 1, modifiers: ${JSON.stringify(modifiers)} }); return 1; })()`); await sleep(400);
+  };
+  const offers = async (wc, sel) => { await press(wc, sel, "right"); return until(() => a.main("shown"), 4000); };
+  const BROWSER = "Open Link in Browser", phones = async () => (await a.main("out")).filter((u) => /eskewphone/.test(u));
+  await a.click("cases", "#second"); await until(() => a.main("E.BrowserWindow.getAllWindows().length === 2")); await sleep(1500);
+  const got = {};
+  for (const [where, wc] of [["Cases", first], ["the second window", second]]) {
+    for (const sel of ["#webphone", "#openphone", "#call", "#outside", "#second"]) { const s = await offers(wc, sel); got[`${where} ${sel}`] = !!s?.includes("Copy Link") + "," + !!s?.includes(BROWSER); if (s?.includes(BROWSER)) await a.main(`pick("${BROWSER}")`); await sleep(100); }
+    for (const [button, keys] of [["left", []], ["middle", []], ["left", ["control"]], ["left", ["meta"]], ["left", ["shift"]]]) await press(wc, "#webphone", button, keys);
+  }
+  const bad = Object.entries(got).filter(([k, v]) => v !== (/#outside|#second/.test(k) ? "true,true" : "true,false")).map((x) => x.join(" "));
+  ok("right-click on a phone link never offers the browser; on any other it does", bad.length === 0, bad.join(" | "));
+  ok("clicked in every way there is, no phone page is sent to the browser", (await phones()).length === 0, (await phones()).join());
+  ok("and there is one phone page", (await a.main(`pages().filter((w) => w.getURL().startsWith("https://eskewphone.info")).length`)) === 1);
+  ok("another site picked there does open", (await a.main("out")).includes("https://example.com/court"));
+  await a.stop();
+};
+
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(130));
 process.on("exit", () => apps.forEach((a) => a.gone || a.proc?.kill("SIGKILL"))); // never leave an app running
 (async () => {
@@ -1417,7 +1495,7 @@ process.on("exit", () => apps.forEach((a) => a.gone || a.proc?.kill("SIGKILL")))
     for (const [name, fn] of Object.entries(tests)) {
       if (ONLY && ![...(ONLY === "opens every time" ? [] : ["layout"]), ...ONLY.split("|")].includes(name)) continue;
       console.log(`\n${name}`);
-      try { await Promise.race([fn.call(ctx), new Promise((_, no) => setTimeout(() => no(new Error("took too long")), Math.max(100000, STARTS * 15000)).unref())]); } catch (e) { ok(name + ": ran to the end", false, e.message.split("\n")[0]); }
+      try { await Promise.race([fn.call(ctx), new Promise((_, no) => setTimeout(() => no(new Error("took too long")), Math.max(200000, STARTS * 15000)).unref())]); } catch (e) { ok(name + ": ran to the end", false, e.message.split("\n")[0]); }
       const held = [...(state.phoneSlow || []), ...(state.casesHeld || [])]; Object.assign(state, { phoneSlow: null, slowPicture: false, casesSlow: false, casesHeld: null, casesDown: false, phoneDown: false, phoneBlank: false, readFails: false, on: true }); held.forEach((f) => f());
     }
   } finally {
