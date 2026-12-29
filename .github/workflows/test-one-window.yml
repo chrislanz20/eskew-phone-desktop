@@ -49,13 +49,9 @@ jobs:
         shell: pwsh
         continue-on-error: true
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
-      - name: The notices only
+      - name: The new test on the old app
         shell: bash
-        run: node test/one-window/run.js --app "$EXE" --out shots/100 --only "a download is only for who started it|every notice of a saved file goes at Sign out"
-      - name: Everything, to see it fail
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: node test/one-window/run.js --app "$EXE" --out shots/all
+        run: node test/one-window/run.js --app "$EXE" --out shots/old --only "a press counts only for the question it started on"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
