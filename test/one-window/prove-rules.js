@@ -31,7 +31,7 @@ const RULES = [
   ["22 a press is for the question it was made on", "one-shell.js", /if \(n === this\.notice\(\)\?\.n\)/, "if (true)", "a press counts only for the question it started on", "a press still on its way: nothing quits, the call goes on and it still asks"],
   ["23 a yes is only for what was shown", "case-rules.js", /now\.words\.some\(\(w\) => !words\.has\(w\)\)/, "first && now.words.length > 0", "a yes is only for what they were shown", "quit in a call, words typed while it asks, the call ends, Close anyway: it asks about the words"],
   ["24 the bar is mended", "one-shell.js", /this\.mend\(bar, "bar", loadBar, .*?5000\)\);/, "", "the top bar crashes idle", "idle: the bar comes back by itself"],
-  ["25 an open question is asked again", "one-shell.js", /n\.n = \+\+this\.notices;(?=\s+this\.push)/, ";", "the top bar crashes with a question open", "with a question open: a press from before the crash is no answer"],
+  ["25 an open question is asked again", "one-shell.js", /n\.n = \+\+this\.notices;(?=\s+this\.push)/, ";", "the top bar crashes with a question open", "with a question open: the same question is asked again"],
   ["26 a second case window is mended", "one-shell.js", /this\.mend\(page, "second case", \(\) => page\.reload\(\)/, 'this.mend(page, "second case", () => {}', "the top bar crashes idle", "a second case window that crashes comes back by itself"],
   // Last: without the rule the app closes and opens itself, and that copy is nobody's to stop.
   ["18 a crash mended long ago is over", "case-rules.js", /return f\.read \? "later" : "page";/, 'return "later";', "a crashed phone behind Cases", "the phone crashes with the panel closed, four times: back each time, and the app never closes itself"],
