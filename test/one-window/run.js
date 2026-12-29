@@ -381,6 +381,7 @@ const tests = {
     ok("back up: it returns to the same page by itself", await until(async () => (await a.in("cases", "location.pathname")) === "/billing", 22000));
     await sleep(400);
     await a.main(`page("https://eskew-os.vercel.app").forcefullyCrashRenderer()`);
+    await sleep(2500); // a dead page never answers
     ok("a crashed case page comes back, and the phone never notices", (await until(async () => (await a.in("cases", "location.pathname")) === "/billing", 9000)) && (await a.in("phone", "born")) === phoneBorn);
   },
 
@@ -391,6 +392,9 @@ const tests = {
     await a.main(`E.powerMonitor.emit("resume")`);
     ok("phone down: the bar says so, the case is untouched", (await until(async () => (await a.bar()).phone === "offline", 12000)) && (await a.in("cases", "born")) === born);
     await a.click("bar", '[data-id="close"]').catch(() => {}); await sleep(300);
+    let steady = true;
+    for (let i = 0; i < 24; i++) { steady = steady && (await a.in("bar", "document.getElementById('phone-label').textContent")) === "Phone is offline"; await sleep(500); }
+    ok("phone down: the button keeps saying Phone is offline", steady);
     await a.shot("12-phone-offline");
     state.phoneDown = false;
     ok("phone back: by itself", await until(async () => (await a.bar()).phone === "ok" && (await a.in("phone", "!!born")), 25000));

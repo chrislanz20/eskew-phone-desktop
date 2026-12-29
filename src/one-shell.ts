@@ -68,6 +68,7 @@ export class OneShell {
   readonly cases: WebContentsView;
   private panel: Panel = "closed";
   private phoneStatus: PhoneStatus = "ok";
+  private phoneArrived = false;
   private lastFocused: "cases" | "phone" = "cases";
   private casesUrl = CASES_ORIGIN;
   private casesLoading = false;
@@ -242,6 +243,12 @@ export class OneShell {
       e.preventDefault();
       this.followFromPhone(e.url);
     });
+    // A failed load still "finishes", under the phone site's own address. Only a
+    // page that really arrived may clear "Phone is offline".
+    wc.on("did-fail-load", (_e, code, _desc, _url, main) => {
+      if (main && code !== -3) this.phoneArrived = false;
+    });
+    wc.on("did-navigate", (_e, url) => (this.phoneArrived = isPhoneUrl(url)));
     // The bar is the handle that moves the window. A page's own drag areas would
     // swallow clicks, and its top bar no longer needs room for the Mac's buttons.
     wc.on("did-finish-load", () => {
@@ -263,7 +270,7 @@ export class OneShell {
         return false;
       }
     };
-    if (!isPhoneUrl(this.phone.webContents.getURL())) return; // the "can't reach" page
+    if (!this.phoneArrived) return;
     if (this.signinTimer) clearTimeout(this.signinTimer);
     if (!signedOut()) {
       if (this.phoneStatus === "signin" || this.phoneStatus === "offline") this.setPhoneStatus("ok");
