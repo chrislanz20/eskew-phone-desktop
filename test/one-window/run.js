@@ -930,7 +930,8 @@ tests["every notice of a saved file goes at Sign out"] = async function () {
   await a.main(`E.app.setPath("downloads", ${JSON.stringify(dir)})`);
   await a.in("cases", "note.value = ''");
   // The real notices of Windows, with a list kept of which were shown, taken away and opened.
-  await a.main(`(() => { const p = E.Notification.prototype, show = p.show, close = p.close; globalThis.N = { all: [], gone: [], timed: 0, opened: [] };
+  await a.main(`(() => { const p = E.Notification.prototype, show = p.show, close = p.close; globalThis.T = []; main_().on("focus", () => T.push("focus")); main_().on("blur", () => T.push("blur")); main_().on("minimize", () => T.push("min")); main_().on("restore", () => T.push("restore"));
+    E.session.fromPartition("persist:eskewos").on("will-download", (_e, i) => { T.push("dl"); i.once("done", (_x, s) => T.push(s + " focused " + main_().isFocused() + " min " + main_().isMinimized())); }); globalThis.N = { all: [], gone: [], timed: 0, opened: [] };
     p.show = function () { N.all.push(this); this.on("close", () => N.timed++); show.call(this); };
     p.close = function () { N.gone.push(N.all.indexOf(this)); close.call(this); };
     E.shell.showItemInFolder = (f) => { N.opened.push(f); }; })()`);
@@ -948,7 +949,7 @@ tests["every notice of a saved file goes at Sign out"] = async function () {
     }
     state.slowFiles.splice(0).forEach((f) => f());
     const up = await until(() => a.main(`N.all.length === ${from + n}`), 10000);
-    info(await a.main("JSON.stringify({ all: N.all.length, supported: E.Notification.isSupported(), focused: main_().isFocused(), min: main_().isMinimized(), proto: Object.getOwnPropertyNames(E.Notification.prototype), own: Object.getOwnPropertyNames(new E.Notification({ title: 'x' })), patched: String(new E.Notification({ title: 'x' }).show).slice(0, 60) })"));
+    info(await a.main("JSON.stringify({ all: N.all.length, supported: E.Notification.isSupported(), T: globalThis.T, focused: main_().isFocused(), min: main_().isMinimized(), proto: Object.getOwnPropertyNames(E.Notification.prototype), own: Object.getOwnPropertyNames(new E.Notification({ title: 'x' })), patched: String(new E.Notification({ title: 'x' }).show).slice(0, 60) })"));
     info(`files ${fs.readdirSync(dir)} bar ${(await a.bar()).words}`);
     await a.main(`N.all[${from}].emit("click")`);
     ok(`${n} up: a click shows the file`, up && (await a.main("N.opened.length")) === 1, await a.main("JSON.stringify([N.all.length, N.opened])"));
