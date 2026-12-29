@@ -36,9 +36,8 @@ const who = ${JSON.stringify(who)}, on = ${JSON.stringify(on)};
 if (on !== null && !localStorage.ended && location.pathname !== "/login" && d && d.phonePerson) { d.phonePerson(who, null); if (!${JSON.stringify(!!readFails)}) setTimeout(() => d.phonePerson(who, on), 150); }
 // window.decide(true or false) is the page's own "Sign out anyway" and "Stay signed in".
 window.signOut = async (stuck) => {
-  window.asked = false;
   const page = new Promise((r) => { window.decide = (go) => { if (!go) d.staySignedIn(); r(go); }; });
-  const go = await Promise.race([d.beforeSignOut(() => { window.asked = true; }).then((v) => (v === null ? page : v)), page]);
+  const go = await Promise.race([d.beforeSignOut().then((v) => (v === null ? page : v)), page]);
   if (!go) return "kept";
   localStorage.ended = "1"; d.phonePerson(null, null); location.href = stuck ? "/calls" : "/login"; return "out";
 };

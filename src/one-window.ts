@@ -130,12 +130,6 @@ export function redirectTarget(startedAt: string, to: string): string {
   return isCasesUrl(startedAt) ? startedAt : to;
 }
 
-/** May the phone page be reloaded right now? Never with a call ringing or live,
-    never over words somebody has typed. */
-export function mayReloadPhone(f: { callActive: boolean; typed: boolean }): boolean {
-  return !f.callActive && !f.typed;
-}
-
 /** The words of the question asked before the app closes. null = nothing to ask. */
 export function leaveQuestion(f: { callActive: boolean; typed: boolean }): string | null {
   if (f.callActive && f.typed) return "You're on a call, and something you typed isn't saved.";

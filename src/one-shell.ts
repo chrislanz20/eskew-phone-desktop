@@ -23,7 +23,7 @@ import {
 import * as fs from "fs";
 import * as path from "path";
 import { openInChrome } from "./chrome";
-import { arrived, Leaving, NO_PAGE, opened, settled, whenSlow, whenTyping, type CasePage } from "./case-rules";
+import { arrived, Leaving, NO_PAGE, opened, settled, shortcutFor, whenSlow, whenTyping, type Asked, type CasePage } from "./case-rules";
 import { type DialRequest } from "./dial-link";
 import { attachContextMenu } from "./edit-menu";
 import { log } from "./logger";
@@ -58,12 +58,16 @@ export type PhoneStatus = "ok" | "ringing" | "call" | "signin" | "offline";
 
 export interface ShellDeps {
   isCallActive(): boolean;
+  /** What the person is being told about calls, for the last look before the app ends. */
+  asked(): Asked;
   /** The app is closing for good, and the person has already been asked. */
   closing(): boolean;
   /** Offer a number through the phone site's own confirm. */
   dial(req: DialRequest): void;
   showWindow(): void;
   installUpdate(): void;
+  /** A question in a box of its own, for when the bar can't be seen. */
+  askInBox(text: string, yes: string, no: string): Promise<boolean>;
 }
 
 type Notice = { text: string; yes?: string; no?: string; tone: "ask" | "info"; done: (yes: boolean | null) => void };
@@ -95,12 +99,18 @@ export class OneShell {
   /** The question asked for Sign out, and a count that ends one still being looked into. */
   private signOutAsk: Notice | null = null;
   private signOuts = 0;
+  /** The same for the question asked before the app ends. */
+  private closeAsk: Notice | null = null;
+  private closes = 0;
+  private closing = 0;
+  private boxOpen = false;
   /** Somebody has used the phone page while it had the window to itself. */
   private phoneUsed = false;
   /** The last plain link pressed on the case page. */
   private clicked = { url: "", at: 0 };
   private lastOpened = { url: "", at: 0 };
-  private readonly caseWindows = new Set<BrowserWindow>();
+  /** The second case windows, each with its own warning. */
+  private readonly caseWindows = new Map<BrowserWindow, Leaving>();
 
   constructor(readonly win: BrowserWindow, private readonly deps: ShellDeps) {
     this.phone = new WebContentsView({
@@ -123,8 +133,8 @@ export class OneShell {
     win.on("focus", () => this.focusLast());
     // Mouse back/forward buttons (Windows) move the case, like a browser.
     win.on("app-command", (_e, cmd) => {
-      if (cmd === "browser-backward") this.back();
-      if (cmd === "browser-forward") this.forward();
+      if (cmd === "browser-backward") this.goBack();
+      if (cmd === "browser-forward") this.goForward();
     });
     this.place();
   }
@@ -138,7 +148,7 @@ export class OneShell {
     if (shown === this.casesShown) return;
     this.casesShown = shown;
     this.cases?.setVisible(shown);
-    for (const w of this.caseWindows) if (!w.isDestroyed()) shown ? w.showInactive() : w.hide();
+    for (const w of this.caseWindows.keys()) if (!w.isDestroyed()) shown ? w.showInactive() : w.hide();
     if (shown) {
       // Somebody is in the middle of something on the phone: it stays on screen.
       if (this.phoneUsed) this.panel = "open";
@@ -177,7 +187,7 @@ export class OneShell {
     this.casesLoading = false;
     v.setVisible(false);
     if (!this.win.isDestroyed()) this.win.contentView.removeChildView(v);
-    for (const w of this.caseWindows) if (!w.isDestroyed()) w.destroy();
+    for (const w of this.caseWindows.keys()) if (!w.isDestroyed()) w.destroy();
     if (!v.webContents.isDestroyed()) v.webContents.close();
   }
 
@@ -259,14 +269,28 @@ export class OneShell {
   /** Put the keyboard back where the person had it. */
   private focusLast(): void {
     if (this.win.isDestroyed() || !this.win.isFocused()) return;
-    const wc = this.active();
-    if (!wc.isDestroyed() && !wc.isFocused()) wc.focus();
+    const wc = this.shortcutPage()?.wc;
+    if (wc && !wc.isDestroyed() && !wc.isFocused()) wc.focus();
   }
 
-  /** The page the person is working in: menu items and shortcuts act on it. */
-  active(): WebContents {
-    const c = this.cases;
-    return !c || !this.casesShown || (this.lastFocused === "phone" && this.panel !== "closed") ? this.phone.webContents : c.webContents;
+  /** The page every shortcut and menu item is for: the one with the keyboard, in
+      whichever window has it. null = no window of ours has it: nothing happens. */
+  private shortcutPage(): { is: "cases" | "phone" | "second"; wc: WebContents; leaving: Leaving | null } | null {
+    const w = this.win.isDestroyed() ? null : BrowserWindow.getFocusedWindow();
+    const second = w ? this.caseWindows.get(w) : undefined;
+    const is = shortcutFor({
+      window: w === this.win ? "main" : second ? "second" : "none",
+      casesShown: this.casesShown && !!this.cases,
+      panelClosed: this.panel === "closed",
+      last: this.lastFocused,
+    });
+    if (is === "second") return { is, wc: w!.webContents, leaving: second! };
+    if (is === "cases") return { is, wc: this.cases!.webContents, leaving: this.leaving };
+    return is === "phone" ? { is, wc: this.phone.webContents, leaving: null } : null;
+  }
+
+  active(): WebContents | null {
+    return this.shortcutPage()?.wc ?? null;
   }
 
   // ---- Calls --------------------------------------------------------------
@@ -510,7 +534,11 @@ export class OneShell {
 
     wc.on("did-create-window", (child) => {
       const its = new Leaving();
-      this.caseWindows.add(child);
+      this.caseWindows.set(child, its);
+      child.on("app-command", (_e, cmd) => {
+        if (cmd === "browser-backward") this.goBack();
+        if (cmd === "browser-forward") this.goForward();
+      });
       child.on("close", () => its.closing());
       child.webContents.on("did-navigate", () => its.reset());
       child.webContents.on("did-fail-load", (_ev, _code, _desc, _url, main) => main && its.reset());
@@ -613,38 +641,60 @@ export class OneShell {
     this.push();
   }
 
+  /** The arrows in the bar. */
   back(): void {
-    const h = this.casesShown ? this.cases?.webContents.navigationHistory : null;
-    if (!h?.canGoBack()) return;
-    this.leaving.going(() => h.goBack());
-    h.goBack();
+    if (this.casesShown && this.cases) this.step(this.cases.webContents, this.leaving, -1);
   }
 
   forward(): void {
-    const h = this.casesShown ? this.cases?.webContents.navigationHistory : null;
-    if (!h?.canGoForward()) return;
-    this.leaving.going(() => h.goForward());
-    h.goForward();
+    if (this.casesShown && this.cases) this.step(this.cases.webContents, this.leaving, 1);
   }
 
-  async reloadActive(): Promise<void> {
-    if (this.active() === this.phone.webContents) return this.reloadPhone();
-    await this.reloadCases();
+  /** Back and Forward from the keyboard, the menu or the mouse. The phone has
+      neither, as in today's app: its page would load again in the middle of a call. */
+  goBack(): void {
+    const p = this.shortcutPage();
+    if (p?.leaving) this.step(p.wc, p.leaving, -1);
+  }
+
+  goForward(): void {
+    const p = this.shortcutPage();
+    if (p?.leaving) this.step(p.wc, p.leaving, 1);
+  }
+
+  private step(wc: WebContents, leaving: Leaving, by: 1 | -1): void {
+    const h = wc.navigationHistory;
+    if (!(by < 0 ? h.canGoBack() : h.canGoForward())) return;
+    const go = (): void => (by < 0 ? h.goBack() : h.goForward());
+    leaving.going(go);
+    go();
+  }
+
+  /** Reload from the keyboard or the menu. The phone's is today's own: at once,
+      and its page itself asks first during a call. */
+  reloadActive(fresh: boolean): void {
+    const p = this.shortcutPage();
+    if (!p) return;
+    if (p.is === "cases") return void this.reloadCases();
+    const go = (): void => (fresh ? p.wc.reloadIgnoringCache() : p.wc.reload());
+    p.leaving?.going(go);
+    go();
+  }
+
+  /** "Show or Hide Phone". Pressed in a second case window, it brings the phone. */
+  togglePhone(): void {
+    const w = BrowserWindow.getFocusedWindow();
+    if (w && w !== this.win) return this.showPhone();
+    this.press("phone");
+  }
+
+  private showPhone(): void {
+    this.deps.showWindow();
+    this.setPanel(this.isWide() ? "wide" : "open");
   }
 
   private async reloadCases(): Promise<void> {
     if (await this.okToLeaveCase("Reload Cases? Typing here isn't saved.", "Reload")) this.loadCases(this.casesUrl);
-  }
-
-  /** Reload pressed by a person (menu, tray). Never during a call. */
-  async reloadPhone(): Promise<void> {
-    if (this.deps.isCallActive()) {
-      this.tell("You're on a call. Reload the phone after you hang up.");
-      return;
-    }
-    const wc = this.phone.webContents;
-    if ((await hasUnsavedTyping(wc, true)) && !(await this.askInBar("Reload the phone? Typing there isn't sent.", "Reload", "Stay"))) return;
-    if (!wc.isDestroyed() && !this.deps.isCallActive()) wc.reload();
   }
 
   private async okToLeaveCase(text: string, yes: string): Promise<boolean> {
@@ -659,7 +709,7 @@ export class OneShell {
   }
 
   async caseTyped(): Promise<boolean> {
-    const pages = [...(this.cases ? [this.cases.webContents] : []), ...[...this.caseWindows].filter((w) => !w.isDestroyed()).map((w) => w.webContents)];
+    const pages = [...(this.cases ? [this.cases.webContents] : []), ...[...this.caseWindows.keys()].filter((w) => !w.isDestroyed()).map((w) => w.webContents)];
     return (await Promise.all(pages.map((wc) => hasUnsavedTyping(wc, true)))).some(Boolean);
   }
 
@@ -668,14 +718,18 @@ export class OneShell {
   async okToSignOut(): Promise<boolean | null> {
     this.signOutOver();
     const mine = this.signOuts;
-    if (!this.casesShown || !(await this.caseTyped()) || !this.casesShown) return true;
-    if (mine !== this.signOuts) return null;
+    const typed = this.casesShown && (await this.caseTyped());
+    if (mine !== this.signOuts) return null; // somebody else is here now, or they stayed
+    if (!typed || !this.casesShown) return true;
     const answer = this.askInBar(leaveQuestion({ callActive: false, typed: true })!, "Sign out anyway", "Keep it open");
     this.signOutAsk = this.ask;
-    return (await answer) ?? (this.casesShown ? null : true); // no cases any more: nothing to lose
+    const yes = await answer;
+    if (mine !== this.signOuts) return null;
+    return yes ?? (this.casesShown ? null : true); // no cases any more: nothing to lose
   }
 
-  /** The phone page has its answer, or is gone: nobody waits for one from the bar. */
+  /** The phone page has its answer, or is gone, or somebody else signed in: nobody
+      waits for one from the bar, and a yes pressed there now is nobody's. */
   signOutOver(): void {
     this.signOuts++;
     if (this.ask && this.ask === this.signOutAsk) this.answer(null);
@@ -686,12 +740,51 @@ export class OneShell {
     return (await Promise.all([this.phoneTyped(), this.caseTyped()])).some(Boolean);
   }
 
-  /** Before the app closes, restarts or updates: ask if something would be lost. */
-  async okToClose(yes: string): Promise<boolean> {
-    // Pages kept for somebody who signed out are not this person's to answer for.
-    const typed = this.casesShown ? await this.unsaved() : await this.phoneTyped();
-    const q = leaveQuestion({ callActive: this.deps.isCallActive(), typed });
-    return q === null || (await this.askInBar(q, yes, "Keep it open")) === true;
+  /** Before the app closes, restarts or updates: ask if something would be lost.
+      null = no. Otherwise what they were told about calls: whoever ends the app
+      looks once more, right before it does (case-rules.ts Ending). Asked for again
+      while the bar is still asking, the question comes in a box of its own: the
+      window may be black, and then nobody can press anything in it. */
+  async okToClose(yes: string): Promise<Asked | null> {
+    if (this.boxOpen) return null;
+    const mine = ++this.closes;
+    const again = this.closing > 0;
+    this.closing++;
+    try {
+      // Pages kept for somebody who signed out are not this person's to answer for.
+      const typed = this.casesShown ? await this.unsaved() : await this.phoneTyped();
+      if (mine !== this.closes) return null;
+      const asked = this.deps.asked();
+      const q = leaveQuestion({ callActive: asked.call !== null, typed });
+      if (q === null) return asked;
+      if (again) {
+        this.dropCloseAsk();
+        this.boxOpen = true;
+        const ok = await this.deps.askInBox(q, yes, "Keep it open").finally(() => (this.boxOpen = false));
+        return ok ? asked : null;
+      }
+      const answer = this.askInBar(q, yes, "Keep it open");
+      this.closeAsk = this.ask;
+      return (await answer) === true && mine === this.closes ? asked : null;
+    } finally {
+      this.closing--;
+    }
+  }
+
+  private dropCloseAsk(): boolean {
+    const open = !!this.ask && this.ask === this.closeAsk;
+    this.closeAsk = null;
+    if (open) this.answer(null);
+    return open;
+  }
+
+  /** A call rings or is answered while they are being asked: the app stays. */
+  callCameIn(): void {
+    if (this.dropCloseAsk()) this.stayedForCall();
+  }
+
+  stayedForCall(): void {
+    this.tell("A call started, so the app stayed open. Try again after the call.", "OK", undefined, 60000);
   }
 
   // ---- The bar --------------------------------------------------------------
@@ -791,16 +884,12 @@ export class OneShell {
   }
 
   isCasePage(wc: WebContents): boolean {
-    return wc === this.cases?.webContents || [...this.caseWindows].some((w) => !w.isDestroyed() && w.webContents === wc);
+    return wc === this.cases?.webContents || [...this.caseWindows.keys()].some((w) => !w.isDestroyed() && w.webContents === wc);
   }
 
   /** "Phone" pressed in the case site's own menu: opens it, pressed again closes it. */
   phoneItem(from: WebContents): void {
-    if (from !== this.cases?.webContents) {
-      this.deps.showWindow();
-      this.setPanel(this.isWide() ? "wide" : "open");
-      return;
-    }
+    if (from !== this.cases?.webContents) return this.showPhone();
     this.press("phone");
   }
 

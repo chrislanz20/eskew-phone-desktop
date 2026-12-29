@@ -65,12 +65,30 @@ for (const fake of ["https://eskew-os.vercel.app.evil.test/", "http://eskew-os.v
 }
 eq(r.routeFromPhone(`${cases}/matters/1`).to, "cases");
 
-// RULE 3: the phone page is never loaded again in a call or over typed words.
 const tf = [true, false];
 for (const callActive of tf) for (const typed of tf) {
-  eq(r.mayReloadPhone({ callActive, typed }), !callActive && !typed);
   // RULE 4: closing asks when anything would be lost, and only then.
   eq(r.leaveQuestion({ callActive, typed }) === null, !callActive && !typed);
+}
+
+// A yes is good for the call they were told about, and for no other.
+let onCall = false;
+const end = new o.Ending(() => onCall), quiet = end.ask();
+eq([quiet.call, end.may(quiet)], [null, true], "no call: go");
+onCall = true; end.callMoved();
+eq(end.may(quiet), false, "a call began after the question");
+const told = end.ask();
+eq(end.may(told), true, "they were told it hangs up, and said yes");
+end.callMoved();
+eq(end.may(told), false, "answered, or another call, since they were told");
+onCall = false;
+eq(end.may(quiet), true, "over again: go");
+
+// A shortcut is for the window with the keyboard.
+for (const casesShown of tf) for (const panelClosed of tf) for (const last of ["cases", "phone"]) {
+  eq(o.shortcutFor({ window: "second", casesShown, panelClosed, last }), "second");
+  eq(o.shortcutFor({ window: "none", casesShown, panelClosed, last }), "none");
+  eq(o.shortcutFor({ window: "main", casesShown, panelClosed, last }), casesShown && (panelClosed || last === "cases") ? "cases" : "phone");
 }
 
 // Where a case page that leaves for another site ends up.

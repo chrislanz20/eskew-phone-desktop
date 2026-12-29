@@ -5,31 +5,40 @@
 //   A  cases show only for the person the phone named, with a yes, since THIS
 //      start; never another person's, and never after Sign out, even when the
 //      sign-in outlived it and the phone page loaded again
-//   B  the phone page is loaded only by itself: never for a Call, and the switch
-//      never takes it away
+//      (B, that nothing but the phone itself and waking loads its page, needs the
+//      real app: test/one-window/run.js)
 //   C  a page with typing on it is never replaced without a yes, and a yes for one
 //      case window is never a yes for another
 //   D  every Call press ends in a "Call ...?" on the screen, or the plain line
 //   E  the same person signing in again finds their unsaved words
 //   F  the switch going off takes the cases away at once, until the next start
-// --old plays the real rules of 6af5138 (Dec 28), read from git, with the window
-// rebuild and the one shared "may leave" that main.ts and one-shell.ts had then.
+//   G  the app never ends (quit, restart for an update, reset) over a call the
+//      person wasn't told about, at whatever step the call rings or is answered
+//   H  after sleep the phone page is fresh at once, half-typed text or not; only a
+//      call holds that back
+//   I  a shortcut is for the page with the keyboard, in whichever window
+// --old plays the real rules of 1505443 (Dec 29), read from git, with the one look
+// before the question, the wait for a draft and the "main window's page" that
+// main.ts and one-shell.ts had then.
 "use strict";
 const arg = (n, d) => { const i = process.argv.indexOf("--" + n); return i > 0 ? Number(process.argv[i + 1]) : d; };
 const OLD = process.argv.includes("--old");
 const DAYS = arg("days", 3000), STEPS = 60;
 function oldRules() {
-  const ts = require("typescript"), src = require("child_process").execSync("git show 6af5138:src/case-rules.ts", { cwd: __dirname }).toString();
+  const ts = require("typescript"), src = require("child_process").execSync("git show 1505443:src/case-rules.ts", { cwd: __dirname }).toString();
   const m = { exports: {} };
   new Function("exports", ts.transpileModule(src, { compilerOptions: { module: 1, target: 9 } }).outputText)(m.exports);
   return m.exports;
 }
-const { CallWaiting, NOBODY, NO_PAGE, Leaving, arrived, caseView, opened, ownerAtStart, ownerGone, ownerHears, ownerWiped, parseOwner, personLeft, settled, whenSlow, whenTyping } = OLD ? oldRules() : require("../dist/case-rules.js");
+const { CallWaiting, NOBODY, NO_PAGE, Leaving, arrived, caseView, opened, ownerAtStart, ownerGone, ownerHears, ownerWiped, parseOwner, personLeft, settled, shortcutFor, whenSlow, whenTyping, Ending } = OLD ? oldRules() : require("../dist/case-rules.js");
 
 const random = (seed) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const PEOPLE = ["ana", "bo", "cy"];
+/** What 1505443 did where the rules had no name yet. */
+const LastLook = OLD ? class { callMoved() {} ask() { return {}; } may() { return true; } } : Ending;
+const keyFor = OLD ? (f) => (!f.casesShown || (f.last === "phone" && !f.panelClosed) ? "phone" : "cases") : shortcutFor;
 
-const OFTEN = ["signIn", "sameAgain", "signOut", "readOk", "wipeWorks", "openCase", "caseArrives", "caseFills", "type", "callPress", "phoneOpens", "reload", "secondOpens", "secondLeaves"];
+const OFTEN = ["signIn", "sameAgain", "signOut", "readOk", "wipeWorks", "openCase", "caseArrives", "caseFills", "type", "callPress", "phoneOpens", "reload", "secondOpens", "secondLeaves", "ring", "answer", "hangUp", "endPressed", "endYes", "endWorks", "draft", "wakes", "keysToSecond", "shortcut"];
 
 /** An ordinary morning. Most steps go this way, and anything at all comes in between. */
 const MORNING = ["phoneOpens", "readOk", "wipeWorks", "caseArrives", "caseFills", "type"];
@@ -57,12 +66,14 @@ class Day {
   // ---- the app -------------------------------------------------------------
   start(link) {
     this.kept = null; this.wiping = false; this.view = null; this.second = null; this.panelOpen = false; this.reads = []; this.web = { out: false };
-    this.said = null; this.offs = new Set(); this.taken = 0; // since this start: who the phone said yes for; whose switch went off
+    this.said = null; this.offs = new Set(); // since this start: who the phone said yes for; whose switch went off
     this.wait = new CallWaiting((p, id) => this.hand(p, id), () => this.lineShown(), () => this.now);
     this.owner = NOBODY; this.set(ownerAtStart(parseOwner(this.disk)));
     this.shell = this.owner.win;
-    this.phone = "loading"; this.loads = 1; this.plan = [...MORNING];
-    this.follow();
+    this.phone = "loading"; this.plan = [...MORNING];
+    this.call = null; this.calls = 0; this.end = null; this.draft = false; this.deaf = false; this.keys = "cases"; this.last = "cases";
+    this.ending = new LastLook(() => this.call !== null);
+    this.follow(); this.settleKeys();
     if (link) this.press("link");
   }
   set(next) { if (next !== this.owner) { this.owner = next; this.disk = JSON.parse(JSON.stringify({ who: next.who, out: next.out, wipe: next.wipe, win: next.win })); this.follow(); } if (this.owner.wipe) this.wiping = true; }
@@ -78,12 +89,7 @@ class Day {
     this.view.shown = want === "show";
     if (this.view.shown && this.login === null) this.login = this.here; // they sign in to Cases
   }
-  /** One for each window; the old app had one for all of them. */
-  leave() {
-    if (!OLD) return new Leaving();
-    this.shared ??= { mayGo: false, allow() { this.mayGo = true; }, reset() { this.mayGo = false; } };
-    return this.shared;
-  }
+  leave() { return new Leaving(); }
   hears(person, cases) {
     const left = personLeft(this.owner, person);
     if (person === null) this.said = null;
@@ -93,6 +99,29 @@ class Day {
     this.set(ownerHears(this.owner, person, cases));
     if (left) this.wait.drop();
   }
+
+  // ---- ending the app --------------------------------------------------------
+  /** A call rings, or is answered. */
+  callMoved(state) {
+    this.call = `${++this.calls} ${state}`;
+    this.ending.callMoved();
+    if (!OLD && this.end?.at === "asking") { this.end = null; seen.callStoppedIt++; }
+  }
+  /** The very last moment. Right here a call is up, or none is. */
+  ends() {
+    const e = this.end; this.end = null;
+    if (!this.ending.may(e.asked)) { seen.callStoppedIt++; return; }
+    if (this.call !== null && this.call !== e.told) broken("G", `the app closed on call ${this.call}, and they were told ${e.told ? "of " + e.told : "of none"}`);
+    seen.ended++;
+    this.closed();
+  }
+  closed() {
+    this.presses.forEach((p) => p.end || (p.end = "the app closed"));
+    if (this.owner.out && this.r() < 0.5) { this.set(ownerGone(this.owner)); this.login = null; this.set(ownerWiped(this.owner)); }
+    if (this.r() < 0.3) this.session = null; // it ran out while the app was closed
+    this.start(this.r() < 0.5);
+  }
+  phoneLoads() { this.phone = "loading"; this.draft = false; this.deaf = false; }
 
   // ---- calls ---------------------------------------------------------------
   press(how) {
@@ -116,7 +145,7 @@ class Day {
   }
   /** The page has a sign-in: name them, unless Sign out was pressed on that very one. */
   name() {
-    if (!OLD && this.ended === this.sessions) return;
+    if (this.ended === this.sessions) return;
     this.hears(this.session, null);
     this.web = { out: false };
     this.reads.push({ person: this.session, web: this.web });
@@ -147,11 +176,40 @@ class Day {
       readOk: () => this.readBack("ok"),
       readFails: () => this.readBack("fails"),
       flipSwitch: () => { if (this.r() < 0.5) return; const p = this.one(PEOPLE); this.has[p] = !this.has[p]; },
-      readAgain: () => { if (this.session && !this.web.out && this.phone === "ready" && (OLD || this.ended !== this.sessions)) this.reads.push({ person: this.session, web: this.web }); },
+      readAgain: () => { if (this.session && !this.web.out && this.phone === "ready" && this.ended !== this.sessions) this.reads.push({ person: this.session, web: this.web }); },
       callPress: () => this.shown() && this.press("case page"),
       callLink: () => this.press("link"),
       phoneOpens: () => { if (this.phone === "loading" || (this.phone === "sign-in" && this.session)) this.phoneIsUp(); },
-      phoneReloads: () => { this.phone = "loading"; this.loads++; },
+      phoneReloads: () => { if (!this.call) this.phoneLoads(); },
+      ring: () => { if (this.phone === "ready" && !this.call) { this.callMoved("ringing"); this.panelOpen = true; } },
+      answer: () => { if (this.call?.endsWith("ringing")) this.callMoved("answered"); },
+      hangUp: () => { this.call = null; },
+      endPressed: () => { // Quit, Restart now, Reset
+        if (this.end) return;
+        const asked = this.ending.ask(), told = this.call;
+        this.end = { asked, told, at: told || (this.shown() && typed) || this.draft ? "asking" : "working" };
+      },
+      endNo: () => { if (this.end?.at === "asking") this.end = null; },
+      endYes: () => { if (this.end?.at === "asking") this.end.at = "working"; }, // files to clear, a login to wipe
+      endWorks: () => { if (this.end?.at === "working") this.ends(); },
+      draft: () => { if (this.phone === "ready") this.draft = true; },
+      sent: () => { this.draft = false; },
+      wakes: () => {
+        if (this.call) return; // the call lived through it: nothing dropped
+        this.deaf = true; // the line to the phone service is gone until the page is fresh
+        if (OLD && this.draft) return; // "waits for typed text"
+        this.phoneLoads(); seen.wakes++;
+      },
+      keysToPhone: () => { if (this.panelOpen || !this.shown()) this.keys = this.last = "phone"; },
+      keysToCases: () => { if (this.shown()) this.keys = this.last = "cases"; },
+      keysToSecond: () => { if (this.second && this.shown()) this.keys = "second"; },
+      keysAway: () => { this.keys = "none"; },
+      shortcut: () => {
+        const window = this.keys === "second" || this.keys === "none" ? this.keys : "main";
+        const goes = keyFor({ window, casesShown: this.shown(), panelClosed: !this.panelOpen, last: this.last });
+        if (goes !== this.keys) broken("I", `the keyboard is on ${this.keys}, the shortcut went to ${goes}`);
+        seen.shortcuts++;
+      },
       phoneOffline: () => { this.phone = "offline"; },
       phoneBack: () => { if (this.phone === "offline") this.phone = "loading"; },
       openCase: () => { if (!this.shown() || typed && this.r() < 0.5) return; if (typed) v.typed = null; v.leave.allow(); v.at = this.now; v.arrived = false; v.page = opened(v.page); v.message = false; },
@@ -171,16 +229,7 @@ class Day {
       wipeWorks: () => { if (this.wiping) { this.wiping = false; this.login = null; this.set(ownerWiped(this.owner)); this.follow(); } },
       wipeFails: () => { this.wiping = false; },
       panelShut: () => { if (!this.presses.some((p) => !p.end)) this.panelOpen = false; },
-      quiet: () => { // 6af5138 built the window again here, and the phone page with it
-        if (!OLD || this.owner.win === this.shell || typed || this.wait.waiting || this.owner.wipe) return;
-        this.shell = this.owner.win; this.view = this.second = null; this.phone = "loading"; this.taken++; this.follow();
-      },
-      quit: () => { // quit, an update, or a crash; what was typed goes with a yes
-        this.presses.forEach((p) => p.end || (p.end = "the app closed"));
-        if (this.owner.out && this.r() < 0.5) { this.set(OLD ? ownerAtStart(this.owner) : ownerGone(this.owner)); this.login = null; this.set(ownerWiped(this.owner)); }
-        if (this.r() < 0.3) this.session = null; // it ran out while the app was closed
-        this.start(this.r() < 0.5);
-      },
+      quit: () => this.closed(), // a crash, or the computer shuts down
     };
     return all;
   }
@@ -200,7 +249,15 @@ class Day {
     await this.wait.tick();
   }
 
+  /** The keyboard is always on something that is on the screen. */
+  settleKeys() {
+    if (this.keys === "second" && !(this.second && this.shown())) this.keys = "none";
+    if (!this.shown()) { this.last = "phone"; if (this.keys !== "none") this.keys = "phone"; return; }
+    if (this.keys === "phone" && !this.panelOpen) this.keys = this.last = "cases";
+  }
   look() {
+    this.settleKeys();
+    if (this.deaf && !this.call) broken("H", "awake, no call, and the phone page is still the one from before");
     if (this.shown()) {
       seen.stepsWithCases++;
       if (this.here === null) broken("A", "cases on screen after Sign out");
@@ -209,7 +266,6 @@ class Day {
       if (this.login !== null && this.login !== this.here) broken("A", `${this.here} sees the cases of ${this.login}`);
       if (this.view.typed && this.view.typed !== this.here) broken("A", `${this.here} sees what ${this.view.typed} typed`);
     }
-    if (this.taken) broken("B", "the switch took the phone page away");
     const bad = this.presses.find((p) => p.end === "asked where nobody sees it");
     if (bad) broken("D", "the confirmation is off the screen");
   }
@@ -226,15 +282,15 @@ class Day {
       await null; await null;
       this.look();
     }
-    // The day ends: two quiet minutes answer every press.
-    for (let i = 0; i < 4; i++) await this.pass(31000);
+    // The day ends: ten quiet minutes answer every press.
+    for (let i = 0; i < 22; i++) await this.pass(31000);
     const left = this.presses.find((p) => !p.end);
     if (left) broken("D", "a Call press got no answer");
     for (const p of this.presses) ends[p.end] = (ends[p.end] || 0) + 1;
   }
 }
 
-const ends = {}, seen = { stepsWithCases: 0, wordsBack: 0 };
+const ends = {}, seen = { stepsWithCases: 0, wordsBack: 0, ended: 0, callStoppedIt: 0, wakes: 0, shortcuts: 0 };
 (async () => {
   const first = arg("seed", 1), broke = {};
   for (let s = first; s < first + DAYS; s++) {
@@ -246,6 +302,6 @@ const ends = {}, seen = { stepsWithCases: 0, wordsBack: 0 };
   }
   const n = Object.values(broke).reduce((a, b) => a + b.length, 0);
   for (const [rule, list] of Object.entries(broke).sort()) console.log(`BROKEN ${rule}, ${list.length} days. First: ${list[0]}`);
-  console.log(`check-orders${OLD ? " (the rules of 6af5138)" : ""}: ${DAYS} days of ${STEPS} steps, ${n} broken. Call presses: ${JSON.stringify(ends)}. ${JSON.stringify(seen)}`);
+  console.log(`check-orders${OLD ? " (the rules of 1505443)" : ""}: ${DAYS} days of ${STEPS} steps, ${n} broken. Call presses: ${JSON.stringify(ends)}. ${JSON.stringify(seen)}`);
   process.exit(n ? 1 : 0);
 })();

@@ -25,11 +25,12 @@ import { BrowserWindow, Menu, MenuItemConstructorOptions, clipboard, shell, type
 // accelerators) rather than relying on Electron's default surviving.
 // ---------------------------------------------------------------------------
 
-/** The one-window app: these items act on the site the person is working in. The
-    standard ones would act on the window's own page, which is only the top bar. */
+/** The one-window app: these items act on the page that has the keyboard, in
+    whichever window that is, and on nothing when no window has it. The standard
+    ones would act on the window's own page, which is only the top bar. */
 export interface OneWindowMenu {
   active(): WebContents | null;
-  reload(): void;
+  reload(fresh: boolean): void;
   back(): void;
   forward(): void;
   phone(): void;
@@ -44,8 +45,9 @@ function oneWindowView(one: OneWindowMenu): MenuItemConstructorOptions[] {
   return [
     { label: "Back", accelerator: isMac ? "Cmd+[" : "Alt+Left", click: () => one.back() },
     { label: "Forward", accelerator: isMac ? "Cmd+]" : "Alt+Right", click: () => one.forward() },
-    { label: "Reload", accelerator: "CmdOrCtrl+R", click: () => one.reload() },
-    { label: "Reload", accelerator: "F5", visible: false, click: () => one.reload() },
+    { label: "Reload", accelerator: "CmdOrCtrl+R", click: () => one.reload(false) },
+    { label: "Reload", accelerator: "F5", visible: false, click: () => one.reload(false) },
+    { label: "Force Reload", accelerator: "CmdOrCtrl+Shift+R", click: () => one.reload(true) },
     { type: "separator" },
     { label: "Show or Hide Phone", accelerator: "CmdOrCtrl+Shift+P", click: () => one.phone() },
     { type: "separator" },

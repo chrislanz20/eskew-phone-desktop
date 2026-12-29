@@ -10,7 +10,7 @@ const out = path.resolve(process.argv[2] || "shots/rules");
 const RULES = [
   ["1 one ringer", "one-shell.js", /cancel: d\.resourceType === "mainFrame" \|\| d\.resourceType === "subFrame"/, "cancel: false", "one ringer, and dialing only in the phone", "and never inside a case page"],
   ["2 the keyboard stays", "one-shell.js", /this\.phoneStatus = "ringing";/, 'this.phoneStatus = "ringing"; this.setPanel("open", { focus: true });', "a ring never takes the keyboard", "ring: every letter landed in the case box"],
-  ["3 no reload in a call", "one-window.js", /return !f\.callActive && !f\.typed;/, "return true;", "a ring never takes the keyboard|sound and wake during a call", "wake waits for a half-typed text"],
+  ["3 waking comes before a draft", "main.js", /(?<=reloading window"\);\s+if \(mainWindow && !mainWindow\.isDestroyed\(\)\) \{\s+)phonePage\(mainWindow\)\.reloadIgnoringCache\(\);/, "", "a ring never takes the keyboard|sound and wake during a call", "wake with a half-typed text: the phone gets its fresh start at once"],
   ["4 ask before closing", "main.js", /if \(one && !closeApproved\) \{/, "if (false) {", "closing and updating ask first", "quit asks first"],
   ["5 dialing only in the phone", "one-shell.js", /case "cannot-dial":/, 'case "cannot-dial": electron_1.shell.openExternal(url);', "one ringer, and dialing only in the phone", "911 from a case link is never dialed or handed to the computer"],
   ["6 cases belong to one person", "case-rules.js", /if \(person === s\.who\)/, "if (s.who !== null)", "one person's cases are never another's", "somebody else, and their switch can't be read: no case page is left"],
@@ -19,7 +19,10 @@ const RULES = [
   ["9 nobody before the phone says who", "case-rules.js", /return s\.live \? "show" : "none";/, 'return "show";', "nobody's cases before the phone says who", "yesterday's person on file, nobody confirmed: no case page, and none asked for"],
   ["10 off is off at once", "case-rules.js", /if \(cases === null \|\| /, "if (cases !== true || ", "the switch, on and off", "off: Cases is gone at once, the phone has the window"],
   ["11 each window has its own warning", "one-shell.js", /const its = new case_rules_1\.Leaving\(\);/, "const its = this.leaving;", "a second case window keeps its own warning", "closed while the first one reloads: it asks"],
-  ["12 heard before anything slow", "main.js", /event\.sender\.send\("eskew:sign-out-heard"\);/, "", "the first person to answer for typing is the person", "the app says it heard Sign out at once, however slow the case page is"],
+  ["12 a last look before the app ends", "case-rules.js", /return !this\.onCall\(\) \|\| a\.call === this\.calls;/, "return true;", "closing and updating ask first", "a call while Reset is at work: the app stays open, and the bar says why"],
+  ["13 a call ends the question", "main.js", /one\.callCameIn\(\);/, "", "closing and updating ask first", "a call during the restart question: no restart, and the bar says why"],
+  ["14 shortcuts go where the keyboard is", "case-rules.js", /if \(f\.window !== "main"\)/, "if (false)", "a second case window keeps its own warning", "Reload in the second window is for that window: it asks, and the phone stays as it is"],
+  ["15 the question is theirs alone", "main.js", /one\?\.signOutOver\(\); \/\/ whoever/, "// whoever", "the first person to answer for typing is the person", "somebody else signs in while it asks: the question goes and nobody is signed out"],
 ];
 let bad = 0;
 RULES.forEach(([rule, file, from, to, only, mustFail], i) => {

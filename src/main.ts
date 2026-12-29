@@ -22,8 +22,7 @@ import {
 import { log } from "./logger";
 import { handleIncomingCall } from "./incoming-call";
 import { OneShell, WINDOW_BUTTONS } from "./one-shell";
-import { mayReloadPhone } from "./one-window";
-import { CallWaiting, caseView, isPerson, NOBODY, ownerAtStart, ownerGone, ownerHears, ownerWiped, personLeft, type Owner } from "./case-rules";
+import { CallWaiting, caseView, Ending, isPerson, NOBODY, ownerAtStart, ownerGone, ownerHears, ownerWiped, personLeft, type Asked, type Owner } from "./case-rules";
 import { clearCaseLogin, readOwner, sameOnDisk, saveOwner } from "./one-switch";
 import { attachContextMenu, installApplicationMenu, type OneWindowMenu } from "./edit-menu";
 import { sawTyping } from "./page-watch";
@@ -87,7 +86,6 @@ let isQuitting = false;
 // rest of this file finds it.
 let one: OneShell | null = null;
 let closeApproved = false;
-let askingToClose = false;
 let oneWindow = false;
 let owner: Owner = NOBODY; // whose cases this computer may show (case-rules.ts)
 
@@ -446,7 +444,7 @@ function openDial(req: DialRequest): void {
 
 // One window: the number waits for the phone page, however long the page needs to
 // open, reconnect or sign in, and is offered in place. The page is never loaded
-// for it. The rules (newest wins, two minutes) are in case-rules.ts.
+// for it. The rules (newest wins, ten minutes) are in case-rules.ts.
 const waitingCall = new CallWaiting<DialRequest>(offerInPlace, () => {
   log.info("[main] a waiting Call was dropped");
   one?.tell("The phone wasn't ready, so that call didn't start. Press Call again.", "OK", undefined, 60000);
@@ -566,7 +564,15 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
   });
 
   one = casesOn
-    ? new OneShell(win, { isCallActive, closing: () => closeApproved, dial: openDial, showWindow, installUpdate: () => void applyUpdate() })
+    ? new OneShell(win, {
+        isCallActive,
+        asked: () => ending.ask(),
+        closing: () => closeApproved,
+        dial: openDial,
+        showWindow,
+        installUpdate: () => void applyUpdate(),
+        askInBox,
+      })
     : null;
   one?.showCases(caseView(owner));
   if (one) installApplicationMenu(app.getName(), oneWindowMenu(one));
@@ -814,18 +820,12 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
       );
       suppressedDuringCall = true;
       clearUnresponsiveDeferral();
-      const recoverLater = (): void => {
+      unresponsiveDeferral = setTimeout(() => {
         unresponsiveDeferral = null;
         if (win.isDestroyed()) return;
-        if (one && isCallActive()) {
-          clearUnresponsiveDeferral();
-          unresponsiveDeferral = setTimeout(recoverLater, UNRESPONSIVE_DEFER_MS);
-          return;
-        }
         log.warn("[main] still unresponsive after deferral — recovering anyway");
         recover(win, "App stopped responding");
-      };
-      unresponsiveDeferral = setTimeout(recoverLater, UNRESPONSIVE_DEFER_MS);
+      }, UNRESPONSIVE_DEFER_MS);
       return;
     }
     log.warn("[main] webContents went unresponsive");
@@ -923,8 +923,11 @@ export function quitApp(): void {
 // window 'close' handler (which hides to the tray) would swallow the quit and
 // the installer would never run. quitAndInstall then exits + installs + relaunch.
 async function applyUpdate(): Promise<void> {
-  if (one && !(await one.okToClose("Restart now"))) return;
-  closeApproved = true;
+  if (one) {
+    const asked = await one.okToClose("Restart now");
+    if (!asked || !lastLook(asked)) return one.offerUpdate();
+    closeApproved = true;
+  }
   log.info("[main] applying downloaded update");
   isQuitting = true;
   installDownloadedUpdate();
@@ -974,34 +977,37 @@ export function onUpdateReady(version: string): void {
 function oneWindowMenu(o: OneShell): OneWindowMenu {
   return {
     active: () => (o.win.isDestroyed() ? null : o.active()),
-    reload: () => void o.reloadActive(),
-    back: () => o.back(),
-    forward: () => o.forward(),
-    phone: () => o.press("phone"),
+    reload: (fresh) => o.reloadActive(fresh),
+    back: () => o.goBack(),
+    forward: () => o.goForward(),
+    phone: () => o.togglePhone(),
   };
 }
 
-// Wake: the phone page still needs its fresh start, but it waits for a live call
-// to end and for typed words to be sent or cleared.
-let reloadWaiting = false;
-async function reloadPhoneWhenFree(): Promise<void> {
-  if (reloadWaiting) return;
-  reloadWaiting = true;
-  try {
-    for (let first = true; ; first = false) {
-      const o = one;
-      if (!o || o.win.isDestroyed()) return;
-      if (mayReloadPhone({ callActive: isCallActive(), typed: await o.phoneTyped() }) && !isCallActive()) {
-        log.info("[main] system resumed — reloading the phone");
-        o.phone.webContents.reloadIgnoringCache();
-        return;
-      }
-      if (first) log.info("[main] system resumed — phone reload waits for a call or typed text");
-      await new Promise((r) => setTimeout(r, 5000));
-    }
-  } finally {
-    reloadWaiting = false;
-  }
+// Ending the app: nothing goes ahead over a call the person wasn't told about.
+const ending = new Ending(isCallActive);
+
+/** A call rings, starts or is answered. */
+function callMoved(): void {
+  ending.callMoved();
+  if (!one) return;
+  // A yes from before this call doesn't count any more, even if the update has
+  // already been told to go and is still on its way (Mac).
+  if (closeApproved) isQuitting = closeApproved = false;
+  one.callCameIn();
+}
+
+/** Right before the app ends, with nothing to wait for in between. */
+function lastLook(asked: Asked): boolean {
+  if (ending.may(asked)) return true;
+  log.info("[main] a call came in — the app stays open");
+  one?.stayedForCall();
+  return false;
+}
+
+async function askInBox(message: string, yes: string, no: string): Promise<boolean> {
+  const box = { type: "warning" as const, title: "Eskew Phone", message, buttons: [no, yes], defaultId: 0, cancelId: 0, noLink: true };
+  return (await dialog.showMessageBox(box)).response === 1;
 }
 
 /** Every change of person or switch goes through here. The screen follows first. */
@@ -1133,12 +1139,8 @@ app.whenReady().then(() => {
     onHide: hideWindow,
     onQuit: quitApp,
     onReload: () => {
-      if (one) {
-        void one.reloadPhone();
-        return;
-      }
       if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.reload();
+        phonePage(mainWindow).reload();
       }
     },
     onReset: () => {
@@ -1174,7 +1176,8 @@ app.whenReady().then(() => {
       relaunchWithCacheWipe();
       return;
     }
-    if (one && !(await one.okToClose("Reset now"))) return;
+    const asked = one && (await one.okToClose("Reset now"));
+    if (one && !asked) return;
     if (mainWindow.isDestroyed()) return;
     const ses = phonePage(mainWindow).session;
     try {
@@ -1185,6 +1188,7 @@ app.whenReady().then(() => {
     } catch {
       /* fall through to relaunch regardless */
     }
+    if (asked && !lastLook(asked)) return;
     relaunchWithCacheWipe();
   });
 
@@ -1226,6 +1230,7 @@ app.whenReady().then(() => {
     (_event, info: unknown) => {
       const win = mainWindow;
       if (!win || win.isDestroyed()) return;
+      callMoved();
       one?.onRing();
       // Whether the window jumps to the front is the person's own setting
       // ("Bring the phone app to the front when it rings"); see incoming-call.ts.
@@ -1240,6 +1245,7 @@ app.whenReady().then(() => {
   // Call answered / rejected / cancelled — stop the taskbar flash. (Windows
   // also stops flashing on its own once the window gains focus.)
   ipcMain.on("eskew:call-ended", () => {
+    if (isCallActive()) callMoved(); // answered
     one?.onRingOver();
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.flashFrame(false);
@@ -1258,6 +1264,7 @@ app.whenReady().then(() => {
     const wasActive = callActiveFlag;
     callActiveFlag = next;
     if (next) callActiveAt = Date.now();
+    if (next && !wasActive) callMoved();
     if (next !== wasActive) one?.onCallActive(next);
     if (wasActive === next) return;
     log.info(`[main] call-active: ${next}`);
@@ -1284,15 +1291,11 @@ app.whenReady().then(() => {
     if (cases !== null && typeof cases !== "boolean") return;
     const left = personLeft(owner, person);
     setOwner(ownerHears(owner, person, cases));
-    if (left) waitingCall.drop();
+    if (!left) return;
+    waitingCall.drop();
+    one?.signOutOver(); // whoever pressed Sign out is not the one here now
   });
-  ipcMain.handle("eskew:before-sign-out", async (event) => {
-    if (!one || !fromPhone(event)) return true;
-    // "Heard you", before anything that can take time: from here the page waits for
-    // the person, however long they or a slow case page take.
-    event.sender.send("eskew:sign-out-heard");
-    return one.okToSignOut();
-  });
+  ipcMain.handle("eskew:before-sign-out", (event) => (one && fromPhone(event) ? one.okToSignOut() : true));
   ipcMain.on("eskew:stay-signed-in", (event) => {
     if (fromPhone(event)) one?.signOutOver();
   });
@@ -1327,10 +1330,6 @@ app.whenReady().then(() => {
   // here is what kills it. Skip while a call is live; the post-call health
   // check re-evaluates the window once it's safe.
   powerMonitor.on("resume", () => {
-    if (one) {
-      void reloadPhoneWhenFree();
-      return;
-    }
     if (isCallActive()) {
       log.warn("[main] system resumed during an active call — skipping wake reload");
       suppressedDuringCall = true;
@@ -1344,7 +1343,7 @@ app.whenReady().then(() => {
     }
     log.info("[main] system resumed — reloading window");
     if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.reloadIgnoringCache();
+      phonePage(mainWindow).reloadIgnoringCache();
     }
   });
 
@@ -1375,21 +1374,17 @@ app.on("before-quit", (event) => {
   if (one && !closeApproved) {
     event.preventDefault();
     isQuitting = false;
-    if (askingToClose) return;
-    askingToClose = true;
-    void one
-      .okToClose("Close anyway")
-      .then(async (ok) => {
-        if (!ok) return;
-        if (owner.out) {
-          // Signed out: their pages and their case login do not outlive the app.
-          setOwner(ownerGone(owner));
-          await Promise.race([wiping, new Promise((r) => setTimeout(r, 3000))]);
-        }
-        closeApproved = true;
-        app.quit();
-      })
-      .finally(() => (askingToClose = false));
+    void one.okToClose("Close anyway").then(async (asked) => {
+      if (!asked) return;
+      if (owner.out) {
+        // Signed out: their pages and their case login do not outlive the app.
+        setOwner(ownerGone(owner));
+        await Promise.race([wiping, new Promise((r) => setTimeout(r, 3000))]);
+      }
+      if (!lastLook(asked)) return;
+      closeApproved = true;
+      app.quit();
+    });
     return;
   }
   isQuitting = true;

@@ -81,7 +81,8 @@ export function personLeft(s: Owner, person: string | null): boolean {
 
 // ---- 2. A Call press waits for the phone -----------------------------------
 
-export const CALL_WAIT_MS = 120_000;
+/** As long as the phone site itself keeps a pressed number through its sign-in. */
+export const CALL_WAIT_MS = 600_000;
 const HAND_AGAIN_MS = 5_000;
 
 /** One place for one number. The phone page is never loaded for it: the number is
@@ -186,4 +187,36 @@ export class Leaving {
     this.next = null;
     return n;
   }
+}
+
+// ---- 5. Ending the app: quit, restart, update, reset ------------------------
+
+/** What the person was told about calls when they were asked. */
+export type Asked = { readonly call: number | null };
+
+/** The app may end only if nothing has rung or been answered since the person was
+    asked. Looked at right before it ends, however long the question was open. */
+export class Ending {
+  private calls = 0;
+  constructor(private readonly onCall: () => boolean) {}
+
+  /** A call starts to ring or to dial, or is answered. */
+  callMoved(): void {
+    this.calls++;
+  }
+  /** Taken together with the words of the question. */
+  ask(): Asked {
+    return { call: this.onCall() ? this.calls : null };
+  }
+  may(a: Asked): boolean {
+    return !this.onCall() || a.call === this.calls;
+  }
+}
+
+// ---- 6. Which page a shortcut or menu item is for ----------------------------
+
+/** The page in the window that has the keyboard; nobody's when none has. */
+export function shortcutFor(f: { window: "main" | "second" | "none"; casesShown: boolean; panelClosed: boolean; last: "cases" | "phone" }): "cases" | "phone" | "second" | "none" {
+  if (f.window !== "main") return f.window;
+  return !f.casesShown || (f.last === "phone" && !f.panelClosed) ? "phone" : "cases";
 }

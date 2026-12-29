@@ -27,14 +27,8 @@ contextBridge.exposeInMainWorld("eskewDesktop", {
   phonePerson: (person: string | null, cases: boolean | null) => ipcRenderer.send("eskew:person", person, cases),
   // Asked before Sign out does anything. true = go ahead, false = "Keep it open",
   // null = the question left the bar unanswered (the page still has its own).
-  // `heard` is called at once, before the case pages are looked at: from then on
-  // the page waits for the person, never for a clock.
-  beforeSignOut: (heard: () => void): Promise<boolean | null> => {
-    const onHeard = (): void => heard();
-    ipcRenderer.once("eskew:sign-out-heard", onHeard);
-    return ipcRenderer.invoke("eskew:before-sign-out").finally(() => ipcRenderer.off("eskew:sign-out-heard", onHeard));
-  },
-  // They answered "Stay signed in" on the page itself: the bar stops asking.
+  beforeSignOut: (): Promise<boolean | null> => ipcRenderer.invoke("eskew:before-sign-out"),
+  // They answered on the page itself, or somebody else signed in: the bar stops asking.
   staySignedIn: () => ipcRenderer.send("eskew:stay-signed-in"),
   retryConnect: () => ipcRenderer.send("eskew:retry-connect"),
   resetReload: () => ipcRenderer.send("eskew:reset-reload"),

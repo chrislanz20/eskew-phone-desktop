@@ -278,16 +278,15 @@ const tests = {
     await a.main("main_().show()"); await a.front();
     await a.main(`E.powerMonitor.emit("resume")`); await sleep(1500);
     ok("wake in a call reloads neither site", (await a.in("phone", "born")) === this.phoneBorn && (await a.in("cases", "born")) === this.caseBorn);
-    await a.main(`E.powerMonitor.emit("resume")`);
-    // hang up, but leave a half-typed text: the reload must still wait
+    // Hang up and leave a half-typed text. As in today's app, waking loads the phone
+    // again all the same: ringing matters more than a draft.
     await a.click("bar", '[data-id="phone"]');
     await a.click("phone", "#end");
     ok("after hanging up the panel stays open", (await a.bounds()).views[1].x === (await a.bounds()).content[0] - 400);
     await a.click("phone", "#text"); await a.type("half a text");
-    await sleep(6500);
-    ok("wake waits for a half-typed text", (await a.in("phone", "born")) === this.phoneBorn && (await a.in("phone", "text.value")) === "half a text");
-    await a.in("phone", "text.value = ''");
-    ok("then the phone gets its fresh start", await until(async () => (await a.in("phone", "born")) !== this.phoneBorn, 9000));
+    ok("hanging up by itself loads nothing", (await a.in("phone", "born")) === this.phoneBorn && (await a.in("phone", "text.value")) === "half a text");
+    await a.main(`E.powerMonitor.emit("resume")`);
+    ok("wake with a half-typed text: the phone gets its fresh start at once", await until(async () => (await a.in("phone", "born")) !== this.phoneBorn, 3000));
     ok("and the case keeps its typing", (await a.in("cases", "note.value")) === this.words);
     await sleep(500);
   },
@@ -454,7 +453,7 @@ const tests = {
     ok("the note is typed", (await a.in("cases", "note.value")) === "anas note");
     const born = await a.in("cases", "born"), login = await a.in("cases", "document.cookie");
     a.in("phone", "window.said = null; signOut().then((s) => { window.said = s; })").catch(() => {});
-    ok("Sign out asks first when a case note isn't saved", await until(async () => /isn't saved/.test((await a.bar()).words || "")) && (await a.in("phone", "asked")) === true);
+    ok("Sign out asks first when a case note isn't saved", await until(async () => /isn't saved/.test((await a.bar()).words || "")));
     await a.shot("15-sign-out-asks");
     await a.click("bar", "#no"); await sleep(300);
     ok("Keep it open: still signed in, nothing lost", (await a.in("phone", "said")) === "kept" && (await a.in("phone", "location.pathname")) === "/calls" && (await a.cases()).seen && (await a.in("cases", "note.value")) === "anas note");
@@ -502,8 +501,8 @@ const tests = {
     // A case page too busy to say whether anything is typed on it.
     await a.in("cases", "setTimeout(() => { const t = Date.now(); while (Date.now() - t < 6000); }, 50); 1"); await sleep(200);
     press(); await sleep(500);
-    ok("the app says it heard Sign out at once, however slow the case page is", (await a.in("phone", "asked")) === true && (await a.in("phone", "said")) === null);
-    ok("and then asks", await asks());
+    ok("a case page too busy to answer is not a yes", (await a.in("phone", "said")) === null && (await a.in("phone", "location.pathname")) === "/calls");
+    ok("and the bar then asks", await asks());
     await sleep(5000);
     ok("a question nobody answers stays, still signed in", /isn't saved/.test((await a.bar()).words || "") && (await a.in("phone", "said")) === null && (await a.cases()).seen);
     await a.shot("19-both-ask");
@@ -520,6 +519,14 @@ const tests = {
     await a.in("phone", "signIn('ana')").catch(() => {});
     ok("until they sign in again", await until(async () => (await a.cases()).seen, 8000));
     await sleep(500);
+    // The question is still up when somebody else signs in: it was never theirs.
+    await a.in("cases", "note.value = ''");
+    await a.click("cases", "#note"); await a.write("cases", "for ana to answer");
+    press(); await asks();
+    await a.in("phone", "d.phonePerson('bo', null)"); await sleep(400);
+    ok("somebody else signs in while it asks: the question goes and nobody is signed out", (await a.bar()).words === null && (await a.in("phone", "said")) === null && (await a.in("phone", "location.pathname")) === "/calls");
+    await a.in("phone", "signIn('ana')").catch(() => {});
+    await until(async () => (await a.cases()).seen, 8000); await sleep(500);
   },
 
   async "a second case window keeps its own warning"() {
@@ -542,6 +549,23 @@ const tests = {
     ok("Keep it keeps it", (await count()) === 2 && (await words()) === "second words");
     state.casesSlow = false;
     await a.click("bar", '[data-id="reload"]'); await sleep(1500);
+    // The phone was used last in the main window; the keyboard is in the second one.
+    if (!/open/.test((await a.bar()).cls)) await a.click("bar", '[data-id="phone"]');
+    await a.click("phone", "#text");
+    const born = async () => [await a.in("phone", "born"), await a.in("cases", "born")].join();
+    const were = await born();
+    const reload = async () => {
+      await until(() => a.main(`(() => { E.app.focus({ steal: true }); ${other}.focus(); return ${other}.isFocused(); })()`)); await sleep(200);
+      if (WIN) cp.spawnSync("powershell", ["-NoProfile", "-Command", "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('^r')"]);
+      else await a.main(`E.Menu.getApplicationMenu().items.find((i) => i.label === "&View").submenu.items.find((i) => i.label === "Reload").click()`);
+      await sleep(1200);
+    };
+    await reload();
+    ok("Reload in the second window is for that window: it asks, and the phone stays as it is", (await born()) === were && /second Cases window/.test((await a.bar()).words || "") && (await words()) === "second words", (await a.bar()).words);
+    await a.click("bar", "#yes"); await sleep(1200);
+    ok("and after a yes that window loads again, and only that one", (await count()) === 2 && (await words()) === "" && (await born()) === were);
+    await a.main(`${other}.webContents.mainFrame.executeJavaScript("note.focus(); 1", true)`);
+    for (const c of "more words") await a.main(`${other}.webContents.sendInputEvent({ type: "char", keyCode: "${c}" })`);
     await a.main(`${other}.close()`); await until(async () => (await a.bar()).words);
     await a.click("bar", "#yes");
     ok("Close it closes it", await until(async () => (await count()) === 1, 4000));
@@ -633,7 +657,43 @@ const tests = {
     await a.in("phone", "ring(true)"); await sleep(400);
     a.main("E.app.quit()").catch(() => {});
     ok("quit in a call asks first", await until(async () => /on a call/.test((await a.bar()).words || ""), 4000));
-    await a.click("bar", "#no"); await a.in("phone", "document.getElementById('end').click()"); await sleep(300);
+    await a.in("phone", "document.getElementById('answer').click()");
+    const stayed = () => until(async () => /call started, so the app stayed open/.test((await a.bar()).words || ""), 4000);
+    ok("answered while it asks: the question goes, and the bar says why", (await stayed()) && !a.gone);
+    const hangUp = async () => { await a.in("phone", "document.getElementById('end').click()"); await sleep(300); };
+    await hangUp(); await a.click("bar", "#yes"); // OK
+    // A call that comes in while they are being asked about typing.
+    await a.click("cases", "#note"); await a.write("cases", "again");
+    await a.main(`req("./main.js").onUpdateReady("9.9.9")`); await sleep(200);
+    await a.click("bar", "#yes"); await until(async () => /isn't saved/.test((await a.bar()).words || ""), 4000);
+    await a.in("phone", "ring(true)");
+    ok("a call during the restart question: no restart, and the bar says why", (await stayed()) && (await a.main("installed")) === 0);
+    await a.shot("22-call-stops-restart");
+    await hangUp(); await a.click("bar", "#yes"); await sleep(200);
+    ok("the update is still there to press", /update is ready/.test((await a.bar()).words || ""), (await a.bar()).words);
+    await a.in("cases", "note.value = ''");
+    await a.click("bar", "#yes"); await sleep(400);
+    ok("with nothing to lose it goes ahead", (await a.main("installed")) === 1);
+    // A Mac may need a moment between "install" and closing. A call in that moment wins.
+    await a.in("phone", "ring(true)"); await sleep(300);
+    a.main("E.app.quit()").catch(() => {});
+    ok("a call after the yes and before the app closes: asked again", !a.gone && (await until(async () => /on a call/.test((await a.bar()).words || ""), 4000)));
+    await a.click("bar", "#no"); await hangUp();
+    // Reset clears its files first; a call may come in during that.
+    await a.main(`(() => { globalThis.exits = 0; E.app.relaunch = () => {}; E.app.exit = () => { exits++; }; const s = page("https://eskewphone.info").session; const real = s.clearStorageData.bind(s); s.clearStorageData = async (o) => { await real(o); await new Promise((r) => setTimeout(r, 1500)); }; })()`);
+    const reset = () => a.in("phone", "eskewDesktop.resetReload()");
+    await reset(); await sleep(500); await a.in("phone", "ring(true)"); await sleep(3000);
+    ok("a call while Reset is at work: the app stays open, and the bar says why", (await a.main("exits")) === 0 && !!(await stayed()));
+    await hangUp(); await a.click("bar", "#yes");
+    await reset();
+    ok("without a call, Reset goes ahead", await until(async () => (await a.main("exits")) === 1, 6000));
+    // The bar may be on a black window: asked for twice, the question gets a box of its own.
+    await a.main(`(() => { globalThis.boxes = []; E.dialog.showMessageBox = async (b) => { boxes.push(b.message); return { response: 0 }; }; })()`);
+    await a.click("cases", "#note"); await a.write("cases", "x");
+    await reset(); await until(async () => /isn't saved/.test((await a.bar()).words || ""), 4000);
+    await reset();
+    ok("Reset pressed again while the bar asks: a box asks instead", (await until(async () => (await a.main("boxes.length")) === 1, 5000)) && (await a.bar()).words === null && (await a.main("exits")) === 1);
+    await a.in("cases", "note.value = ''"); await sleep(300);
   },
 
   async "the switch, on and off"() {
