@@ -843,8 +843,9 @@ tests["a blank phone behind Cases"] = async function () {
 };
 tests["a blank phone in a call"] = async function () {
   const a = await behindCases("blank-call");
+  const first = await a.born();
   await a.main(`page("https://eskewphone.info").reload()`).catch(() => {}); // a fresh load: the look comes 9 s from now
-  await until(() => a.in("phone", "document.readyState === 'complete' && !!window.born")); await sleep(300);
+  await until(async () => { const b = await a.born(); return b && b !== first; }); await sleep(300);
   await a.in("phone", "ring(false)"); await sleep(500);
   await a.click("bar", '[data-id="close"]'); await until(a.shut);
   const born = await a.born();
@@ -880,9 +881,9 @@ tests["a crashed phone behind Cases"] = async function () {
 };
 tests["a stuck phone behind Cases"] = async function () {
   const a = await behindCases("stuck");
+  const first = await a.born();
   a.main(`page("https://eskewphone.info").reload()`).catch(() => {});
-  await until(() => a.in("phone", "document.readyState === 'complete' && !!window.born")); // the look comes 9 s from now
-  const born = await a.born();
+  const born = await until(async () => { const b = await a.born(); return b !== first && b; }); // the look comes 9 s from now
   await a.in("phone", "text.value = 'not sent yet'; 1");
   await sleep(6500);
   await a.in("phone", "setTimeout(() => { const t = Date.now(); while (Date.now() - t < 30000); }, 50); 1");
