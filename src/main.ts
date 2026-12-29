@@ -1312,8 +1312,8 @@ app.whenReady().then(() => {
   ipcMain.on("shell:ready", (e) => {
     if (one && e.sender === one.win.webContents) one.ready();
   });
-  ipcMain.on("shell:press", (e, id: unknown) => {
-    if (one && e.sender === one.win.webContents && typeof id === "string") one.press(id);
+  ipcMain.on("shell:press", (e, id: unknown, n: unknown) => {
+    if (one && e.sender === one.win.webContents && typeof id === "string") one.press(id, n);
   });
   ipcMain.on("cases:phone-item", (e) => {
     if (one?.isCasePage(e.sender)) one.phoneItem(e.sender);
