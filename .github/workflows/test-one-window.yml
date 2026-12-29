@@ -52,7 +52,12 @@ jobs:
         shell: pwsh
         continue-on-error: true
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: Open the installed app 40 times
+        timeout-minutes: 12
+        shell: bash
+        run: node test/one-window/run.js --app "$EXE" --out shots/starts --only "opens every time" --starts 40
       - name: Drive the installed app
+        if: ${{ !cancelled() && env.EXE }}
         timeout-minutes: 15
         shell: bash
         run: node test/one-window/run.js --app "$EXE" --out shots/100

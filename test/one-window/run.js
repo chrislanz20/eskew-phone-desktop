@@ -19,6 +19,7 @@ const OUT = path.resolve(arg("out", path.join(os.tmpdir(), "one-window-test")));
 const EXE = arg("app", null);
 const SCALE = arg("scale", null);
 const ONLY = arg("only", null);
+const STARTS = Number(arg("starts", 5));
 const WIN = process.platform === "win32";
 fs.mkdirSync(OUT, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -81,10 +82,11 @@ class App {
     await sleep(200);
   }
   saved() { try { return JSON.parse(fs.readFileSync(path.join(this.dir, "one-window.json"), "utf8")); } catch { return null; } }
-  /** Is any case page there, is it on the screen, and does the phone have the window to itself? */
+  /** Is any case page there, is it on the screen, and does the phone have the window to itself?
+      Asked of the app itself: another program in front of the window changes nothing. */
   async cases() {
     const there = await this.main(`pages().filter((w) => w.getURL().startsWith("https://eskew-os.vercel.app")).length`);
-    const seen = there ? (await this.in("cases", "document.visibilityState")) === "visible" : false;
+    const seen = !!there && !(await this.in("bar", 'document.body.classList.contains("solo")'));
     const b = await this.bounds(), phone = b.views[b.views.length - 1];
     return { there, seen, phoneFills: phone.x === 0 && phone.width === b.content[0] };
   }
@@ -653,6 +655,26 @@ const tests = {
     await a.quit();
   },
 
+  async "opens every time"() {
+    const slow = [];
+    for (let i = 1; i <= STARTS; i++) {
+      state.on = true;
+      const t = Date.now();
+      let a, up = null, shown = null;
+      try {
+        a = await launch("starts", { saved: true });
+        shown = (await until(() => a.main("main_().isVisible()"), 8000)) ? Date.now() - t : null;
+        up = (await until(async () => { const c = await a.cases(); return c.seen; }, 10000)) ? Date.now() - t : null;
+        const more = up === null ? JSON.stringify({ ...(await a.cases()), file: a.saved(), who: await a.in("phone", "[who, on, !!localStorage.ended, location.pathname, document.visibilityState].join()") }) : "";
+        if (shown === null || up === null) slow.push(`${i}: shown ${shown}, cases ${up} ${more}`);
+        const code = await a.quit();
+        if (code !== 0) slow.push(`${i}: quit ${code}`);
+      } catch (e) { slow.push(`${i}: ${e.message.split("\n")[0]} exit ${a ? "" : await Promise.race([apps[apps.length - 1].exited, sleep(1000).then(() => "still open")])}`); }
+      info(`start ${i}: window ${shown} ms, cases ${up} ms`);
+    }
+    ok(`opened ${STARTS} times: the window and Cases came up every time`, slow.length === 0, slow.join(" | "));
+  },
+
   async "nobody's cases before the phone says who"() {
     state.on = null; // the phone sign-in ran out while the app was closed: the page names nobody
     const loads = state.casesLoads.length;
@@ -686,7 +708,7 @@ tests["a Call link starts the app"] = async function () {
   state.who = "ana"; state.on = true;
   let from = state.phoneLoads.length;
   const on = await launch("cold-on", { saved: true, link });
-  ok("cold start, cases on: the phone asks, in the open panel", await until(async () => (await on.in("phone", "dials.length")) === 1 && (await on.in("phone", "document.getElementById('confirm').style.display")) === "flex", 20000) && (await on.bounds()).views[1].x === (await on.bounds()).content[0] - 400);
+  ok("cold start, cases on: the phone asks, and still does once Cases is beside it", await until(async () => (await on.in("phone", "dials.length")) === 1 && (await on.in("phone", "document.getElementById('confirm').style.display")) === "flex" && (await on.bounds()).views[1]?.x === (await on.bounds()).content[0] - 400, 20000));
   ok("cold start, cases on: the phone page was loaded once, as always", state.phoneLoads.slice(from).join() === "/", state.phoneLoads.slice(from).join());
   await on.shot("18-cold-start-call");
   await on.in("phone", "signOut()").catch(() => {});
@@ -715,9 +737,9 @@ process.on("exit", () => apps.forEach((a) => a.gone || a.proc?.kill("SIGKILL")))
   const ctx = {};
   try {
     for (const [name, fn] of Object.entries(tests)) {
-      if (ONLY && !["layout", ...ONLY.split("|")].includes(name)) continue;
+      if (ONLY && ![...(ONLY === "opens every time" ? [] : ["layout"]), ...ONLY.split("|")].includes(name)) continue;
       console.log(`\n${name}`);
-      try { await Promise.race([fn.call(ctx), new Promise((_, no) => setTimeout(() => no(new Error("took over 100 s")), 100000).unref())]); } catch (e) { ok(name + ": ran to the end", false, e.message.split("\n")[0]); }
+      try { await Promise.race([fn.call(ctx), new Promise((_, no) => setTimeout(() => no(new Error("took too long")), Math.max(100000, STARTS * 15000)).unref())]); } catch (e) { ok(name + ": ran to the end", false, e.message.split("\n")[0]); }
       const held = state.phoneSlow || []; Object.assign(state, { phoneSlow: null, slowPicture: false, casesSlow: false, casesDown: false, phoneDown: false, readFails: false }); held.forEach((f) => f());
     }
   } finally {
