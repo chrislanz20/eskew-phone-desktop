@@ -924,6 +924,50 @@ tests["a download is only for who started it"] = async function () {
   await a.quit().catch(() => {});
   state.who = "ana";
 };
+tests["every notice of a saved file goes at Sign out"] = async function () {
+  const a = await behindCases("notices");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-notes-"));
+  await a.main(`E.app.setPath("downloads", ${JSON.stringify(dir)})`);
+  await a.in("cases", "note.value = ''");
+  // The real notices of Windows, with a list kept of which were shown, taken away and opened.
+  await a.main(`(() => { const p = E.Notification.prototype, show = p.show, close = p.close; globalThis.N = { all: [], gone: [], timed: 0, opened: [] };
+    p.show = function () { N.all.push(this); this.on("close", () => N.timed++); show.call(this); };
+    p.close = function () { N.gone.push(N.all.indexOf(this)); close.call(this); };
+    E.shell.showItemInFolder = (f) => { N.opened.push(f); }; })()`);
+  const inWindows = () => { // what Windows itself still holds, on the screen or in its list
+    const r = require("child_process").spawnSync("powershell.exe", ["-NoProfile", "-Command", "[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime] | Out-Null; @([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory('com.saveyatech.eskewphone.desktop')).Count"], { encoding: "utf8", timeout: 20000 });
+    return (r.stdout || r.stderr || "").trim().slice(0, 120);
+  };
+  let from = 0;
+  for (const n of [1, 2, 5]) {
+    await a.main("main_().minimize()"); await sleep(500);
+    for (let i = 0; i < n; i++) {
+      const was = state.slowFiles.length;
+      await a.in("cases", `(() => { const l = document.createElement("a"); l.href = "/slow.csv"; l.download = ""; document.body.append(l); l.click(); l.remove(); })()`);
+      await until(() => state.slowFiles.length > was);
+    }
+    state.slowFiles.splice(0).forEach((f) => f());
+    const up = await until(() => a.main(`N.all.length === ${from + n}`), 10000);
+    await a.main(`N.all[${from}].emit("click")`);
+    ok(`${n} up: a click shows the file`, up && (await a.main("N.opened.length")) === 1, await a.main("JSON.stringify([N.all.length, N.opened])"));
+    if (n === 2) await sleep(12000); // long enough for Windows to call them closed and move them to its list
+    const held = inWindows(), timed = await a.main("N.timed");
+    a.in("phone", "signOut()").catch(() => {});
+    await until(async () => (await a.in("phone", "location.pathname")) === "/login"); await sleep(1000);
+    const gone = JSON.parse(await a.main("JSON.stringify(N.gone)")).filter((i) => i >= from).sort();
+    ok(`${n} up, sign out: every one is taken away`, gone.join() === [...Array(n).keys()].map((i) => i + from).join(), gone.join());
+    info(`Windows held ${held} before and ${inWindows()} after; it had called ${timed} closed`);
+    await a.main(`N.opened.length = 0; N.all.forEach((x) => x.emit("click"))`);
+    ok(`${n}: a click on any of them does nothing`, (await a.main("N.opened.length")) === 0);
+    await a.main("main_().restore()");
+    await a.in("phone", "signIn('ana')").catch(() => {});
+    await until(async () => (await a.cases()).seen, 12000);
+    await a.main(`N.all.forEach((x) => x.emit("click"))`);
+    ok(`${n}: nor after somebody signs in again`, (await a.main("N.opened.length")) === 0);
+    from += n;
+  }
+  await a.quit().catch(() => {});
+};
 tests["Sign out with no case page open"] = async function () {
   const ASK = "(async () => { const t = performance.now(); const v = await eskewDesktop.beforeSignOut(); return [v, Math.round(performance.now() - t)]; })()";
   const bad = [];

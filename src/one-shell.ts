@@ -95,7 +95,9 @@ export class OneShell {
   /** Counts every time the cases come on the screen or leave it. A download belongs to the turn it
       was started in; what comes of it later is nobody else's to hear. */
   turn = 0;
-  private savedNote: Notification | null = null;
+  /** Every "Saved to Downloads" notice of this turn. One that Windows calls closed may only have moved
+      to its notification list, file name and all, so each is kept until Sign out takes them all away. */
+  private savedNotes: Notification[] = [];
   private updateReady = false;
   private buttonsColor = PAPER;
   /** The main case page's own; every second window has one of its own. */
@@ -164,8 +166,7 @@ export class OneShell {
       // A question or a file name from a case is not for the next person.
       this.answer(null);
       this.info = null;
-      this.savedNote?.close();
-      this.savedNote = null;
+      for (const n of this.savedNotes.splice(0)) n.close();
     }
     this.place();
     this.focusLast();
@@ -832,8 +833,9 @@ export class OneShell {
     if (!file) return this.tell("That file didn't finish saving. Try it again.");
     this.tell(`Saved ${path.basename(file)} to Downloads.`, "Show it", () => shell.showItemInFolder(file));
     if (this.win.isFocused() || !Notification.isSupported()) return;
-    const n = (this.savedNote = new Notification({ title: "Saved to Downloads", body: path.basename(file), silent: true }));
-    n.on("click", () => shell.showItemInFolder(file));
+    const n = new Notification({ title: "Saved to Downloads", body: path.basename(file), silent: true });
+    n.on("click", () => { if (turn === this.turn) shell.showItemInFolder(file); });
+    this.savedNotes.push(n);
     n.show();
   }
 
