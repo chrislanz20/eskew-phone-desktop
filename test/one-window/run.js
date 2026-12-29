@@ -670,7 +670,7 @@ const tests = {
         if (shown === null || up === null) slow.push(`${i}: shown ${shown}, cases ${up} ${more}`);
         const code = await a.quit();
         if (code !== 0) slow.push(`${i}: quit ${code}`);
-      } catch (e) { slow.push(`${i}: ${e.message.split("\n")[0]} exit ${a ? "" : await Promise.race([apps[apps.length - 1].exited, sleep(1000).then(() => "still open")])}`); }
+      } catch (e) { slow.push(`${i}: ${e.message.split("\n")[0]}, exit ${await Promise.race([apps[apps.length - 1].exited, sleep(1000).then(() => "still open")])}`); }
       info(`start ${i}: window ${shown} ms, cases ${up} ms`);
     }
     ok(`opened ${STARTS} times: the window and Cases came up every time`, slow.length === 0, slow.join(" | "));
