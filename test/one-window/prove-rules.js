@@ -20,9 +20,9 @@ const RULES = [
   ["10 off is off at once", "case-rules.js", /if \(cases === null \|\| /, "if (cases !== true || ", "the switch, on and off", "off: Cases is gone at once, the phone has the window"],
   ["11 each window has its own warning", "one-shell.js", /const its = new case_rules_1\.Leaving\(\);/, "const its = this.leaving;", "a second case window keeps its own warning", "closed while the first one reloads: it asks"],
   ["12 a last look before the app ends", "case-rules.js", /return !this\.onCall\(\) \|\| a\.call === this\.calls;/, "return true;", "closing and updating ask first", "a call while Reset is at work: the app stays open, and the bar says why"],
-  ["13 a call ends the question", "main.js", /one\.callCameIn\(\);/, "", "closing and updating ask first", "a call during the restart question: no restart, and the bar says why"],
+  ["13 a call ends the question", "main.js", /one\.callCameIn\(\);/, "", "closing and updating ask first", "answered while it asks: the question goes, and the bar says why"],
   ["14 shortcuts go where the keyboard is", "case-rules.js", /if \(f\.window !== "main"\)/, "if (false)", "a second case window keeps its own warning", "Reload in the second window is for that window: it asks, and the phone stays as it is"],
-  ["15 the question is theirs alone", "main.js", /one\?\.signOutOver\(\); \/\/ whoever/, "// whoever", "the first person to answer for typing is the person", "somebody else signs in while it asks: the question goes and nobody is signed out"],
+  ["15 only a press is a yes to Sign out", "one-shell.js", /return answer; \/\/ only a press/, "return (await answer) ?? true; // only a press", "the first person to answer for typing is the person", "somebody else signs in while it asks: the question goes and nobody is signed out"],
 ];
 let bad = 0;
 RULES.forEach(([rule, file, from, to, only, mustFail], i) => {

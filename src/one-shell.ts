@@ -723,9 +723,7 @@ export class OneShell {
     if (!typed || !this.casesShown) return true;
     const answer = this.askInBar(leaveQuestion({ callActive: false, typed: true })!, "Sign out anyway", "Keep it open");
     this.signOutAsk = this.ask;
-    const yes = await answer;
-    if (mine !== this.signOuts) return null;
-    return yes ?? (this.casesShown ? null : true); // no cases any more: nothing to lose
+    return answer; // only a press is a yes: the cases going away meanwhile is not one
   }
 
   /** The phone page has its answer, or is gone, or somebody else signed in: nobody

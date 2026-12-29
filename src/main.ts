@@ -1290,10 +1290,9 @@ app.whenReady().then(() => {
     if (person !== null && !isPerson(person)) return;
     if (cases !== null && typeof cases !== "boolean") return;
     const left = personLeft(owner, person);
+    if (left) one?.signOutOver(); // whoever pressed Sign out is not the one here now
     setOwner(ownerHears(owner, person, cases));
-    if (!left) return;
-    waitingCall.drop();
-    one?.signOutOver(); // whoever pressed Sign out is not the one here now
+    if (left) waitingCall.drop();
   });
   ipcMain.handle("eskew:before-sign-out", (event) => (one && fromPhone(event) ? one.okToSignOut() : true));
   ipcMain.on("eskew:stay-signed-in", (event) => {

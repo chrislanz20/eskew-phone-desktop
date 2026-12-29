@@ -109,7 +109,7 @@ class App {
       if (this.ws.readyState !== 1) return reject(new Error("app closed"));
       const id = ++this.n;
       const late = setTimeout(() => { this.waits.delete(id); reject(new Error("no answer from the app in 20 s: " + expression.slice(0, 90))); }, 20000);
-      this.waits.set(id, (d) => { clearTimeout(late); const x = d.error ? { text: d.error.message } : d.result.exceptionDetails; x ? reject(new Error(x.exception?.description || x.text)) : resolve(d.result.result.value); });
+      this.waits.set(id, (d) => { clearTimeout(late); const x = d.error ? { text: d.error.message } : d.result.exceptionDetails; x ? reject(new Error(x.exception?.description || `${x.text} ${JSON.stringify(x.exception?.value ?? "")} in: ${expression.slice(0, 120)}`)) : resolve(d.result.result.value); });
       this.ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }));
     });
   }
