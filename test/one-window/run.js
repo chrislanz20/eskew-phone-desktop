@@ -1187,7 +1187,7 @@ tests["a switch counts, and nothing opens while it ends"] = async function () {
   const quit = () => a.main("E.app.quit()").catch(() => {});
   await a.in("phone", "window.own = (e) => e.preventDefault(); addEventListener('beforeunload', own)"); // what Workflows does for a switch
   quit();
-  ok("a switch changed in the phone, nothing typed: quit asks", !!(await asks().catch(() => false)) && !a.gone, a.gone ? "the app closed" : await words());
+  ok("a switch changed in the phone, nothing typed: quit asks", !!(await asks().catch(() => false)) && !a.gone, await words().catch(() => "the app closed"));
   if (a.gone) return void (await a.stop());
   const n = await a.in("bar", 'document.getElementById("yes").notice');
   await a.click("phone", "#text"); await a.click("bar", "#yes");
@@ -1227,9 +1227,11 @@ tests["what is pressed while all is covered is dropped"] = async function () {
   const covers = await a.covers();
   await reload(); await sleep(200);
   await a.in("phone", "ring(true)").catch(() => {}); await sleep(300); await a.click("phone", "#answer").catch(() => {});
-  const asked = !!(await asks()); await a.click("bar", "#no"); await sleep(4000);
+  const asked = !!(await asks()); await a.click("bar", "#no").catch(() => {}); await sleep(2500);
+  // The Reload must not come back later as a question that says nothing about the call: a yes there hangs up.
+  const later = (await a.bar()).words || ""; if (later) await a.click("bar", "#yes").catch(() => {}); await sleep(2500);
   const now = await a.in("phone", "[born === " + JSON.stringify(born) + ", osc.context.state].join()").catch((e) => String(e));
-  ok("Reload pressed on the phone while Sign out checks, a call is answered, Sign out is cancelled: the call goes on", /Signing/.test(covers) && asked && now === "true,running", `[${covers}] ${asked} ${now}`);
+  ok("Reload pressed on the phone while Sign out checks, a call is answered, Sign out is cancelled: the call goes on", /Signing/.test(covers) && asked && !later && now === "true,running", `[${covers}] ${asked} "${later}" ${now}`);
   if (now !== "true,running") return void (await a.stop());
 
   await a.in("phone", "window.own = (e) => { e.returnValue = 'A call is on.'; }; addEventListener('beforeunload', own)"); // what the calling library does
