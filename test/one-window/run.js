@@ -933,6 +933,8 @@ tests["every notice of a saved file goes at Sign out"] = async function () {
   await a.main(`(() => { const p = E.Notification.prototype, show = p.show, close = p.close; globalThis.N = { all: [], gone: [], timed: 0, opened: [] };
     p.show = function () { N.all.push(this); this.on("close", () => N.timed++); show.call(this); };
     p.close = function () { N.gone.push(N.all.indexOf(this)); close.call(this); };
+    // Somebody working in another program: with none open here, Windows may leave a minimized window the focus.
+    main_().isFocused = () => false;
     E.shell.showItemInFolder = (f) => { N.opened.push(f); }; })()`);
   const inWindows = () => { // what Windows itself still holds, on the screen or in its list
     const r = require("child_process").spawnSync("powershell.exe", ["-NoProfile", "-Command", "[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime] | Out-Null; @([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory('com.saveyatech.eskewphone.desktop')).Count"], { encoding: "utf8", timeout: 20000 });
