@@ -1225,11 +1225,13 @@ app.whenReady().then(() => {
   // (renderer audio keeps running in the tray) — we don't want two sounds.
   ipcMain.on(
     "eskew:incoming-call",
-    (_event, info: unknown) => {
+    (_event, said: unknown) => {
       const win = mainWindow;
       if (!win || win.isDestroyed()) return;
       callMoved();
       one?.onRing();
+      // Already on top in its own small window: the keyboard stays in the box that is open.
+      const info = one?.isLifted ? { ...(said as object), bringToFront: false } : said;
       // Whether the window jumps to the front is the person's own setting
       // ("Bring the phone app to the front when it rings"); see incoming-call.ts.
       handleIncomingCall(win, info, {

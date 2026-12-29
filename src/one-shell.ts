@@ -1274,6 +1274,10 @@ export class OneShell {
     return this.locked;
   }
 
+  get isLifted(): boolean {
+    return !!this.lifted;
+  }
+
   get casesOnScreen(): boolean {
     return this.casesShown;
   }
