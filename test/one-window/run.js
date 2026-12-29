@@ -1135,7 +1135,8 @@ tests["nothing typed after the check is lost"] = async function () {
   a.main("E.app.quit()").catch(() => {});
   await a.asks(/isn't/); yes(a); await sleep(700);
   if (!a.gone) await a.hand("phone", "too late", "#text", box).catch(() => {});
-  await sleep(1500).then(() => a.ws.close());
+  for (let i = 0; i < 12 && !a.gone; i++) { console.log(`      look ${i}: gone=${!!a.gone} bar=${JSON.stringify(await Promise.race([a.words().catch((e) => String(e)), sleep(900).then(() => "no answer")]))} typed=${state.typed.length}`); await sleep(400); }
+  a.ws.close();
   const over = await ends(a, 20000); // Windows waits for the page that hangs
   ok("Cases hangs while quitting: no word typed on the phone goes with the app", over ? state.typed.length === 0 : true, `${over ? "closed" : "open"}, the phone got ${JSON.stringify(state.typed)}`);
   await a.stop();

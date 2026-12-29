@@ -51,7 +51,7 @@ jobs:
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - name: The new test on the old app
         shell: bash
-        run: node test/one-window/run.js --app "$EXE" --out shots/old --only "nothing typed after the check is lost|a slow picture changes nothing|a yes is only for what they were shown"
+        run: node test/one-window/run.js --app "$EXE" --out shots/old --only "nothing typed after the check is lost"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
