@@ -85,6 +85,8 @@ export class OneShell {
   private mayLeave = false;
   /** Where the page was going when it was stopped, to finish the trip on "leave". */
   private pending: (() => void) | null = null;
+  /** The last plain link pressed on the case page. */
+  private clicked = { url: "", at: 0 };
   private lastOpened = { url: "", at: 0 };
   private readonly caseWindows = new Set<BrowserWindow>();
 
@@ -402,11 +404,13 @@ export class OneShell {
         });
         return;
       }
-      const go = this.pending ?? (() => this.loadCases(this.casesUrl));
+      const asked = Date.now();
+      const pending = this.pending;
       void this.askInBar("Leave this page? Typing here isn't saved.", "Leave", "Stay").then((yes) => {
         if (!yes || wc.isDestroyed()) return;
         this.mayLeave = true;
-        go();
+        if (pending) pending();
+        else this.loadCases(Math.abs(asked - this.clicked.at) < 2000 ? this.clicked.url : this.casesUrl);
       });
     });
 
@@ -647,6 +651,10 @@ export class OneShell {
 
   callLink(url: string): void {
     if (/^(eskewphone|tel):/i.test(url)) this.followFromCases(url);
+  }
+
+  goingTo(url: string): void {
+    if (isCasesUrl(url)) this.clicked = { url, at: Date.now() };
   }
 
   noPhoneItem(): void {

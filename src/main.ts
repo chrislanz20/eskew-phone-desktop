@@ -1236,6 +1236,9 @@ app.whenReady().then(() => {
   ipcMain.on("cases:call-link", (e, url: unknown) => {
     if (one?.isCasePage(e.sender) && typeof url === "string") one.callLink(url);
   });
+  ipcMain.on("cases:going-to", (e, url: unknown) => {
+    if (one && e.sender === one.cases.webContents && typeof url === "string") one.goingTo(url);
+  });
   ipcMain.on("cases:no-phone-item", (e) => {
     if (one?.isCasePage(e.sender)) one.noPhoneItem();
   });

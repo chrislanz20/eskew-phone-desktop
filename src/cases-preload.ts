@@ -30,7 +30,13 @@ window.addEventListener(
 window.addEventListener("click", (e) => {
   if (!e.isTrusted || e.defaultPrevented || e.button !== 0) return;
   const link = (e.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
-  if (!link || !/^(eskewphone|tel):/i.test(link.href)) return;
+  if (!link) return;
+  if (!/^(eskewphone|tel):/i.test(link.href)) {
+    // A page with unsaved typing is asked before the app hears where the person
+    // was going. Say so now, so "Leave" can take them there.
+    ipcRenderer.send("cases:going-to", link.href);
+    return;
+  }
   e.preventDefault();
   ipcRenderer.send("cases:call-link", link.href);
 });
