@@ -894,6 +894,44 @@ tests["a stuck phone behind Cases"] = async function () {
   ok("and still there with the panel open again", (await a.born()) === born && (await a.in("phone", "text.value")) === "not sent yet");
   await a.stop();
 };
+tests["a press counts only for the question it started on"] = async function () {
+  // "Show it" and "Close anyway" share the right end of the bar. Space acts when it is let go,
+  // Enter when it goes down and again and again while it is held.
+  for (const way of ["the mouse", "Space", "Enter", "a press still on its way"]) {
+    const a = await behindCases("press-" + way.replace(/ /g, "-"));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "press-"));
+    await a.main(`E.app.setPath("downloads", ${JSON.stringify(dir)})`);
+    const words = async () => (await a.bar()).words || "";
+    const send = (e) => a.main(`page("file:").sendInputEvent(${JSON.stringify(e)})`);
+    const shown = () => a.main(`out.filter((o) => o.startsWith("show:")).length`);
+    await a.in("phone", "ring(true)"); await sleep(300);
+    await a.in("phone", "document.getElementById('answer').click()"); await sleep(300);
+    await a.in("cases", "document.getElementById('file').click()");
+    ok(`${way}: on a call, and Show it is on the bar`, await until(async () => /^Saved /.test(await words()), 6000));
+    const at = await a.in("bar", `(() => { const r = document.getElementById("yes").getBoundingClientRect(); return { x: Math.round(r.right - 12), y: Math.round(r.y + r.height / 2), n: document.getElementById("yes").notice }; })()`);
+    const mouse = { x: at.x, y: at.y, button: "left", clickCount: 1 };
+    await a.main(`page("file:").focus()`);
+    if (way === "the mouse") await send({ type: "mouseDown", ...mouse });
+    else await a.in("bar", `document.getElementById("yes").focus()`);
+    if (way === "Space") await send({ type: "keyDown", keyCode: "Space" });
+    a.main("E.app.quit()").catch(() => {});
+    ok(`${way}: the question changes meanwhile, to Close anyway in the same place`, (await until(async () => /on a call/.test(await words()), 4000)) && (await a.in("bar", `document.elementFromPoint(${at.x}, ${at.y}).textContent`)) === "Close anyway");
+    if (way === "the mouse") await send({ type: "mouseUp", ...mouse });
+    if (way === "Space") await send({ type: "keyUp", keyCode: "Space" });
+    if (way === "Enter") for (const type of ["keyDown", "char"]) await send({ type, keyCode: "Return", modifiers: ["isAutoRepeat"] }).catch(() => {});
+    if (way === "a press still on its way") await a.in("bar", `window.shell.press("yes", ${JSON.stringify(at.n)})`);
+    await sleep(2000);
+    ok(`${way}: nothing quits, the call goes on and it still asks`, !a.gone && /on a call/.test(await words()) && (await a.in("phone", "osc.context.state")) === "running" && (await shown()) === 0);
+    if (a.gone) continue;
+    await a.click("bar", "#no"); await sleep(300);
+    if (/^Saved /.test(await words())) { await a.click("bar", "#yes"); ok(`${way}: a fresh click on Show it works`, (await shown()) === 1); }
+    a.main("E.app.quit()").catch(() => {});
+    await until(async () => /on a call/.test(await words()), 4000);
+    a.click("bar", "#yes").catch(() => {});
+    ok(`${way}: and a fresh click on Close anyway closes the app`, await Promise.race([a.exited.then(() => true), sleep(1500).then(() => a.ws.close()).then(() => a.exited).then(() => true), sleep(9000).then(() => false)]));
+  }
+};
+
 tests["a download is only for who started it"] = async function () {
   const a = await behindCases("download");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-files-"));

@@ -73,14 +73,34 @@
       </div>
     </div>
     <div id="loading"></div>
-    <div id="notice" role="alert"><span id="words"></span><span class="grow"></span><button data-id="no" id="no"></button><button data-id="yes" id="yes" class="main"></button></div>
+    <div id="notice" role="alert"><span id="words"></span><span class="grow"></span></div>
     <script>
       const $ = (id) => document.getElementById(id);
       const labels = { ok: "Phone", ringing: "Ringing", call: "On a call", signin: "Sign in to Phone", offline: "Phone is offline" };
       document.addEventListener("click", (e) => {
         const b = e.target.closest("button");
-        if (b) window.shell.press(b.dataset.id);
+        if (b) window.shell.press(b.dataset.id, b.notice);
       });
+      // Every notice gets buttons of its own. One pressed (mouse, Space or Enter) on a
+      // notice that is gone by the time it is let go presses nothing on the next one.
+      let drawn = null;
+      function draw(notice) {
+        if (drawn === (notice && notice.n)) return;
+        drawn = notice && notice.n;
+        for (const b of document.querySelectorAll("#notice button")) b.remove();
+        if (!notice) return;
+        $("words").textContent = notice.text;
+        $("notice").className = notice.tone;
+        for (const id of ["no", "yes"]) {
+          if (!notice[id]) continue;
+          const b = document.createElement("button");
+          b.id = b.dataset.id = id;
+          b.className = id === "yes" ? "main" : "";
+          b.textContent = notice[id];
+          b.notice = notice.n;
+          $("notice").append(b);
+        }
+      }
       window.shell.onState((s) => {
         const c = document.body.classList;
         c.toggle("mac", s.mac);
@@ -94,14 +114,7 @@
         $("phone-label").textContent = labels[s.phone] || "Phone";
         document.querySelector('[data-id="back"]').disabled = !s.canBack;
         document.querySelector('[data-id="forward"]').disabled = !s.canForward;
-        if (s.notice) {
-          $("words").textContent = s.notice.text;
-          $("notice").className = s.notice.tone;
-          for (const id of ["yes", "no"]) {
-            $(id).textContent = s.notice[id] || "";
-            $(id).style.display = s.notice[id] ? "" : "none";
-          }
-        }
+        draw(s.notice);
       });
     </script>
   </body>

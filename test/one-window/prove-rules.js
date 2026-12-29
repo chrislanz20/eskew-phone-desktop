@@ -28,6 +28,7 @@ const RULES = [
   ["19 a page that doesn't answer is not empty", "page-watch.js", /setTimeout\(\(\) => r\(false\), 10000\)/, "setTimeout(() => r(true), 10000)", "a stuck phone behind Cases", "a healthy phone that stops answering for 30 s, panel closed: never loaded again, the unsent text is there"],
   ["20 a download is for who started it", "one-shell.js", / \|\| turn !== this\.turn/, "", "a download is only for who started it", "signed out and in again before it ends: no notice of it"],
   ["21 every notice goes at Sign out", "one-shell.js", /for \(const n of this\.savedNotes\.splice\(0\)\)/, "for (const n of this.savedNotes.splice(-1))", "every notice of a saved file goes at Sign out", "2 up, sign out: every one is taken away"],
+  ["22 a press is for the question it was made on", "one-shell.js", /if \(n === this\.notice\(\)\?\.n\)/, "if (true)", "a press counts only for the question it started on", "a press still on its way: nothing quits, the call goes on and it still asks"],
   // Last: without the rule the app closes and opens itself, and that copy is nobody's to stop.
   ["18 a crash mended long ago is over", "case-rules.js", /return f\.read \? "later" : "page";/, 'return "later";', "a crashed phone behind Cases", "the phone crashes with the panel closed, four times: back each time, and the app never closes itself"],
 ];

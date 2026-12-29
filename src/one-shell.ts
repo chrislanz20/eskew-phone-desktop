@@ -70,7 +70,8 @@ export interface ShellDeps {
   askInBox(text: string, yes: string, no: string): Promise<boolean>;
 }
 
-type Notice = { text: string; yes?: string; no?: string; tone: "ask" | "info"; done: (yes: boolean | null) => void };
+/** `n` is its own number: a press counts only for the one it was made on. */
+type Notice = { n: number; text: string; yes?: string; no?: string; tone: "ask" | "info"; done: (yes: boolean | null) => void };
 
 export class OneShell {
   readonly phone: WebContentsView;
@@ -98,7 +99,8 @@ export class OneShell {
   /** Every "Saved to Downloads" notice of this turn. One that Windows calls closed may only have moved
       to its notification list, file name and all, so each is kept until Sign out takes them all away. */
   private savedNotes: Notification[] = [];
-  private updateReady = false;
+  private updateReady: Notice | null = null;
+  private notices = 0;
   private buttonsColor = PAPER;
   /** The main case page's own; every second window has one of its own. */
   private leaving = new Leaving();
@@ -801,7 +803,7 @@ export class OneShell {
     this.ask?.done(null);
     this.deps.showWindow();
     return new Promise((resolve) => {
-      this.ask = { text, yes, no, tone: "ask", done: resolve };
+      this.ask = { n: ++this.notices, text, yes, no, tone: "ask", done: resolve };
       this.push();
     });
   }
@@ -815,7 +817,7 @@ export class OneShell {
 
   tell(text: string, yes?: string, onYes?: () => void, forMs = 9000): void {
     if (this.infoTimer) clearTimeout(this.infoTimer);
-    this.info = { text, yes, tone: "info", done: (y) => void (y && onYes?.()) };
+    this.info = { n: ++this.notices, text, yes, tone: "info", done: (y) => void (y && onYes?.()) };
     this.infoTimer = setTimeout(() => {
       this.info = null;
       this.push();
@@ -824,7 +826,14 @@ export class OneShell {
   }
 
   offerUpdate(): void {
-    this.updateReady = true;
+    this.updateReady ??= {
+      n: ++this.notices,
+      text: "An update is ready. It takes a few seconds.",
+      yes: "Restart now",
+      no: "Later", // it still installs on the next quit, and stays in the tray menu
+      tone: "info",
+      done: (yes) => void (yes && this.deps.installUpdate()),
+    };
     this.push();
   }
 
@@ -839,7 +848,8 @@ export class OneShell {
     n.show();
   }
 
-  press(id: string): void {
+  /** `n`: for the buttons of a notice, which one they were drawn for. */
+  press(id: string, n?: unknown): void {
     switch (id) {
       case "phone":
         this.setPanel(this.panel === "closed" ? "open" : "closed");
@@ -873,25 +883,24 @@ export class OneShell {
         break;
       case "yes":
       case "no":
-        this.pressNotice(id === "yes");
+        if (n === this.notice()?.n) this.pressNotice(id === "yes");
         break;
     }
     this.focusLast();
   }
 
+  /** The one on the bar now. */
+  private notice(): Notice | null {
+    return this.ask ?? this.info ?? this.updateReady;
+  }
+
   private pressNotice(yes: boolean): void {
     if (this.ask) return this.answer(yes);
-    if (this.info) {
-      const i = this.info;
-      this.info = null;
-      this.push();
-      return i.done(yes);
-    }
-    if (this.updateReady) {
-      this.updateReady = false; // "Later": it still installs on the next quit, and stays in the tray menu
-      this.push();
-      if (yes) this.deps.installUpdate();
-    }
+    const was = this.notice();
+    if (this.info) this.info = null;
+    else this.updateReady = null;
+    this.push();
+    was?.done(yes);
   }
 
   isCasePage(wc: WebContents): boolean {
@@ -921,10 +930,7 @@ export class OneShell {
     const h = this.casesShown ? this.cases?.webContents.navigationHistory : null;
     const panel = this.panelNow();
     const [w] = this.win.getContentSize();
-    const n =
-      this.ask ??
-      this.info ??
-      (this.updateReady ? { text: "An update is ready. It takes a few seconds.", yes: "Restart now", no: "Later", tone: "info" as const } : null);
+    const n = this.notice();
     if (process.platform === "win32") {
       const color = n ? (n.tone === "ask" ? "#771605" : "#241f1b") : panel === "closed" ? PAPER : "#171b22";
       if (color !== this.buttonsColor) {
@@ -941,7 +947,7 @@ export class OneShell {
       loading: this.casesLoading,
       canBack: !!h?.canGoBack() && !this.showingMessage,
       canForward: !!h?.canGoForward() && !this.showingMessage,
-      notice: n ? { text: n.text, yes: n.yes, no: n.no, tone: n.tone } : null,
+      notice: n ? { n: n.n, text: n.text, yes: n.yes, no: n.no, tone: n.tone } : null,
     });
   }
 
