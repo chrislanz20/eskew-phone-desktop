@@ -25,6 +25,8 @@ const RULES = [
   ["15 only a press is a yes to Sign out", "one-shell.js", /return answer; \/\/ only a press/, "return (await answer) ?? true; // only a press", "the first person to answer for typing is the person", "somebody else signs in while it asks: the question goes and nobody is signed out"],
   ["16 a closed panel never delays mending the phone", "case-rules.js", /return f\.read \? "later" : "page";/, 'return "later";', "a blank phone behind Cases", "the phone goes blank with the panel closed: mended by itself, as fast as today's app"],
   ["17 only an empty page is loaded again", "main.js", /\(0, page_watch_1\.showsNothing\)\(phonePage\(win\)\)/, "Promise.resolve(true)", "a blank phone behind Cases", "a healthy phone with the panel closed is never loaded again"],
+  ["19 a page that doesn't answer is not empty", "page-watch.js", /setTimeout\(\(\) => r\(false\), 10000\)/, "setTimeout(() => r(true), 10000)", "a stuck phone behind Cases", "a healthy phone that stops answering for 30 s, panel closed: never loaded again, the unsent text is there"],
+  ["20 a download is for who started it", "one-shell.js", / \|\| turn !== this\.turn/, "", "a download is only for who started it", "signed out and in again before it ends: no notice of it"],
   // Last: without the rule the app closes and opens itself, and that copy is nobody's to stop.
   ["18 a crash mended long ago is over", "case-rules.js", /return f\.read \? "later" : "page";/, 'return "later";', "a crashed phone behind Cases", "the phone crashes with the panel closed, four times: back each time, and the app never closes itself"],
 ];

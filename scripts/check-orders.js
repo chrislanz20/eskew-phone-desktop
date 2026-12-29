@@ -244,7 +244,7 @@ class Day {
         seen.shortcuts++;
       },
       phoneBlank: () => { if (this.call || this.phone !== "ready") return; this.phoneLoads(); this.phone = "blank"; this.wasFineFor = 0; this.phoneCameUp(this.one(["empty", "empty", "black"])); },
-      emptiesInCall: () => { if (this.call && this.check && !this.sick) this.sick = { what: "empty", since: Infinity }; }, // seen by the look that is still to come
+      emptiesInCall: () => { if (this.call && this.check && !this.check.read && !this.sick) { this.sick = { what: "empty", since: Infinity }; this.fineSince = null; } }, // seen by the look that is still to come
       phoneCrash: () => {
         if (this.phone !== "ready") return;
         this.wasFineFor = this.fineSince === null ? 0 : this.now - this.fineSince; this.call = null; this.sick = { what: "crash", since: this.now };

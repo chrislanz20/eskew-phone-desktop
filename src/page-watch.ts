@@ -83,8 +83,8 @@ export async function isEmptyPage(wc: WebContents): Promise<boolean> {
 }
 
 /** The phone page while nobody can see it: is there nothing on it at all? Any words,
-    picture, box or button that has a size counts as something. A page that says
-    nothing for ten seconds is stuck, and a stuck page can't ring either. */
+    picture, box or button that has a size counts as something. A page that does not
+    answer is busy, not empty: it is left alone, as today's app leaves it in the tray. */
 export async function showsNothing(wc: WebContents): Promise<boolean> {
   if (wc.isDestroyed()) return false;
   const js = `(() => {
@@ -101,9 +101,9 @@ export async function showsNothing(wc: WebContents): Promise<boolean> {
     return true;
   })()`;
   let timer: NodeJS.Timeout | undefined;
-  const stuck = new Promise<boolean>((r) => (timer = setTimeout(() => r(true), 10000)));
+  const busy = new Promise<boolean>((r) => (timer = setTimeout(() => r(false), 10000)));
   const answer = wc.mainFrame.executeJavaScript(js).then((v: unknown) => v === true, () => false);
-  return Promise.race([answer, stuck]).finally(() => clearTimeout(timer));
+  return Promise.race([answer, busy]).finally(() => clearTimeout(timer));
 }
 
 /** `askPage`: also ask the page's own "leave without saving?" guard. A page that

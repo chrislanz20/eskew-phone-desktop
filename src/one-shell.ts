@@ -92,6 +92,10 @@ export class OneShell {
   private ask: Notice | null = null;
   private info: Notice | null = null;
   private infoTimer: NodeJS.Timeout | null = null;
+  /** Counts every time the cases come on the screen or leave it. A download belongs to the turn it
+      was started in; what comes of it later is nobody else's to hear. */
+  turn = 0;
+  private savedNote: Notification | null = null;
   private updateReady = false;
   private buttonsColor = PAPER;
   /** The main case page's own; every second window has one of its own. */
@@ -147,6 +151,7 @@ export class OneShell {
     const shown = view === "show";
     if (shown === this.casesShown) return;
     this.casesShown = shown;
+    this.turn++;
     this.cases?.setVisible(shown);
     for (const w of this.caseWindows.keys()) if (!w.isDestroyed()) shown ? w.showInactive() : w.hide();
     if (shown) {
@@ -159,6 +164,8 @@ export class OneShell {
       // A question or a file name from a case is not for the next person.
       this.answer(null);
       this.info = null;
+      this.savedNote?.close();
+      this.savedNote = null;
     }
     this.place();
     this.focusLast();
@@ -820,10 +827,14 @@ export class OneShell {
     this.push();
   }
 
-  downloaded(file: string | null): void {
-    if (!this.casesShown) return;
+  downloaded(file: string | null, turn: number): void {
+    if (!this.casesShown || turn !== this.turn || this.win.isDestroyed()) return;
     if (!file) return this.tell("That file didn't finish saving. Try it again.");
     this.tell(`Saved ${path.basename(file)} to Downloads.`, "Show it", () => shell.showItemInFolder(file));
+    if (this.win.isFocused() || !Notification.isSupported()) return;
+    const n = (this.savedNote = new Notification({ title: "Saved to Downloads", body: path.basename(file), silent: true }));
+    n.on("click", () => shell.showItemInFolder(file));
+    n.show();
   }
 
   press(id: string): void {
@@ -1005,15 +1016,11 @@ function configureCasesSession(ses: Session, shellNow: OneShell): void {
     // A download opened in its own window leaves that window empty: close it.
     const owner = wc ? BrowserWindow.fromWebContents(wc) : null;
     if (owner && owner !== current?.win && !wc.getURL().startsWith("https:")) owner.close();
+    const shellThen = current, turn = shellThen?.turn ?? 0;
     item.once("done", (_ev, state) => {
       if (state === "cancelled") return;
       log.info(`[one] download ${state}`);
-      current?.downloaded(state === "completed" ? file : null);
-      if (state === "completed" && current?.casesOnScreen && !current.win.isFocused() && Notification.isSupported()) {
-        const n = new Notification({ title: "Saved to Downloads", body: path.basename(file), silent: true });
-        n.on("click", () => shell.showItemInFolder(file));
-        n.show();
-      }
+      shellThen?.downloaded(state === "completed" ? file : null, turn);
     });
   });
 }
