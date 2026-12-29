@@ -1,4 +1,4 @@
-import { ipcRenderer } from "electron";
+import { ipcRenderer, webFrame } from "electron";
 
 // The case site gets NOTHING from this file: no functions, no names on its
 // window. It only notices the person pressing "Phone" in the case site's own
@@ -54,6 +54,12 @@ window.addEventListener(
   },
   true
 );
+
+// page-watch.ts, started before the last picture is in. It lives in its own world:
+// the page can not see it.
+ipcRenderer.on("cases:keep-track", (_e, world: number, code: string) => {
+  webFrame.executeJavaScriptInIsolatedWorld(world, [{ code }]).catch(() => undefined);
+});
 
 ipcRenderer.on("cases:calls-to-file", () => {
   const item = document.querySelector<HTMLAnchorElement>(PHONE_ITEM);

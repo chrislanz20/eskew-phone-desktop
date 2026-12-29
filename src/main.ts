@@ -26,7 +26,7 @@ import { mayReloadPhone, maySwap } from "./one-window";
 import { CallWaiting, caseView, isPerson, NOBODY, ownerAtStart, ownerHears, ownerWiped, personLeft, type Owner } from "./case-rules";
 import { clearCaseLogin, readOwner, saveOwner } from "./one-switch";
 import { attachContextMenu, installApplicationMenu, type OneWindowMenu } from "./edit-menu";
-import { hasUnsavedTyping } from "./page-watch";
+import { hasUnsavedTyping, sawTyping } from "./page-watch";
 import {
   DIAL_SCHEME,
   dialLinkFromArgv,
@@ -1326,7 +1326,11 @@ app.whenReady().then(() => {
   ipcMain.on("cases:going-to", (e, url: unknown) => {
     if (one && typeof url === "string") one.goingTo(e.sender, url);
   });
-  ipcMain.on("cases:typing", (e) => one?.typing(e.sender));
+  ipcMain.on("cases:typing", (e) => {
+    if (!one?.isCasePage(e.sender)) return;
+    sawTyping(e.sender);
+    one.typing(e.sender);
+  });
   ipcMain.on("cases:no-phone-item", (e) => {
     if (one?.isCasePage(e.sender)) one.noPhoneItem();
   });

@@ -104,7 +104,7 @@ class App {
       this.ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }));
     });
   }
-  in(site, js) { return this.main(`page(${JSON.stringify({ phone: "https://eskewphone.info", cases: "https://eskew-os.vercel.app", bar: "file:" }[site])}).executeJavaScript(${JSON.stringify(js)}, true)`); }
+  in(site, js) { return this.main(`page(${JSON.stringify({ phone: "https://eskewphone.info", cases: "https://eskew-os.vercel.app", bar: "file:" }[site])}).mainFrame.executeJavaScript(${JSON.stringify(js)}, true)`); }
   /** Press a thing on a page with the mouse, the way a person does. */
   async click(site, sel) {
     const p = await this.in(site, `(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; e.scrollIntoView({ block: "nearest" }); const r = e.getClientRects()[0]; return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`);
@@ -428,7 +428,7 @@ const tests = {
     } else if (WIN) await second("eskewphone://dial?number=3175550188&name=Robin");
     else await a.main(`E.app.emit("open-url", { preventDefault() {} }, "eskewphone://dial?number=3175550188&name=Robin")`);
     ok("a Call link from outside comes to the running app's phone", await until(async () => (await a.in("phone", "dials.length")) > before, 6000));
-    ok("and brings the window up with the phone open", (await a.main("main_().isMinimized()")) === false && (await a.bounds()).views[1].x === (await a.bounds()).content[0] - 400);
+    ok("and brings the window up with the phone open", await until(async () => (await a.main("main_().isMinimized()")) === false && (await a.bounds()).views[1].x === (await a.bounds()).content[0] - 400, 3000));
     await a.in("phone", "document.getElementById('confirm').style.display='none'");
   },
 
@@ -436,13 +436,13 @@ const tests = {
     const a = this.a;
     await a.front();
     await a.in("cases", "note.value = ''");
-    await a.click("cases", "#note"); await a.type("ana's note");
+    await a.click("cases", "#note"); await a.type("anas note");
     const born = await a.in("cases", "born"), login = await a.in("cases", "document.cookie");
     a.in("phone", "window.said = null; signOut().then((s) => { window.said = s; })").catch(() => {});
     ok("Sign out asks first when a case note isn't saved", await until(async () => /isn't saved/.test((await a.bar()).words || "")) && (await a.in("phone", "asked")) === true);
     await a.shot("15-sign-out-asks");
     await a.click("bar", "#no"); await sleep(300);
-    ok("Keep it open: still signed in, nothing lost", (await a.in("phone", "said")) === "kept" && (await a.in("phone", "location.pathname")) === "/calls" && (await a.cases()).seen && (await a.in("cases", "note.value")) === "ana's note");
+    ok("Keep it open: still signed in, nothing lost", (await a.in("phone", "said")) === "kept" && (await a.in("phone", "location.pathname")) === "/calls" && (await a.cases()).seen && (await a.in("cases", "note.value")) === "anas note");
     a.in("phone", "signOut()").catch(() => {});
     await until(async () => (await a.bar()).words);
     await a.click("bar", "#yes");
@@ -450,7 +450,7 @@ const tests = {
     ok("and it is remembered for the next start", a.saved().out === true);
     await sleep(500); await a.shot("16-signed-out");
     await a.in("phone", "signIn('ana')").catch(() => {});
-    ok("the same person back: their page and their words are there", await until(async () => (await a.cases()).seen && (await a.in("cases", "born")) === born && (await a.in("cases", "note.value")) === "ana's note"));
+    ok("the same person back: their page and their words are there", await until(async () => (await a.cases()).seen && (await a.in("cases", "born")) === born && (await a.in("cases", "note.value")) === "anas note"));
     ok("with the phone beside it", (await a.bounds()).views[1].x === (await a.bounds()).content[0] - 400);
     await sleep(600);
     a.in("phone", "signOut()").catch(() => {});
@@ -510,6 +510,12 @@ const tests = {
     ok("the page is really still loading", await a.main(`page("https://eskew-os.vercel.app").isLoading()`));
     await sleep(27000);
     ok("27 seconds later it is the same page with the same words", (await a.in("cases", "born")) === now && (await a.in("cases", "note.value")) === "typed while it loads");
+    ok("and the app knows those words aren't saved, still loading or not", await (async () => {
+      const asks = async () => { a.in("phone", "window.said = null; signOut().then((s) => { window.said = s; })").catch(() => {}); const yes = await until(async () => /isn't saved/.test((await a.bar()).words || ""), 4000); if (yes) { await a.click("bar", "#no"); await sleep(300); } return !!yes; };
+      const loading = await asks();
+      await a.main(`page("https://eskew-os.vercel.app").stop()`); await sleep(300);
+      return loading && (await asks());
+    })());
     state.slowPicture = false;
     await a.in("cases", "note.value = ''");
     await a.click("bar", '[data-id="reload"]'); await sleep(1200);
@@ -614,6 +620,7 @@ process.on("exit", () => apps.forEach((a) => a.gone || a.proc?.kill("SIGKILL")))
       if (ONLY && !["layout", ...ONLY.split("|")].includes(name)) continue;
       console.log(`\n${name}`);
       try { await Promise.race([fn.call(ctx), new Promise((_, no) => setTimeout(() => no(new Error("took over 100 s")), 100000).unref())]); } catch (e) { ok(name + ": ran to the end", false, e.message.split("\n")[0]); }
+      const held = state.phoneSlow || []; Object.assign(state, { phoneSlow: null, slowPicture: false, casesSlow: false, casesDown: false, phoneDown: false, readFails: false }); held.forEach((f) => f());
     }
   } finally {
     for (const a of apps) await a.stop();

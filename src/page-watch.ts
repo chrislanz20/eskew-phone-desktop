@@ -53,10 +53,23 @@ const ASK = (askPage: boolean): string => `(() => {
   return false;
 })()`;
 
+/** Pages where somebody typed before everything on them had arrived. */
+const typedEarly = new WeakSet<WebContents>();
+
+/** Electron holds executeJavaScriptInIsolatedWorld back until the last picture is
+    in. The case page's own preload does not wait, so it is asked to start keeping
+    track first; a page without it (the phone) starts when Electron lets it. */
 export function watchTyping(wc: WebContents): void {
+  wc.on("did-navigate", () => typedEarly.delete(wc));
   wc.on("dom-ready", () => {
+    wc.send("cases:keep-track", WORLD, INSTALL);
     wc.executeJavaScriptInIsolatedWorld(WORLD, [{ code: INSTALL }]).catch(() => undefined);
   });
+}
+
+/** The preload saw somebody type. */
+export function sawTyping(wc: WebContents): void {
+  if (!wc.isDestroyed() && wc.isLoadingMainFrame()) typedEarly.add(wc);
 }
 
 /** Nothing on the page yet to read or type in. A page that does not answer is
@@ -74,8 +87,12 @@ export async function isEmptyPage(wc: WebContents): Promise<boolean> {
 export async function hasUnsavedTyping(wc: WebContents, askPage: boolean): Promise<boolean> {
   if (wc.isDestroyed() || wc.isCrashed() || !wc.getURL().startsWith("https:")) return false;
   const late = new Promise<boolean>((r) => setTimeout(() => r(true), 1500));
-  const answer = wc
-    .executeJavaScriptInIsolatedWorld(WORLD, [{ code: ASK(askPage) }])
+  // Still loading: the notes kept on the page can't be read yet (see watchTyping).
+  if (wc.isLoadingMainFrame() && typedEarly.has(wc)) return true;
+  const asked = wc.isLoadingMainFrame()
+    ? wc.mainFrame.executeJavaScript(ASK(askPage))
+    : wc.executeJavaScriptInIsolatedWorld(WORLD, [{ code: ASK(askPage) }]);
+  const answer = asked
     .then((v: unknown) => v === true)
     .catch(() => false);
   return Promise.race([answer, late]);
