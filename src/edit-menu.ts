@@ -1,4 +1,5 @@
 import { BrowserWindow, Menu, MenuItemConstructorOptions, clipboard, shell, type WebContents } from "electron";
+import type { Command } from "./commands";
 
 // ---------------------------------------------------------------------------
 // Cut / Copy / Paste
@@ -28,33 +29,23 @@ import { BrowserWindow, Menu, MenuItemConstructorOptions, clipboard, shell, type
 /** The one-window app: these items act on the page that has the keyboard, in
     whichever window that is, and on nothing when no window has it. The standard
     ones would act on the window's own page, which is only the top bar. */
-export interface OneWindowMenu {
-  active(): WebContents | null;
-  reload(fresh: boolean): void;
-  back(): void;
-  forward(): void;
-  phone(): void;
-}
+export type OneWindowMenu = (name: Command, about?: unknown) => void;
 
-function oneWindowView(one: OneWindowMenu): MenuItemConstructorOptions[] {
+function oneWindowView(press: OneWindowMenu): MenuItemConstructorOptions[] {
   const isMac = process.platform === "darwin";
-  const zoom = (step: number | null) => () => {
-    const wc = one.active();
-    if (wc) wc.zoomLevel = step === null ? 0 : Math.max(-3, Math.min(4, wc.zoomLevel + step));
-  };
   return [
-    { label: "Back", accelerator: isMac ? "Cmd+[" : "Alt+Left", click: () => one.back() },
-    { label: "Forward", accelerator: isMac ? "Cmd+]" : "Alt+Right", click: () => one.forward() },
-    { label: "Reload", accelerator: "CmdOrCtrl+R", click: () => one.reload(false) },
-    { label: "Reload", accelerator: "F5", visible: false, click: () => one.reload(false) },
-    { label: "Force Reload", accelerator: "CmdOrCtrl+Shift+R", click: () => one.reload(true) },
+    { label: "Back", accelerator: isMac ? "Cmd+[" : "Alt+Left", click: () => press("back") },
+    { label: "Forward", accelerator: isMac ? "Cmd+]" : "Alt+Right", click: () => press("forward") },
+    { label: "Reload", accelerator: "CmdOrCtrl+R", click: () => press("reload") },
+    { label: "Reload", accelerator: "F5", visible: false, click: () => press("reload") },
+    { label: "Force Reload", accelerator: "CmdOrCtrl+Shift+R", click: () => press("force-reload") },
     { type: "separator" },
-    { label: "Show or Hide Phone", accelerator: "CmdOrCtrl+Shift+P", click: () => one.phone() },
+    { label: "Show or Hide Phone", accelerator: "CmdOrCtrl+Shift+P", click: () => press("phone-item", null) },
     { type: "separator" },
-    { label: "Actual Size", accelerator: "CmdOrCtrl+0", click: zoom(null) },
-    { label: "Zoom In", accelerator: "CmdOrCtrl+Plus", click: zoom(0.5) },
-    { label: "Zoom In", accelerator: "CmdOrCtrl+=", visible: false, click: zoom(0.5) },
-    { label: "Zoom Out", accelerator: "CmdOrCtrl+-", click: zoom(-0.5) },
+    { label: "Actual Size", accelerator: "CmdOrCtrl+0", click: () => press("zoom", null) },
+    { label: "Zoom In", accelerator: "CmdOrCtrl+Plus", click: () => press("zoom", 0.5) },
+    { label: "Zoom In", accelerator: "CmdOrCtrl+=", visible: false, click: () => press("zoom", 0.5) },
+    { label: "Zoom Out", accelerator: "CmdOrCtrl+-", click: () => press("zoom", -0.5) },
     { type: "separator" },
     { role: "togglefullscreen" },
   ];
@@ -185,7 +176,11 @@ async function readTextUnderCursor(wc: WebContents, x: number, y: number): Promi
  * Re-attaching on navigation is unnecessary: `context-menu` is a webContents
  * event and survives every in-app navigation and reload.
  */
-export function attachContextMenu(win: BrowserWindow, wc: WebContents = win.webContents): void {
+export function attachContextMenu(
+  win: BrowserWindow,
+  wc: WebContents = win.webContents,
+  may: (name: Command) => boolean = () => true // the one-window app: nothing while it is covered
+): void {
   wc.on("context-menu", async (_event, params) => {
     const flags = params.editFlags;
     const hasSelection = params.selectionText.trim().length > 0;
@@ -196,7 +191,7 @@ export function attachContextMenu(win: BrowserWindow, wc: WebContents = win.webC
       for (const suggestion of params.dictionarySuggestions.slice(0, 5)) {
         items.push({
           label: suggestion,
-          click: () => wc.replaceMisspelling(suggestion),
+          click: () => may("spelling") && wc.replaceMisspelling(suggestion),
         });
       }
       items.push({ type: "separator" });
@@ -257,6 +252,7 @@ export function attachContextMenu(win: BrowserWindow, wc: WebContents = win.webC
         {
           label: "Open Link in Browser",
           click: () => {
+            if (!may("open-link")) return;
             if (params.linkURL.startsWith("http://") || params.linkURL.startsWith("https://")) {
               shell.openExternal(params.linkURL);
             }

@@ -23,6 +23,7 @@ import {
 import * as fs from "fs";
 import * as path from "path";
 import { openInChrome } from "./chrome";
+import { COMMANDS, type Command } from "./commands";
 import { arrived, coverCheckAct, NO_PAGE, opened, settled, shortcutFor, whenSlow, type CasePage } from "./case-rules";
 import { type DialRequest } from "./dial-link";
 import { attachContextMenu } from "./edit-menu";
@@ -53,6 +54,8 @@ const PAPER = "#f6f6f6"; // the case site's own page colour
 const LOAD_TIMEOUT_MS = 25000;
 const SLIDE_MS = 150;
 
+const BAR_BUTTONS = new Set(["phone", "close", "wide", "narrow", "calls-to-file", "bar-back", "bar-forward", "bar-reload", "chrome", "yes", "no"]);
+
 /** Windows' own minimize, maximize and close buttons, inside our bar. */
 export const WINDOW_BUTTONS = { color: PAPER, symbolColor: "#241f1b", height: BAR_H - 1 };
 
@@ -66,6 +69,8 @@ export interface ShellDeps {
   closing(): boolean;
   /** Offer a number through the phone site's own confirm. */
   dial(req: DialRequest): void;
+  /** "Try again" on the phone's "can't connect" page. */
+  retryPhone(): void;
   showWindow(): void;
   installUpdate(): void;
   /** A question in a box of its own, for when the bar can't be seen. */
@@ -332,10 +337,6 @@ export class OneShell {
     return is === "phone" ? { is, page: this.phonePage } : null;
   }
 
-  active(): WebContents | null {
-    return this.shortcutPage()?.page.wc ?? null;
-  }
-
   /** The one repair for a page that dies: it is opened again, and one that dies
       again within 30 seconds gets `again` instead. (The phone page has today's, in
       main.ts.) No other page is touched for it. */
@@ -468,7 +469,7 @@ export class OneShell {
   }
 
   /** "Go back" on a cover: whatever covered it is off, and the page stays. */
-  goBackFrom(cover: WebContents): void {
+  private goBackFrom(cover: WebContents): void {
     const p = this.allPages().find((x) => x.cover?.webContents === cover);
     if (!p) return;
     this.stop();
@@ -529,6 +530,55 @@ export class OneShell {
     for (const p of this.allPages()) p.mend?.();
   }
 
+  // ---- The gate --------------------------------------------------------------
+
+  /** The one place that says whether what a person pressed may happen now (commands.ts).
+      false = dropped: nothing keeps it for later. */
+  may(name: Command): boolean {
+    const how = COMMANDS[name];
+    const covered = this.locked || (how === "drop-page" && !!this.casesPage?.why.size);
+    if (!covered || how === "works") return true;
+    log.info(`[one] ${name} pressed under a cover: dropped`);
+    return false;
+  }
+
+  /** Something was pressed. Every way to press it, wherever it is, ends here. */
+  command(name: Command, about?: unknown): void {
+    if (this.may(name)) this.does[name]?.(about);
+  }
+
+  /** What each press does. Nothing else calls these. */
+  private readonly does: Partial<Record<Command, (about: any) => void>> = {
+    back: () => this.travel(-1),
+    forward: () => this.travel(1),
+    reload: () => this.reloadActive(false),
+    "force-reload": () => this.reloadActive(true),
+    zoom: (step: number | null) => this.zoom(step),
+    "tray-reload": () => this.reloadPhone(false),
+    retry: () => this.deps.retryPhone(),
+    "bar-back": () => this.casesShown && this.casesPage && this.step(this.casesPage, -1),
+    "bar-forward": () => this.casesShown && this.casesPage && this.step(this.casesPage, 1),
+    "bar-reload": () => this.reloadCases(),
+    chrome: () => openInChrome(this.casesUrl),
+    "calls-to-file": () => this.callsToFile(),
+    "open-case": (url: string) => void this.openCase(url),
+    "case-link": (url: string) => this.followFromCases(url),
+    "phone-link": (url: string) => openOutside(url),
+    dial: (req: DialRequest) => this.deps.dial(req),
+    yes: (n) => this.pressNotice(true, n),
+    no: (n) => this.pressNotice(false, n),
+    "go-back": (cover: WebContents) => this.goBackFrom(cover),
+    phone: () => this.setPanel(this.panel === "closed" ? "open" : "closed"),
+    close: () => this.setPanel("closed"),
+    wide: () => this.setPanel("wide", { focus: true }),
+    narrow: () => {
+      this.setPanel("open");
+      this.lastFocused = "cases";
+    },
+    "phone-item": (from: WebContents | null) => this.phoneItem(from),
+    "open-phone": () => this.setPanel(this.isWide() ? "wide" : "open", { focus: true }),
+  };
+
   /** The person said yes to leaving the phone page: its own warning needn't ask again. */
   get phoneMayGo(): boolean {
     return this.phonePage.mayGo;
@@ -536,7 +586,7 @@ export class OneShell {
 
   /** One page is closed or replaced: `act` does it. */
   private async leave(p: Page, yes: string, act: () => void): Promise<void> {
-    if (p.wc.isDestroyed() || this.locked) return;
+    if (p.wc.isDestroyed()) return;
     const where = p === this.casesPage ? "Cases" : p === this.phonePage ? "Phone" : "The second Cases window";
     const g: Going = {
       kind: "leave",
@@ -580,7 +630,7 @@ export class OneShell {
 
   private setUpPhone(): void {
     const wc = this.phone.webContents;
-    attachContextMenu(this.win, wc);
+    attachContextMenu(this.win, wc, (name) => this.may(name));
     wc.on("focus", () => (this.lastFocused = "phone"));
     wc.setWindowOpenHandler(({ url }) => {
       this.followFromPhone(url);
@@ -636,16 +686,15 @@ export class OneShell {
 
   private followFromPhone(url: string): void {
     const r = routeFromPhone(url);
-    if (r.to === "cases") void this.openCase(url);
-    else if (r.to === "browser") openOutside(r.url);
+    if (r.to === "cases") this.command("open-case", url);
+    else if (r.to === "browser") this.command("phone-link", r.url);
   }
 
   /** "Open case" in the phone: the case shows on the left. */
-  async openCase(url: string): Promise<void> {
+  private async openCase(url: string): Promise<void> {
     if (!isCasesUrl(url)) return;
     const wc = this.cases?.webContents;
     if (!wc || !this.casesShown) return openOutside(url); // as in today's app
-    if (this.locked) return;
     // The phone site asks twice when its first try gives it no window back, and
     // people double click. One press, one page.
     const now = Date.now();
@@ -704,7 +753,7 @@ export class OneShell {
   /** The rules every case page gets, in the main window or a second one. */
   private applyCaseRules(p: Page, owner: BrowserWindow): void {
     const wc = p.wc;
-    attachContextMenu(owner, wc);
+    attachContextMenu(owner, wc, (name) => this.may(name));
     wc.setUserAgent(`${wc.getUserAgent()} EskewPhoneDesktop/${app.getVersion()}`);
 
     wc.setWindowOpenHandler(({ url }) => {
@@ -714,7 +763,7 @@ export class OneShell {
         return { action: "deny" };
       }
       if (isCasesUrl(url) || url.startsWith(`blob:${CASES_ORIGIN}/`)) {
-        if (this.locked) return { action: "deny" };
+        if (!this.may("new-window")) return { action: "deny" };
         return {
           action: "allow",
           overrideBrowserWindowOptions: {
@@ -727,7 +776,7 @@ export class OneShell {
           },
         };
       }
-      this.followFromCases(url);
+      this.command("case-link", url);
       return { action: "deny" };
     });
 
@@ -735,26 +784,27 @@ export class OneShell {
     wc.on("will-navigate", (e) => {
       if (this.showingMessage && e.url.startsWith(RETRY_LINK)) {
         e.preventDefault();
-        this.loadCases(this.casesUrl);
+        if (this.may("retry")) this.loadCases(this.casesUrl);
         return;
       }
       if (isCasesUrl(e.url)) {
         startedAt = e.url;
-        return this.locked ? e.preventDefault() : undefined;
+        return this.may("case-page") ? undefined : e.preventDefault();
       }
       e.preventDefault();
-      if (!e.url.startsWith("file:")) this.followFromCases(e.url); // file: = something dropped on the page
+      if (!e.url.startsWith("file:")) this.command("case-link", e.url); // file: = something dropped on the page
     });
     wc.on("will-redirect", (e) => {
       if (!e.isMainFrame || isCasesUrl(e.url)) return;
       e.preventDefault();
-      this.followFromCases(redirectTarget(startedAt, e.url), true);
+      if (this.may("case-link")) this.followFromCases(redirectTarget(startedAt, e.url), true);
     });
 
     // The page itself asks before it goes. Electron refuses the move without a word;
     // ask instead, without a box that could sit on top of a ringing call.
     wc.on("will-prevent-unload", (e) => {
       if (p.mayGo || this.deps.closing()) return e.preventDefault();
+      if (!this.may("leave-page")) return;
       const own = (): void => (p === this.casesPage ? this.loadCases(this.casesUrl) : owner.destroy());
       void this.leave(p, "Leave", Date.now() - p.trip.at < 2000 ? p.trip.go : own);
     });
@@ -772,7 +822,7 @@ export class OneShell {
       child.on("close", (e) => {
         if (this.deps.closing()) return;
         e.preventDefault();
-        void this.leave(its, "Close it", close);
+        if (this.may("close-second")) void this.leave(its, "Close it", close);
       });
       child.on("closed", () => {
         this.caseWindows.delete(child);
@@ -792,10 +842,10 @@ export class OneShell {
     const r = routeFromCases(url);
     switch (r.to) {
       case "dial":
-        this.deps.dial(r.req);
+        this.command("dial", r.req);
         return;
       case "panel":
-        this.setPanel(this.isWide() ? "wide" : "open", { focus: true });
+        this.command("open-phone");
         return;
       case "cannot-dial":
         this.setPanel(this.isWide() ? "wide" : "open", { focus: true });
@@ -877,14 +927,13 @@ export class OneShell {
 
   /** Back and Forward from the keyboard, the menu or the mouse. The phone has
       neither, as in today's app: its page would load again in the middle of a call. */
-  travel(by: 1 | -1): void {
+  private travel(by: 1 | -1): void {
     const p = this.shortcutPage();
     if (p && p.is !== "phone") this.step(p.page, by);
   }
 
   private step(p: Page, by: 1 | -1): void {
     const h = p.wc.navigationHistory;
-    if (this.locked) return;
     if (!(by < 0 ? h.canGoBack() : h.canGoForward())) return;
     const go = (): void => (by < 0 ? h.goBack() : h.goForward());
     p.trip = { go, at: Date.now() };
@@ -894,27 +943,25 @@ export class OneShell {
   /** Mouse back/forward buttons (Windows) move the case, like a browser. */
   private mouseButtons(w: BrowserWindow): void {
     w.on("app-command", (_e, cmd) => {
-      if (cmd === "browser-backward") this.travel(-1);
-      if (cmd === "browser-forward") this.travel(1);
+      if (cmd === "browser-backward") this.command("back");
+      if (cmd === "browser-forward") this.command("forward");
     });
   }
 
-  /** Reload from the keyboard or the menu. In a call the phone's is today's own: its
-      page itself asks first, and nothing covers it. */
-  reloadActive(fresh: boolean): void {
+  /** Reload from the keyboard or the menu. */
+  private reloadActive(fresh: boolean): void {
     const p = this.shortcutPage();
-    if (!p || this.locked) return;
-    if (p.is === "cases") return this.reloadCases();
-    const go = (): void => (fresh ? p.page.wc.reloadIgnoringCache() : p.page.wc.reload());
-    if (p.is === "phone" && this.deps.isCallActive()) go();
-    else void this.leave(p.page, "Reload", go);
+    if (p?.is === "cases") this.reloadCases();
+    if (p?.is === "phone") this.reloadPhone(fresh);
+    if (p?.is === "second") void this.leave(p.page, "Reload", () => (fresh ? p.page.wc.reloadIgnoringCache() : p.page.wc.reload()));
   }
 
-  /** "Show or Hide Phone". Pressed in a second case window, it brings the phone. */
-  togglePhone(): void {
-    const w = BrowserWindow.getFocusedWindow();
-    if (w && w !== this.win) return this.showPhone();
-    this.press("phone");
+  /** In a call it is today's own: the phone page itself asks first, and nothing covers it. */
+  private reloadPhone(fresh: boolean): void {
+    const wc = this.phone.webContents;
+    const go = (): void => (fresh ? wc.reloadIgnoringCache() : wc.reload());
+    if (this.deps.isCallActive()) go();
+    else void this.leave(this.phonePage, "Reload", go);
   }
 
   private showPhone(): void {
@@ -1033,41 +1080,21 @@ export class OneShell {
 
   /** `n`: for the buttons of a notice, which one they were drawn for. */
   press(id: string, n?: unknown): void {
-    switch (id) {
-      case "phone":
-        this.setPanel(this.panel === "closed" ? "open" : "closed");
-        break;
-      case "close":
-        this.setPanel("closed");
-        break;
-      case "wide":
-        this.setPanel("wide", { focus: true });
-        return;
-      case "narrow":
-        this.setPanel("open");
-        this.lastFocused = "cases";
-        break;
-      case "calls-to-file":
-        if (this.panel === "wide") this.setPanel("open");
-        this.cases?.webContents.send("cases:calls-to-file");
-        this.lastFocused = "cases";
-        break;
-      case "back":
-      case "forward":
-        if (this.casesShown && this.casesPage) this.step(this.casesPage, id === "back" ? -1 : 1);
-        break;
-      case "reload":
-        this.reloadCases();
-        break;
-      case "chrome":
-        openInChrome(this.casesUrl);
-        break;
-      case "yes":
-      case "no":
-        if (n === this.notice()?.n) this.pressNotice(id === "yes");
-        break;
-    }
-    this.focusLast();
+    const name = ({ back: "bar-back", forward: "bar-forward", reload: "bar-reload" } as Record<string, string>)[id] ?? id;
+    if (!BAR_BUTTONS.has(name)) return;
+    this.command(name as Command, n);
+    if (id !== "wide") this.focusLast();
+  }
+
+  private callsToFile(): void {
+    if (this.panel === "wide") this.setPanel("open");
+    this.cases?.webContents.send("cases:calls-to-file");
+    this.lastFocused = "cases";
+  }
+
+  private zoom(step: number | null): void {
+    const wc = this.shortcutPage()?.page.wc;
+    if (wc) wc.zoomLevel = step === null ? 0 : Math.max(-3, Math.min(4, wc.zoomLevel + step));
   }
 
   /** The one on the bar now. */
@@ -1075,7 +1102,8 @@ export class OneShell {
     return this.ask ?? this.info ?? this.updateReady;
   }
 
-  private pressNotice(yes: boolean): void {
+  private pressNotice(yes: boolean, n: unknown): void {
+    if (n !== this.notice()?.n) return; // it was pressed on another one
     if (this.ask) return this.answer(yes);
     const was = this.notice();
     if (this.info) this.info = null;
@@ -1088,14 +1116,16 @@ export class OneShell {
     return wc === this.cases?.webContents || [...this.caseWindows.keys()].some((w) => !w.isDestroyed() && w.webContents === wc);
   }
 
-  /** "Phone" pressed in the case site's own menu: opens it, pressed again closes it. */
-  phoneItem(from: WebContents): void {
-    if (from !== this.cases?.webContents) return this.showPhone();
+  /** "Phone" in the case site's own menu, or "Show or Hide Phone" (null): opens it, pressed
+      again closes it. Pressed in a second case window, it brings the phone. */
+  private phoneItem(from: WebContents | null): void {
+    const w = BrowserWindow.getFocusedWindow();
+    if (from ? from !== this.cases?.webContents : w && w !== this.win) return this.showPhone();
     this.press("phone");
   }
 
   callLink(url: string): void {
-    if (/^(eskewphone|tel):/i.test(url)) this.followFromCases(url);
+    if (/^(eskewphone|tel):/i.test(url)) this.command("case-link", url);
   }
 
   goingTo(from: WebContents, url: string): void {
@@ -1149,6 +1179,11 @@ export class OneShell {
     this.dropCases();
     this.bare(this.phonePage);
     if (!this.phone.webContents.isDestroyed()) this.phone.webContents.close();
+  }
+
+  /** Everything is covered: nothing new is put on a page. */
+  get covered(): boolean {
+    return this.locked;
   }
 
   get casesOnScreen(): boolean {

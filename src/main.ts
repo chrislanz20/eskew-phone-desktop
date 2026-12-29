@@ -24,7 +24,7 @@ import { handleIncomingCall } from "./incoming-call";
 import { OneShell, TYPING_PRELOAD, WINDOW_BUTTONS } from "./one-shell";
 import { CallWaiting, caseView, isPerson, NOBODY, ownerAtStart, ownerGone, ownerHears, ownerWiped, personLeft, phoneLook, type Owner } from "./case-rules";
 import { clearCaseLogin, readOwner, sameOnDisk, saveOwner } from "./one-switch";
-import { attachContextMenu, installApplicationMenu, type OneWindowMenu } from "./edit-menu";
+import { attachContextMenu, installApplicationMenu } from "./edit-menu";
 import { showsNothing } from "./page-watch";
 import {
   DIAL_SCHEME,
@@ -383,7 +383,7 @@ function handleDialLink(raw: string, source: string): void {
         return;
       }
       bringToFront();
-      one?.setPanel(one.isWide() ? "wide" : "open", { focus: true });
+      one?.command("open-phone");
       return;
     }
     log.warn(`[main] ignored an ${DIAL_SCHEME}: link that is not a valid dial or open link (${source})`);
@@ -400,7 +400,7 @@ function handleDialLink(raw: string, source: string): void {
 function openDial(req: DialRequest): void {
   if (oneWindow && (!mainWindow || mainWindow.isDestroyed())) mainWindow = createMainWindow();
   if (one && mainWindow && !mainWindow.isDestroyed()) {
-    offerInPanel(req);
+    one.command("dial", req);
     return;
   }
   const url = dialPageUrl(APP_URL, req);
@@ -480,7 +480,7 @@ function offerInPanel(req: DialRequest): void {
 /** true = the phone page has the number and is showing its own "Call ...?". */
 async function offerInPlace(req: DialRequest, id: number): Promise<boolean> {
   const page = one && !one.win.isDestroyed() ? one.phone.webContents : null;
-  if (!page || phoneLeaving || isShowingErrorPage || page.isDestroyed() || page.isCrashed()) return false;
+  if (!page || one?.covered || phoneLeaving || isShowingErrorPage || page.isDestroyed() || page.isCrashed()) return false;
   if (page.mainFrame.origin !== APP_URL) return false;
   // `id`: asked twice about the same press (a slow answer), the page shows it once.
   const detail = { number: req.number, ...(req.name ? { name: req.name } : {}), autoCall: true };
@@ -581,14 +581,15 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
           isQuitting = closeApproved = false;
         },
         closing: () => closeApproved,
-        dial: openDial,
+        dial: offerInPanel,
+        retryPhone: () => loadAppUrl(win),
         showWindow,
         installUpdate: () => void applyUpdate(),
         askInBox,
       })
     : null;
   one?.showCases(caseView(owner));
-  if (one) installApplicationMenu(app.getName(), oneWindowMenu(one));
+  if (one) installApplicationMenu(app.getName(), (name, about) => one?.command(name, about));
   const page = phonePage(win);
 
   // Auto-grant mic / notifications / media for eskewphone.info — Twilio Voice
@@ -989,16 +990,6 @@ export function onUpdateReady(version: string): void {
 // Cases and phone in one window
 // ---------------------------------------------------------------------------
 
-function oneWindowMenu(o: OneShell): OneWindowMenu {
-  return {
-    active: () => (o.win.isDestroyed() ? null : o.active()),
-    reload: (fresh) => o.reloadActive(fresh),
-    back: () => o.travel(-1),
-    forward: () => o.travel(1),
-    phone: () => o.togglePhone(),
-  };
-}
-
 /** A call rings, starts or is answered. A yes to closing from before it doesn't
     count any more, even if the update has already been told to go (Mac). */
 function callMoved(): void {
@@ -1141,6 +1132,7 @@ app.whenReady().then(() => {
     onHide: hideWindow,
     onQuit: quitApp,
     onReload: () => {
+      if (one) return one.command("tray-reload");
       if (mainWindow && !mainWindow.isDestroyed()) {
         phonePage(mainWindow).reload();
       }
@@ -1162,6 +1154,7 @@ app.whenReady().then(() => {
   // Retry button on connection-error.html fires this. Re-attempts the remote
   // load; if it fails again, did-fail-load swaps back to the error page.
   ipcMain.on("eskew:retry-connect", () => {
+    if (one) return one.command("retry");
     if (mainWindow && !mainWindow.isDestroyed()) loadAppUrl(mainWindow);
   });
 
@@ -1299,7 +1292,7 @@ app.whenReady().then(() => {
     setOwner(ownerHears(owner, person, cases));
     if (left) waitingCall.drop();
   });
-  ipcMain.handle("eskew:before-sign-out", (event) => (one && fromPhone(event) ? one.okToSignOut() : true));
+  ipcMain.handle("eskew:before-sign-out", (event) => (one && fromPhone(event) ? one.may("sign-out") && one.okToSignOut() : true));
   ipcMain.on("eskew:stay-signed-in", (event) => {
     if (fromPhone(event)) one?.signOutOver();
   });
@@ -1308,10 +1301,10 @@ app.whenReady().then(() => {
   });
   ipcMain.on("shell:press", (e, id: unknown, n: unknown) => {
     if (one && e.sender === one.win.webContents && typeof id === "string") one.press(id, n);
-    else if (one?.isCover(e.sender) && id === "go-back") one.goBackFrom(e.sender);
+    else if (one?.isCover(e.sender) && id === "go-back") one.command("go-back", e.sender);
   });
   ipcMain.on("cases:phone-item", (e) => {
-    if (one?.isCasePage(e.sender)) one.phoneItem(e.sender);
+    if (one?.isCasePage(e.sender)) one.command("phone-item", e.sender);
   });
   ipcMain.on("cases:call-link", (e, url: unknown) => {
     if (one?.isCasePage(e.sender) && typeof url === "string") one.callLink(url);
@@ -1319,6 +1312,8 @@ app.whenReady().then(() => {
   ipcMain.on("cases:going-to", (e, url: unknown) => {
     if (one && typeof url === "string") one.goingTo(e.sender, url);
   });
+  // The page may have been too busy to hear the press until now: it asks once more.
+  ipcMain.handle("cases:may-file", (e) => !!one?.isCasePage(e.sender) && one.may("calls-to-file"));
   ipcMain.on("cases:no-phone-item", (e) => {
     if (one?.isCasePage(e.sender)) one.noPhoneItem();
   });

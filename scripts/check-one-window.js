@@ -100,4 +100,55 @@ assert(ring.length > 50 && !/focus/.test(ring), "onRing must not touch focus"); 
 const main = fs.readFileSync(path.join(__dirname, "../src/main.ts"), "utf8");
 for (const s of [src, main]) assert(!/nodeIntegration: true|contextIsolation: false|sandbox: false|webSecurity: false|allowRunningInsecureContent/.test(s)); n++;
 
+// ONE GATE: every way to press something asks it, by a name in the table (commands.ts).
+// scripts/check-cover.js presses every name under every cover; this finds a way around it.
+const { COMMANDS, NO_GATE } = require("../dist/commands.js");
+const read = (f) => fs.readFileSync(path.join(__dirname, "../src", f), "utf8").replace(/^\s*\/\/.*$/gm, "");
+const asked = (body) => [...body.matchAll(/\b(?:one|this)\??\.(?:command|may)\("([^"]+)"|\b(?:press|may)\("([^"]+)"/g)].map((m) => m[1] || m[2]);
+const gated = (what, body) => {
+  const names = asked(body);
+  assert(names.length || /one\.(press|callLink)\(/.test(body), `${what} acts without asking the gate`);
+  for (const name of names) assert(name in COMMANDS, `${what}: "${name}" is not in the table`);
+  n++;
+};
+const M = read("main.ts"), S = read("one-shell.ts"), E = read("edit-menu.ts"), T = read("tray.ts");
+const heard = M.split(/(?=ipcMain\.(?:on|handle)\()/).slice(1);
+eq(heard.length, M.match(/ipcMain\.(on|handle)/g).length, "main.ts's messages were found");
+for (const h of heard) {
+  const channel = /^ipcMain\.\w+\(\s*"([^"]+)"/.exec(h)[1], body = h.slice(0, h.search(/\n  \}?\);|\n  \);|\);\n/) + 1);
+  if (!NO_GATE[channel]) gated(`the message ${channel}`, body);
+}
+const tray = /createTray\(\{([\s\S]*?)\n  \}\);/.exec(M)[1].split(/\n(?=    \w+:)/).slice(1);
+eq(tray.length, 7, "the tray's items were found");
+for (const t of tray) { const name = `tray ${t.trim().split(":")[0]}`; if (!NO_GATE[name]) gated(name, t); }
+for (const c of T.match(/click: .*/g)) { assert(/handlers!\.on|showAboutPanel/.test(c), `tray.ts acts by itself: ${c}`); n++; }
+const view = E.slice(E.indexOf("function oneWindowView"), E.indexOf("export function installApplicationMenu")), items = view.match(/\{ (?:label|role).*/g);
+eq(items.length > 10, true, "the View menu was found");
+for (const i of items) if (!/role: "togglefullscreen"/.test(i)) gated(`the menu's ${i}`, i);
+for (const c of E.slice(E.indexOf("export function attachContextMenu")).split("click: ").slice(1)) if (!/^\(\) => clipboard\.writeText/.test(c)) gated("the right-click menu", c.slice(0, 200));
+eq(/one\?\.command\(name, about\)/.test(M), true, "the app menu ends in the gate");
+
+// Inside the window: what a press does is reached from the table of deeds, or right after asking.
+const from = S.indexOf("  private readonly does:"), to = S.indexOf("\n  };", from), deeds = S.slice(from, to), rest = S.slice(0, from) + S.slice(to);
+const OWN = { // calls between the deeds themselves, and what is not a press
+  reloadCases: 1, reloadPhone: 1, step: 1, // Reload, Back and Forward on whichever has the keyboard
+  goBackFrom: 1, // a cover that crashed
+};
+for (const deed of new Set([...deeds.matchAll(/this\.(?!deps|setPanel|isWide|notice)(\w+)\(/g)].map((m) => m[1]))) {
+  const calls = rest.split("\n").filter((l) => l.includes(`this.${deed}(`) && !/this\.may\("/.test(l));
+  eq(calls.length, OWN[deed] || 0, `${deed} is called past the gate: ${calls.join(" | ")}`);
+  eq(new RegExp(`\\n  (?:async )?${deed}\\(`).test(S), false, `${deed} can be called from outside`);
+}
+for (const f of ["deps.dial(", "deps.retryPhone(", "openInChrome("]) eq(rest.split(f).length, 1, `${f} past the gate`);
+for (const [event, len] of [["will-navigate", 600], ["will-redirect", 250], ["will-prevent-unload", 250], ["app-command", 200], ['close"', 300]]) {
+  const all = S.split(event.endsWith('"') ? `.on("${event}` : `.on("${event}"`).slice(1);
+  eq(all.length > 0, true, event);
+  for (const b of all) if (!/^, \(e\) => \{\s+if \(isPhoneUrl/.test(b)) gated(event, b.slice(0, len));
+}
+for (const b of S.split("setWindowOpenHandler(").slice(1)) assert(/this\.(command|may|followFromPhone)\(/.test(b.slice(0, 700)), "a new window past the gate"), n++;
+// And no name in the table that nothing asks about: a gate taken out leaves one behind.
+const all = new Set([...asked(M), ...asked(rest), ...asked(E)]), bar = /BAR_BUTTONS = new Set\(\[(.*?)\]/.exec(S)[1];
+for (const name of Object.keys(COMMANDS)) eq(all.has(name) || bar.includes(`"${name}"`), true, `nothing asks the gate about "${name}"`);
+eq(M.split("offerInPanel(").length - 1, 2, "a Call goes through the gate: only the one that opened the app doesn't");
+
 console.log(`check-one-window: ${n} checks passed`);

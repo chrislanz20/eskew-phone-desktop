@@ -1,0 +1,77 @@
+// Everything a person can press in the one-window app, in one table.
+//
+// THE GATE: every one of them goes through OneShell.may(name), which looks here.
+// While all is covered ("Closing...", "Signing out...") what says "drop" does
+// nothing, then or later: they press it again. No menu, tray, button, shortcut or
+// link acts without asking; scripts/check-one-window.js reads the source for that,
+// and scripts/check-cover.js presses all of them under every cover.
+
+export const COMMANDS = {
+  // The app menu, its shortcuts, and the mouse's own Back and Forward.
+  back: "drop",
+  forward: "drop",
+  reload: "drop",
+  "force-reload": "drop",
+  zoom: "drop",
+  // The tray, and "Try again" on the "can't connect" pages.
+  "tray-reload": "drop",
+  retry: "drop",
+  // The bar at the top, and the phone's part of it.
+  "bar-back": "drop",
+  "bar-forward": "drop",
+  "bar-reload": "drop",
+  chrome: "drop",
+  "calls-to-file": "drop-page", // it clicks on the case page: not while that alone is covered either
+  // Links and buttons on the two sites, and Call links from any program.
+  "open-case": "drop",
+  "case-page": "drop", // a link to another case page
+  "case-link": "drop", // any other link on a case page
+  "phone-link": "drop", // a link on the phone page to another site
+  "new-window": "drop",
+  "leave-page": "drop", // the page's own "leave?", for a trip that was already on its way
+  "close-second": "drop", // its window is one of those being asked about
+  dial: "drop",
+  "sign-out": "drop",
+  // The right-click menu. Cut, Copy and Paste go where the keyboard is: the cover.
+  spelling: "drop",
+  "open-link": "drop",
+
+  // ---- Still work while all is covered ----
+  // The question's own buttons, and the cover's.
+  yes: "works",
+  no: "works",
+  "go-back": "works",
+  // They only move the phone panel, and somebody in a call may need it to hang up.
+  phone: "works",
+  close: "works",
+  wide: "works",
+  narrow: "works",
+  "phone-item": "works",
+  "open-phone": "works",
+} as const;
+
+export type Command = keyof typeof COMMANDS;
+
+/** What doesn't ask the gate, and why that is right. Nothing else may. */
+export const NO_GATE: Record<string, string> = {
+  // The window and the app itself. The newest one wins: okToEnd (one-shell.ts) asks again.
+  "tray onShow": "the window only",
+  "tray onHide": "the window only; so do its X, minimize and full screen",
+  "tray onQuit": "asks through okToEnd",
+  "tray onReset": "asks through okToEnd",
+  "tray onInstallUpdate": "asks through okToEnd",
+  "tray getWindow": "not pressed",
+  "eskew:quit": "asks through okToEnd",
+  "eskew:reset-reload": "asks through okToEnd",
+  // Answering and hanging up happen on the phone page; this is how it tells the app.
+  "eskew:incoming-call": "a call",
+  "eskew:call-ended": "a call",
+  "eskew:call-active": "a call",
+  // What the pages report. Nothing on a page moves for these.
+  "eskew:set-badge": "a number on the icon",
+  "eskew:person": "who is signed in",
+  "eskew:stay-signed-in": "the answer to Sign out, given on the phone page",
+  "shell:ready": "the bar has loaded",
+  "cases:going-to": "remembered for the page's own question",
+  "cases:no-phone-item": "a notice",
+};

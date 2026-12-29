@@ -15,11 +15,14 @@
 //      no second window, no link; and once the question is answered and the app stays, Cases comes
 //   C  a live call is never dropped by a page that loads again
 //   M  a page that crashed is mended once nothing is about to end, every window of them
+//   D  what a person presses while all is covered does nothing, then or later
 //   S  somebody who only ever says yes gets there
-// Seven days are written out: the orders the ninth, tenth and eleventh reviews found.
+// Ten days are written out: the orders the ninth to the twelfth reviews found. Then every
+// command in src/commands.ts is pressed under every cover there is.
 "use strict";
 const path = require("path"), Module = require("module"), { EventEmitter } = require("events");
 const arg = (n, d) => { const i = process.argv.indexOf("--" + n); return i > 0 ? process.argv[i + 1] : d; };
+const NO_TABLE = !require("fs").existsSync(path.join(path.resolve(arg("dist", path.join(__dirname, "..", "dist"))), "commands.js"));
 const DIST = path.resolve(arg("dist", path.join(__dirname, "..", "dist"))), DAYS = +arg("days", 4000), FIRST = +arg("seed", 1), STEPS = 45;
 
 // ---- a clock of our own ------------------------------------------------------
@@ -61,10 +64,14 @@ class Contents extends EventEmitter {
   send(channel, ...a) {
     if (this.gone || this.crashed) return;
     if (channel === "shell:state") return day.sees(a[0]);
+    if (channel === "cases:calls-to-file") return this.whenAwake(() => (!day.shell.may || day.shell.may("calls-to-file")) && this.clicked()); // cases-preload.ts
     if (channel !== "typing:look") return;
     const nav = this.nav;
     setTimeout(() => this.whenAwake(() => nav === this.nav && !this.gone && this.ipc.emit(a[0], {}, this.answer(a.length < 2 || a[1]))), day.r() * 40);
   }
+  /** The app itself pressed something on this page. */
+  clicked() { this.clicks = (this.clicks || 0) + 1; if (day.covered(this)) day.failed = new Broken("D", `Calls to file clicked on ${day.name(this)} under its cover`); }
+  replaceMisspelling() { this.clicked(); }
   /** `page`: its own warning is asked too. Only that one knows a switch, and it says yes for a live call. */
   answer(page) { const own = page && this.warns(); return this.words.some((w) => !w.press) || own ? `${this.nav} ${this.times}${own ? ` ${this.presses}` : ""}` : ""; }
   warns() { return (this.guard && this.words.length > 0) || (this === day.phone && !!day.call); }
@@ -130,16 +137,16 @@ class Window extends EventEmitter {
 const nothing = { setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {}, setPreloads() {}, webRequest: { onBeforeRequest() {} }, on() {} };
 const electron = {
   app: { getVersion: () => "1", getPath: () => "/", isPackaged: false, on() {}, getName: () => "x", setPath() {} }, BrowserWindow: Window, WebContentsView: View, Notification: class { static isSupported() { return false; } },
-  nativeTheme: { shouldUseHighContrastColors: true }, systemPreferences: { getAnimationSettings: () => ({ shouldRenderRichAnimation: false }) }, session: { fromPartition: () => nothing }, shell: { openExternal: () => Promise.resolve() }, Menu: {}, clipboard: {}, dialog: {}, ipcMain: new EventEmitter(),
+  nativeTheme: { shouldUseHighContrastColors: true }, systemPreferences: { getAnimationSettings: () => ({ shouldRenderRichAnimation: false }) }, session: { fromPartition: () => nothing }, shell: { openExternal: () => { day.outside = (day.outside || 0) + 1; return Promise.resolve(); } }, Menu: {}, clipboard: {}, dialog: {}, ipcMain: new EventEmitter(),
 };
 const load = Module._load;
-Module._load = (name, ...a) => (name === "electron" ? electron : /[/\\]?logger$/.test(name) ? { log: { info() {}, warn() {}, error() {} } } : /chrome$/.test(name) ? { openInChrome() {} } : load(name, ...a));
+Module._load = (name, ...a) => (name === "electron" ? electron : /[/\\]?logger$/.test(name) ? { log: { info() {}, warn() {}, error() {} } } : /chrome$/.test(name) ? { openInChrome() { day.outside = (day.outside || 0) + 1; } } : load(name, ...a));
 const { OneShell } = require(path.join(DIST, "one-shell.js"));
 
 // ---- a day ---------------------------------------------------------------------
 class Broken extends Error { constructor(rule, why) { super(`${rule}: ${why}`); this.rule = rule; } }
 const random = (s) => () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-const seen = { ended: 0, replaced: 0, typed: 0, switched: 0, askedForWhileCovered: 0, keysOnACover: 0, asked: 0, askedTwice: 0, callStoppedIt: 0, wentBack: 0, yesInARow: 0 };
+const seen = { ended: 0, replaced: 0, typed: 0, switched: 0, askedForWhileCovered: 0, keysOnACover: 0, asked: 0, askedTwice: 0, callStoppedIt: 0, wentBack: 0, yesInARow: 0, pressedUnderACover: 0 };
 const CASES = "https://eskew-os.vercel.app", PHONE = "https://eskewphone.info";
 
 class Day {
@@ -149,7 +156,7 @@ class Day {
   async open(off) {
     this.win = focusedWindow = new Window({});
     this.shell = new OneShell(this.win, {
-      isCallActive: () => this.call !== null, callNow: () => (this.call ? this.call.moves : null), closing: () => this.approved, dial() {}, showWindow() {}, installUpdate: () => this.end("Restart now"),
+      isCallActive: () => this.call !== null, retryPhone: () => { this.phone.reload(); }, callNow: () => (this.call ? this.call.moves : null), closing: () => this.approved, dial: () => { this.dials = (this.dials || 0) + 1; }, showWindow() {}, installUpdate: () => this.end("Restart now"),
       stay: () => { this.approved = false; this.leaving = null; },
       used: () => { if (this.approved && !this.goingDown) { this.approved = false; this.leaving = null; } },
       askInBox: (text) => new Promise((r) => { this.box = r; this.asks(text, "box"); }),
@@ -248,6 +255,21 @@ class Day {
   }
   forget() { this.pages().filter((p) => !this.covered(p)).forEach((p) => p.words.forEach((w) => w.shown.clear())); if (this.call) this.call.told = false; }
 
+  /** `old`: how it was pressed before there was a gate (07d02be). */
+  cmd(name, about, old) { if (this.shell.command) this.shell.command(name, about); else old(); }
+  trayReload() { this.cmd("tray-reload", null, () => this.phone.reload()); }
+  /** All that a press could have moved, on any page and off them. Where the keyboard is may change: a cover has it. */
+  moved() {
+    return JSON.stringify([this.dials, this.outside, this.shell.panel, this.win.contentView.children.length, this.children.length, this.notice?.n,
+      ...[this.phone, this.cases, ...this.children.map((w) => w.webContents)].map((p) => p && [p.url, p.nav, p.trip ? 1 : 0, p.clicks, p.zoomLevel, !!p.gone, [...(p.waiting || [])].length])]);
+  }
+  /** Pressed while the app says all is covered: nothing moves, and what is being asked goes on. */
+  pressedUnder(what, how) {
+    if (!this.shell.locked) return how();
+    const was = this.moved(), g = this.shell.going; how(); seen.pressedUnderACover++;
+    if (this.moved() !== was || this.shell.going !== g) this.failed = new Broken("D", `${what} pressed while all is covered: ${was} -> ${this.moved()}${this.shell.going !== g ? ", and what was being asked is off" : ""}`);
+  }
+
   // ---- ending the app, as main.ts does it
   end(yes, last) {
     this.pressedYes = false;
@@ -287,9 +309,11 @@ class Day {
       quit: () => this.end("Close anyway", () => new Promise((r) => setTimeout(r, this.one([0, 700, 3000])))),
       restart: () => this.end("Restart now"), reset: () => this.end("Reset now", () => new Promise((r) => setTimeout(r, 400))),
       signOut: () => { const go = this.shell.okToSignOut(); void go.then((ok) => { if (!ok || this.over) return; try { this.pages().slice(1).forEach((p) => this.lost(p, p.words)); } catch { return; } this.shell.showCases("hide"); this.pages().slice(1).forEach((p) => (p.words = [])); this.shell.signOutOver(); if (this.wantsCases !== false) this.shell.showCases("show"); }); },
-      reload: () => { focusedWindow = this.win; this.shell.press("reload"); },
-      reloadHere: () => this.shell.reloadActive(this.r() < 0.5),
-      openCase: () => void this.shell.openCase(`${CASES}/case-${++this.word}`),
+      reload: () => { focusedWindow = this.win; this.pressedUnder("the bar's Reload", () => this.shell.press("reload")); },
+      trayReload: () => this.pressedUnder("the tray's Reload", () => this.trayReload()),
+      callsToFile: () => this.pressedUnder("Calls to file", () => this.shell.press("calls-to-file")),
+      reloadHere: () => { const fresh = this.r() < 0.5; this.pressedUnder("Reload", () => this.cmd(fresh ? "force-reload" : "reload", null, () => this.shell.reloadActive(fresh))); },
+      openCase: () => { const to = `${CASES}/case-${++this.word}`; this.pressedUnder("Open case", () => this.cmd("open-case", to, () => void this.shell.openCase(to))); },
       link: () => this.wants(() => { // pressed the moment before the cover came down
         const p = this.one([c, child?.webContents].filter(Boolean)); if (!p || p.hung || !p.url.startsWith("https:") || (this.covered(p) && !this.lock())) return;
         const to = `${CASES}/link-${++this.word}`; this.shell.goingTo(p, to); p.goes(to, false); }),
@@ -337,28 +361,73 @@ class Day {
   }
 }
 
-/** The three orders of the ninth review, the two of the tenth, the two of the eleventh. */
+/** The three orders of the ninth review, two each of the tenth, eleventh and twelfth. */
 const WRITTEN = {
   "Cases hangs while quitting, words typed on the phone meanwhile": async (d) => { d.r = () => 0.9; await d.open(); d.shell.setPanel("open"); d.cases.hung = true; d.end("Close anyway"); await pass(700); d.type(d.phone); d.type(d.phone); await pass(500); d.wake(d.cases); await pass(9000); },
-  "a second window reloads slowly, typing goes on before the new page is there": async (d) => { d.r = () => 0.9; await d.open(); d.second(); const w = d.children[0], p = w.webContents; p.guard = false; d.type(p); d.shell.reloadActive(false); await pass(200); d.press(true); await pass(300); d.type(p); d.type(p); await pass(14000); },
+  "a second window reloads slowly, typing goes on before the new page is there": async (d) => { d.r = () => 0.9; await d.open(); d.second(); const w = d.children[0], p = w.webContents; p.guard = false; d.type(p); d.cmd("reload", null, () => d.shell.reloadActive(false)); await pass(200); d.press(true); await pass(300); d.type(p); d.type(p); await pass(14000); },
   "a picture is still loading, words typed after the question": async (d) => { d.r = () => 0.3; await d.open(); d.phone.loading = d.phone.pictures = true; d.type(d.phone); d.end("Close anyway"); await pass(1700); d.type(d.phone); d.press(true); await pass(4000); if (!d.over && !d.asking()) throw new Broken("K", "nothing was asked"); },
   "a switch in the phone, nothing typed, then quit": async (d) => { d.r = () => 0.5; await d.open(); d.shell.setPanel("open"); d.flip(d.phone); d.end("Close anyway"); await pass(4000); if (!d.over && !d.asking()) throw new Broken("K", "nothing was asked"); },
   "Reset, Cases is turned on while the cache clears, a note is typed there": async (d) => { d.r = () => 0.5; await d.open(true); d.end("Reset now", () => new Promise((r) => setTimeout(r, 9000))); await pass(1000); d.wants(() => d.shell.showCases("show")); await pass(4000); if (d.cases) { d.type(d.cases); d.type(d.cases); } await pass(9000); },
   "Sign out asks, Reload on the phone, a call is answered, Sign out is cancelled": async (d) => {
     d.r = () => 0.5; await d.open(); d.shell.setPanel("open"); d.type(d.cases); d.cases.hung = true; void d.shell.okToSignOut(); await pass(300);
-    focusedWindow = d.win; d.phone.focus(); d.shell.reloadActive(false); await pass(100); d.rings(false); d.rings(true); await pass(3000); d.press(false); await pass(3000); d.press(true); await pass(9000); },
+    focusedWindow = d.win; d.phone.focus(); d.cmd("reload", null, () => d.shell.reloadActive(false)); await pass(100); d.rings(false); d.rings(true); await pass(3000); d.press(false); await pass(3000); d.press(true); await pass(9000); },
+  "Cases is slow, Sign out, then Reload from the tray": async (d) => {
+    d.r = () => 0.5; await d.open(); d.cases.hung = true; const out = d.shell.okToSignOut(); await pass(400);
+    d.pressedUnder("the tray's Reload", () => d.trayReload()); const nav = d.phone.nav; await pass(1000); d.check();
+    if (d.phone.nav !== nav || d.shell.going?.kind !== "out") throw new Broken("D", "the phone loaded again and nobody checks Cases any more");
+    d.wake(d.cases); await pass(3000); if ((await out) !== true) throw new Broken("D", "Sign out never got its answer"); },
+  "a second window is slow, Quit, then Calls to file on the phone bar": async (d) => {
+    d.r = () => 0.5; await d.open(); d.shell.setPanel("open"); d.second(); d.children[0].webContents.hung = true; d.type(d.phone); d.end("Close anyway"); await pass(400);
+    d.pressedUnder("Calls to file", () => d.shell.press("calls-to-file")); await pass(1000); d.check(); },
+  "Calls to file, Cases is too busy to hear it, then Quit": async (d) => {
+    d.r = () => 0.5; await d.open(); d.shell.setPanel("open"); d.cases.hung = true; d.shell.press("calls-to-file"); await pass(200); d.type(d.phone); d.end("Close anyway"); await pass(400);
+    d.wake(d.cases); await pass(3000); d.check(); if (d.cases.clicks) throw new Broken("D", "it was kept, and clicked under the cover"); },
   "two windows crash while the app is quitting, and it stays": async (d) => {
     d.r = () => 0.5; await d.open(); d.second(); d.second(); d.type(d.phone); d.cases.hung = true; d.end("Close anyway"); await pass(300);
     d.children.forEach((w) => w.webContents.dies(true)); await pass(3000); d.wake(d.cases); d.press(false); await pass(100); d.check(); await pass(9000); },
 };
+/** Every command in the table, under every cover. "works" must leave the question alone too. */
+const COVERS = {
+  "Sign out": async (d) => { d.cases.hung = true; void d.shell.okToSignOut(); await pass(400); },
+  "Quit": async (d) => { d.cases.hung = true; d.end("Close anyway"); await pass(400); },
+  "Quit, with Cases turned on meanwhile": async (d) => { d.shell.showCases("none"); d.cases = null; d.phone.hung = true; d.end("Close anyway"); await pass(400); d.shell.showCases("show"); },
+  "Quit, with a crashed page waiting for its repair": async (d) => { d.second(); d.cases.hung = true; d.end("Close anyway"); await pass(400); d.children[0].webContents.dies(true); await pass(10); },
+};
+const ABOUT = (d, name) => ({ zoom: 0.5, "open-case": CASES + "/other", "case-link": "https://example.com/", "phone-link": "https://example.com/", dial: { number: "3175550100" }, "go-back": d.coverOf(d.cases || d.phone), "phone-item": null })[name];
+async function table(run) {
+  let COMMANDS; try { ({ COMMANDS } = require(path.join(DIST, "commands.js"))); } catch { return console.log("BROKEN no table of commands"), 1; }
+  let bad = 0, n = 0;
+  for (const [under, cover] of Object.entries(COVERS)) for (const [name, how] of Object.entries(COMMANDS)) {
+    n++;
+    const ok = await run(`${name} under ${under}`, 1, async (d) => {
+      d.r = () => 0.5; await d.open(); d.shell.setPanel("open"); await cover(d); focusedWindow = d.win; d.phone.focus();
+      if (!d.shell.locked) throw new Broken("D", "nothing is covered: this proves nothing");
+      const g = d.shell.going, may = d.shell.may(name);
+      if (may !== (how === "works")) throw new Broken("D", `the gate says ${may}`);
+      if (how !== "works") {
+        d.pressedUnder(name, () => d.shell.command(name, ABOUT(d, name))); if (d.failed) throw d.failed;
+        const kept = [d.dials, d.outside, d.cases?.clicks, d.shell.panel].join(); // nor when the covers come off
+        const loads = []; for (const p of d.pages()) p.on("did-start-navigation", (e) => loads.push([p, e.url]));
+        d.wake(d.phone); d.cases && d.wake(d.cases); d.shell.stop(); await pass(4000);
+        if (kept !== [d.dials, d.outside, d.cases?.clicks, d.shell.panel].join() || loads.some(([p, u]) => p === d.phone || u.endsWith("/other") || (p === d.cases))) throw new Broken("D", `it came later: ${loads.map((l) => l[1])}`);
+      } else if (name !== "go-back") { d.shell.command(name, ABOUT(d, name)); if (d.shell.going !== g || !d.shell.locked) throw new Broken("D", "what was being asked is off"); }
+      else { d.shell.command(name, ABOUT(d, name)); if (d.shell.going) throw new Broken("D", "Go back did nothing"); }
+      d.over = true;
+    });
+    if (!ok) bad++;
+  }
+  console.log(`${bad ? "BROKEN" : "ok    "} every command under every cover: ${n} presses, ${bad} wrong`);
+  return bad;
+}
 (async () => {
   const broke = {};
   const run = async (name, seed, how) => { day = new Day(seed); focused = null; try { await how(day); day.check(); } catch (e) { const b = e instanceof Broken ? e : day.failed instanceof Broken ? day.failed : null; if (!b) throw e; (broke[b.rule] ??= []).push(`${name}: ${b.message}\n     ${day.trail.slice(-9).join(" > ")}`); return false; } finally { day.over = true; } return true; };
   process.on("unhandledRejection", (e) => { if (!(e instanceof Broken)) { console.error(e); process.exit(2); } });
   for (const [name, how] of Object.entries(WRITTEN)) console.log(`${(await run(name, 1, how)) ? "ok    " : "BROKEN"} ${name}`);
+  await table(run);
   for (let s = FIRST; s < FIRST + DAYS; s++) await run(`seed ${s}`, s, (d) => d.live());
-  const n = Object.values(broke).reduce((a, b) => a + b.length, 0);
+  const n = Object.values(broke).reduce((a, b) => a + b.length, 0) + (NO_TABLE ? 1 : 0);
   for (const [rule, list] of Object.entries(broke).sort()) console.log(`BROKEN ${rule}, ${list.length} days. First: ${list[0]}`);
-  console.log(`check-cover: 7 written days and ${DAYS} days of ${STEPS} steps, ${n} broken. ${JSON.stringify(seen)}`);
+  console.log(`check-cover: 10 written days and ${DAYS} days of ${STEPS} steps, ${n} broken. ${JSON.stringify(seen)}`);
   process.exit(n ? 1 : 0);
 })();

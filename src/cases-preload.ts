@@ -41,7 +41,8 @@ window.addEventListener("click", (e) => {
   ipcRenderer.send("cases:call-link", link.href);
 });
 
-ipcRenderer.on("cases:calls-to-file", () => {
+ipcRenderer.on("cases:calls-to-file", async () => {
+  if (!(await ipcRenderer.invoke("cases:may-file"))) return;
   const item = document.querySelector<HTMLAnchorElement>(PHONE_ITEM);
   if (!item) {
     ipcRenderer.send("cases:no-phone-item");
