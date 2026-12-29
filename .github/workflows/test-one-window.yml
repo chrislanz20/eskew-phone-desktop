@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 07d02be1c26a63259d578a49fe63698eca219b70
+          ref: 5d5aa180c9c762d1d590e54b49504bd3226510bb
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
@@ -41,15 +41,15 @@ jobs:
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - name: The new test on the new code
         shell: bash
-        run: node test/one-window/run.js --out shots/new --only "a switch counts, and nothing opens while it ends|what is pressed while all is covered is dropped"
+        run: node test/one-window/run.js --out shots/new --only "everything pressed under a cover goes through one gate|what is pressed while all is covered is dropped"
       - name: The rules that changed
         if: ${{ !cancelled() }}
         shell: bash
-        run: node test/one-window/prove-rules.js shots/rules 29,31
+        run: node test/one-window/prove-rules.js shots/rules 22,31,33,34
       - name: The new test on the code before it
         if: ${{ !cancelled() }}
         shell: bash
-        run: mkdir before && git archive ee9a785 src assets | tar -x -C before && cp -r before/src before/assets . && npm run build:ts && node test/one-window/run.js --out shots/before --only "what is pressed while all is covered is dropped"
+        run: mkdir before && git archive 07d02be src assets | tar -x -C before && cp -r before/src before/assets . && npm run build:ts && node test/one-window/run.js --out shots/before --only "everything pressed under a cover goes through one gate"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
