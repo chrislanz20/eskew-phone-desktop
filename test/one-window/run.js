@@ -523,8 +523,10 @@ const tests = {
     await a.in("cases", "note.value = ''");
     await a.click("cases", "#note"); await a.write("cases", "for ana to answer");
     press(); await asks();
-    await a.in("phone", "d.phonePerson('bo', null)"); await sleep(400);
-    ok("somebody else signs in while it asks: the question goes and nobody is signed out", (await a.bar()).words === null && (await a.in("phone", "said")) === null && (await a.in("phone", "location.pathname")) === "/calls");
+    // Signed out by mistake, the page is on its way out and answers nothing: that is a failure, not an accident.
+    await a.in("phone", "d.phonePerson('bo', null)").catch(() => {}); await sleep(400);
+    const phoneNow = await a.in("phone", "[window.said, location.pathname].join()").catch(() => "gone");
+    ok("somebody else signs in while it asks: the question goes and nobody is signed out", (await a.bar()).words === null && phoneNow === ",/calls", phoneNow);
     await a.in("phone", "signIn('ana')").catch(() => {});
     await until(async () => (await a.cases()).seen, 8000); await sleep(500);
   },
