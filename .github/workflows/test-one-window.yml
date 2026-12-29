@@ -38,19 +38,18 @@ jobs:
         shell: pwsh
         continue-on-error: true
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
-      - name: New code
-        shell: bash
-        run: node test/one-window/run.js --out shots/new --only "$TESTS"
-      - name: The two rules taken out
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: node test/one-window/prove-rules.js shots/rules 35,36
-      - name: The code before
-        if: ${{ !cancelled() }}
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: here
+      - name: Measure
         shell: bash
         run: |
-          git archive 9f22b157788ec41b515633374c2b088f46c28387 src assets | tar x
-          npm run build:ts && node test/one-window/run.js --out shots/before --only "$TESTS"
+          export PROBE="$GITHUB_WORKSPACE/here/probe"
+          node -e '
+            const fs = require("fs"), f = "test/one-window/run.js", t = fs.readFileSync(f, "utf8"), at = t.indexOf("for (const sig of [\"SIGINT\"");
+            fs.writeFileSync(f, t.slice(0, at) + fs.readFileSync(process.env.PROBE + "/keys.js", "utf8") + t.slice(at));'
+          node test/one-window/run.js --out shots --only probe-keys
       - uses: actions/upload-artifact@v4
         if: always()
         with:
