@@ -813,7 +813,8 @@ async function behindCases(name) {
   const caseBorn = await a.in("cases", "born");
   a.shut = async () => { const b = await a.bounds(); return b.views[1].x >= b.content[0]; };
   a.caseKept = async () => (await a.in("cases", "born")) === caseBorn && (await a.in("cases", "note.value")) === "half a note";
-  a.born = () => a.in("phone", "window.born || null").catch(() => null);
+  // Asked while the page is down, Electron never answers at all: a second is enough.
+  a.born = () => a.main(`Promise.race([page("https://eskewphone.info").mainFrame.executeJavaScript("window.born || null"), new Promise((r) => setTimeout(() => r(null), 1000))])`).catch(() => null);
   /** The phone page loads again and comes up empty; the site itself is fine from then on. */
   a.blank = async () => {
     state.phoneBlank = true;
@@ -869,7 +870,7 @@ tests["a crashed phone behind Cases"] = async function () {
   for (let i = 0; i < 4 && !a.gone; i++) {
     const was = await a.born();
     a.main(`page("https://eskewphone.info").forcefullyCrashRenderer()`).catch(() => {});
-    back.push(!!was && !!(await until(async () => { const b = await a.born(); return b && b !== was; }, 8000)));
+    back.push(!!was && !!(await until(async () => { if (a.gone) throw new Error("the app closed itself"); const b = await a.born(); return b && b !== was; }, 8000)));
     await sleep(LIVE_MENDS_IN);
   }
   // Each one is a first crash: the page was well again in between. Today's app loads it
