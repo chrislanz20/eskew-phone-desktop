@@ -946,7 +946,7 @@ for (const when of ["idle", "in a call", "with a question open", "while Sign out
       await a.in("bar", "window.before = 1");
       a.main(`page("file:").forcefullyCrashRenderer()`).catch(() => {});
       await sleep(300);
-      return until(async () => (await soon(a.in("bar", "!window.before && document.readyState === 'complete' && !!document.body.className"))), ms);
+      return until(async () => (await soon(a.in("bar", "!window.before && document.readyState === 'complete' && !!document.body.dataset.phone"))), ms);
     };
     const same = async () => (await a.born()) === born && (await a.caseKept());
     const heard = async () => { const s = await a.in("phone", "sound()"); return s.state === "running" && s.level > 0.5; };

@@ -59,7 +59,8 @@ window.ring = (toFront) => {
   $("answer").focus();
 };
 $("answer").onclick = () => { $("what").textContent = "On a call"; $("answer").style.display = "none"; $("end").textContent = "End"; $("live").textContent = "Mute   Hold   Transfer"; d && d.callEnded(); };
-$("end").onclick = () => { $("ring").style.display = "none"; removeEventListener("beforeunload", guard); clearInterval(beat); osc && osc.stop(); d && d.callEnded(); d && d.setCallActive(false); };
+// Like the real site: callEnded says the ringing stopped, never that an answered call is over.
+$("end").onclick = () => { const rang = $("answer").style.display === ""; $("ring").style.display = "none"; removeEventListener("beforeunload", guard); clearInterval(beat); osc && osc.stop(); rang && d && d.callEnded(); d && d.setCallActive(false); };
 </script>`;
 
 const CASES = (path, slowPicture) => `<!doctype html><html><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Cases</title>

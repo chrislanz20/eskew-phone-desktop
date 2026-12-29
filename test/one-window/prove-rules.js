@@ -40,7 +40,7 @@ let bad = 0;
 RULES.forEach(([rule, file, from, to, only, mustFail], i) => {
   const f = path.join(dist, file);
   const good = fs.readFileSync(f, "utf8");
-  if (good.split(from).length !== 2) throw new Error("not found once: " + from);
+  if ([...good.matchAll(new RegExp(from.source, "g"))].length !== 1) throw new Error("not found once: " + from);
   const dir = path.join(out, String(i + 1));
   try {
     fs.writeFileSync(f, good.replace(from, to));
