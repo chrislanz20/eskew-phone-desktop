@@ -92,8 +92,6 @@ export class OneShell {
   private buttonsColor = PAPER;
   /** The main case page's own; every second window has one of its own. */
   private leaving = new Leaving();
-  /** Views whose first page has arrived. */
-  private readonly hasPage = new WeakSet<WebContents>();
   /** The question asked for Sign out, and a count that ends one still being looked into. */
   private signOutAsk: Notice | null = null;
   private signOuts = 0;
@@ -220,7 +218,7 @@ export class OneShell {
     this.panel = next;
     if (next !== "closed" && opts.focus) {
       this.lastFocused = "phone";
-      if (this.hasPage.has(this.phone.webContents)) this.phone.webContents.focus();
+      this.phone.webContents.focus();
     }
     if (next === "closed" && this.lastFocused === "phone") {
       this.lastFocused = "cases";
@@ -258,20 +256,11 @@ export class OneShell {
     return this.panelNow() !== "closed";
   }
 
-  /** A view with no page in it yet is never given the keyboard: on Windows the
-      whole app now and then ended as it opened (5 of 120 starts, measured). */
-  private keyboardWhenReady(wc: WebContents): void {
-    wc.once("did-navigate", () => {
-      this.hasPage.add(wc);
-      this.focusLast();
-    });
-  }
-
   /** Put the keyboard back where the person had it. */
   private focusLast(): void {
     if (this.win.isDestroyed() || !this.win.isFocused()) return;
     const wc = this.active();
-    if (!wc.isDestroyed() && this.hasPage.has(wc) && !wc.isFocused()) wc.focus();
+    if (!wc.isDestroyed() && !wc.isFocused()) wc.focus();
   }
 
   /** The page the person is working in: menu items and shortcuts act on it. */
@@ -310,7 +299,6 @@ export class OneShell {
     watchTyping(wc);
     attachContextMenu(this.win, wc);
     wc.on("focus", () => (this.lastFocused = "phone"));
-    this.keyboardWhenReady(wc);
     wc.on("input-event", (_e, input) => {
       if (!this.casesShown && ["mouseDown", "rawKeyDown", "keyDown", "char", "touchStart"].includes(input.type)) this.phoneUsed = true;
     });
@@ -397,7 +385,6 @@ export class OneShell {
   private setUpCases(wc: WebContents): void {
     wc.on("focus", () => (this.lastFocused = "cases"));
     this.applyCaseRules(wc, this.win, this.leaving);
-    this.keyboardWhenReady(wc);
 
     wc.on("did-start-loading", () => this.setLoading(true));
     wc.on("did-stop-loading", () => {

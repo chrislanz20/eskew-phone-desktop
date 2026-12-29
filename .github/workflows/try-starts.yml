@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        which: [dump, session, early, quiet, stay, load, input, css]
+        which: [a, b, c, d]
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4

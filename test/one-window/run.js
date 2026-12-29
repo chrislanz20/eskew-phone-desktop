@@ -65,13 +65,14 @@ class App {
     this.ws.onclose = () => { for (const w of this.waits.values()) w({ result: { exceptionDetails: { text: "closed" } } }); this.waits.clear(); };
     // Nothing may leave the machine or open on it: record instead.
     await until(() => this.gone || /app start/.test(fromApp), 20000); // before that, Electron's own parts are not all there
-    if (process.env.QUIET) await sleep(3000);
     const ready = await until(() => this.gone ? "died" : this.main(`(() => {
       const from = (f) => process.getBuiltinModule("module").createRequire(f);
       const e = from(process.execPath)("electron"); globalThis.E = e; globalThis.req = from(e.app.getAppPath() + "/dist/main.js"); globalThis.out = globalThis.out || [];
       if (!e.shell.__s) { e.shell.openExternal = async (u) => { out.push(u); }; e.shell.showItemInFolder = (f) => { out.push("show:" + f); }; e.shell.__s = 1;
         const cpm = req("child_process"); cpm.spawn = (c, a) => { out.push("spawn:" + a[a.length - 1]); return { on() {}, unref() {} }; }; }
-      globalThis.pages = () => e.webContents.getAllWebContents().filter((w) => !w.isDestroyed());
+      // From the windows, never getAllWebContents(): this test can cut in while the app is in the
+      // middle of making a page, and Electron itself falls over when a half-made one is asked its address.
+      globalThis.pages = () => e.BrowserWindow.getAllWindows().flatMap((w) => [w.webContents, ...w.contentView.children.map((v) => v.webContents)]).filter((w) => w && !w.isDestroyed());
       globalThis.page = (o) => pages().filter((w) => w.getURL().startsWith(o)).sort((a, b) => a.id - b.id)[0];
       globalThis.main_ = () => e.BrowserWindow.getAllWindows().sort((a, b) => a.id - b.id).find((w) => w.getTitle() !== "Cases" );
       return e.app.isReady() && !!main_(); })()`), 20000);
@@ -665,12 +666,14 @@ const tests = {
     for (let i = 1; i <= STARTS; i++) {
       state.on = true;
       const t = Date.now();
+      const loads = state.casesLoads.length;
       let a, up = null, shown = null;
       try {
         a = await launch("starts", { saved: true });
         shown = (await until(() => a.main("main_().isVisible()"), 8000)) ? Date.now() - t : null;
         up = (await until(async () => { const c = await a.cases(); return c.seen; }, 10000)) ? Date.now() - t : null;
-        const more = up === null ? JSON.stringify({ ...(await a.cases()), file: a.saved(), who: await a.in("phone", "[who, on, !!localStorage.ended, location.pathname, document.visibilityState].join()") }) : "";
+        const back = up === null && (await until(async () => (await a.cases()).seen, 45000)) ? `, up after ${Date.now() - t} ms` : "";
+        const more = up === null ? back + JSON.stringify({ asked: state.casesLoads.length - loads, views: await a.main("main_().contentView.children.map((v) => [v.webContents.getURL(), v.webContents.isLoading()])"), ...(await a.cases()), file: a.saved(), who: await a.in("phone", "[who, on, !!localStorage.ended, location.pathname, document.visibilityState].join()") }) : "";
         if (shown === null || up === null) slow.push(`${i}: shown ${shown}, cases ${up} ${more}`);
         const code = await a.quit();
         if (code !== 0) slow.push(`${i}: quit ${code}`);
