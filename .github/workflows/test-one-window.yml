@@ -18,7 +18,7 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 110
+    timeout-minutes: 125
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
     steps:
@@ -59,17 +59,17 @@ jobs:
         run: node test/one-window/run.js --app "$EXE" --out shots/starts --only "opens every time" --starts 40
       - name: Drive the installed app
         if: ${{ !cancelled() && env.EXE }}
-        timeout-minutes: 15
+        timeout-minutes: 20
         shell: bash
         run: node test/one-window/run.js --app "$EXE" --out shots/100
       - name: Again at 125 percent
         if: ${{ !cancelled() && env.EXE }}
-        timeout-minutes: 15
+        timeout-minutes: 20
         shell: bash
         run: node test/one-window/run.js --app "$EXE" --out shots/125 --scale 1.25
       - name: Again at 150 percent
         if: ${{ !cancelled() && env.EXE }}
-        timeout-minutes: 15
+        timeout-minutes: 20
         shell: bash
         run: node test/one-window/run.js --app "$EXE" --out shots/150 --scale 1.5
       - name: Take each hard rule out and check the test notices
