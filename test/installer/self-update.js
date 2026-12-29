@@ -43,21 +43,24 @@ const running = () => { try { return MAC ? +cp.execSync(`pgrep -f '${exe}' | wc 
   let n = 0; const waits = new Map(); ws.onmessage = (m) => { const d = JSON.parse(m.data); waits.get(d.id)?.(d); waits.delete(d.id); }; ws.onclose = () => { for (const w of waits.values()) w({}); };
   const main = (expression) => new Promise((r) => { const id = ++n; setTimeout(() => { if (waits.delete(id)) { if (MAC) cp.spawnSync("screencapture", ["-x", path.join(logs, `no-answer-${Date.now()}.png`)], { timeout: 10000 }); r("ERROR no answer in 20 s"); } }, 20000).unref(); waits.set(id, (d) => r(d.result?.exceptionDetails ? "ERROR " + (d.result.exceptionDetails.exception?.description || d.result.exceptionDetails.text) : d.result?.result?.value)); ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } })); });
   const from = `process.getBuiltinModule("module").createRequire`;
-  const said = await until(async () => { const v = await main(`(() => { const e = ${from}(process.execPath)("electron"); if (!e.app.isReady()) return ""; globalThis.E = e; const r = globalThis.R = ${from}(e.app.getAppPath() + "/dist/main.js"); const u = globalThis.U = r("electron-updater").autoUpdater; globalThis.done = ""; u.on("update-downloaded", (i) => { done = i.version; }); u.on("error", (x) => { globalThis.err = String(x && x.stack); });
+  const said = await until(async () => { const v = await main(`(() => { const e = ${from}(process.execPath)("electron"); if (!e.app.isReady()) return ""; globalThis.E = e; const r = globalThis.R = ${from}(e.app.getAppPath() + "/dist/main.js"); const u = globalThis.U = r("electron-updater").autoUpdater; globalThis.done = ""; ${MAC ? `globalThis.boxes = []; e.dialog.showMessageBox = (...a) => new Promise((ok) => { boxes.push(a[a.length - 1].message); globalThis.answerBox = ok; }); e.autoUpdater.on("update-downloaded", () => { globalThis.native = "ready"; }); e.autoUpdater.on("error", (x) => { globalThis.native = "error " + (x && x.message); });` : ""} u.on("update-downloaded", (i) => { done = i.version; }); u.on("error", (x) => { globalThis.err = String(x && x.stack); });
     globalThis.feedWas = process.getBuiltinModule("fs").readFileSync(process.getBuiltinModule("path").join(process.resourcesPath, "app-update.yml"), "utf8"); u.setFeedURL({ provider: "generic", url: ${JSON.stringify(url)} }); return "app " + e.app.getVersion(); })()`); return /^app /.test(v) ? v : (globalThis.last = v, ""); }, 20000);
   const got = said && (await until(async () => { const v = await main("done"); return /^ERROR/.test(v) ? "" : v; }, 90000)); // its own first look comes 10 s after it opens
+  // Mac: the app's own "ready to install" box stops everything until somebody presses it. Later = Mac's own updater gets its time, then quit.
+  const box = MAC && got ? await until(() => main("boxes.join()"), 5000) : "";
+  const native = MAC && got && way === "quit" ? await until(() => main("globalThis.native || ''"), 90000) : "";
   const err = await main("globalThis.err || ''"), feedWas = await main("globalThis.feedWas");
   const t0 = Date.now();
-  if (got) main(way === "quit" ? "E.app.quit()" : `R("./updater.js").installDownloadedUpdate()`).catch(() => {});
+  if (got) main(way === "quit" ? (MAC ? "answerBox({ response: 1 }); E.app.quit()" : "E.app.quit()") : MAC ? "answerBox({ response: 0 }); 1" : `R("./updater.js").installDownloadedUpdate()`).catch(() => {});
   await sleep(1500); ws.close();
   const now = got && (await until(() => { const v = installed(); return v === version && v; }, 90000));
   const secs = Math.round((Date.now() - t0) / 1000);
   await sleep(way === "quit" ? 3000 : 8000);
-  const row = { way, was, said, got, now: installed(), secs, oldAppGone: gone, runningAfter: running(), err, asked, feedWas, last: globalThis.last };
+  const row = { way, was, said, got, now: installed(), secs, oldAppGone: gone, runningAfter: running(), err, box, native, asked, feedWas, last: globalThis.last };
   row.good = got === version && row.now === version && gone && (way === "quit" ? row.runningAfter === 0 : row.runningAfter > 0);
   fs.mkdirSync(logs, { recursive: true });
   const all = path.join(logs, "self-update.json"), rows = fs.existsSync(all) ? JSON.parse(fs.readFileSync(all)) : []; rows.push(row);
   fs.writeFileSync(all, JSON.stringify(rows, null, 1)); if (!row.good) fs.writeFileSync(path.join(logs, `app-${rows.length}.txt`), text);
-  console.log(`self-update ${way} ${row.good ? "ok " : "BAD"} ${was} -> ${row.now} in ${secs}s, running after: ${row.runningAfter} ${err}\n  ${asked.join("\n  ")}`);
+  console.log(`self-update ${way} ${row.good ? "ok " : "BAD"} ${was} -> ${row.now} in ${secs}s, running after: ${row.runningAfter} ${err}${MAC ? ` box: ${box}; Mac's updater: ${native}` : ""}\n  ${asked.join("\n  ")}`);
   if (!gone) app.kill(); server.close(); process.exit(0);
 })().catch((e) => { console.log("self-update BAD, could not run:", e.message); fs.mkdirSync(logs, { recursive: true }); fs.appendFileSync(path.join(logs, "self-update-errors.txt"), e.stack + "\n"); process.exit(0); });

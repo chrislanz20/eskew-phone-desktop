@@ -80,6 +80,7 @@ jobs:
             node --experimental-websocket test-code/test/installer/self-update.js "/Applications/Eskew Phone.app/Contents/MacOS/Eskew Phone" feed $way 1.0.99 installer-logs
             codesign --verify --deep --strict "/Applications/Eskew Phone.app"; echo "  signature after: $?"
           done; done
+          node -e 'const r=JSON.parse(require("fs").readFileSync("installer-logs/self-update.json"));const g=r.filter((x)=>x.good).length;console.log(`self-update: ${g} of ${r.length} good`);process.exit(g===6&&r.length===6?0:1)'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
