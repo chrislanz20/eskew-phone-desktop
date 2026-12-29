@@ -22,11 +22,11 @@ import {
 import { log } from "./logger";
 import { handleIncomingCall } from "./incoming-call";
 import { OneShell, WINDOW_BUTTONS } from "./one-shell";
-import { mayReloadPhone, maySwap } from "./one-window";
-import { CallWaiting, caseView, isPerson, NOBODY, ownerAtStart, ownerHears, ownerWiped, personLeft, type Owner } from "./case-rules";
-import { clearCaseLogin, readOwner, saveOwner } from "./one-switch";
+import { mayReloadPhone } from "./one-window";
+import { CallWaiting, caseView, isPerson, NOBODY, ownerAtStart, ownerGone, ownerHears, ownerWiped, personLeft, type Owner } from "./case-rules";
+import { clearCaseLogin, readOwner, sameOnDisk, saveOwner } from "./one-switch";
 import { attachContextMenu, installApplicationMenu, type OneWindowMenu } from "./edit-menu";
-import { hasUnsavedTyping, sawTyping } from "./page-watch";
+import { sawTyping } from "./page-watch";
 import {
   DIAL_SCHEME,
   dialLinkFromArgv,
@@ -80,13 +80,15 @@ let mainWindow: BrowserWindow | null = null;
 let isQuitting = false;
 
 // Cases and phone in one window (Dec 2026), for a person whose switch is on.
-// null = the switch is off, and every line below behaves as it always has: the
-// window's own page IS the phone site. With it on, the phone site is a view
-// inside the window, and phonePage() is how the rest of this file finds it.
+// Which window this start opens is settled once, before it opens; the switch never
+// rebuilds it, so the phone page is never lost to it. null = today's app, and every
+// line below behaves as it always has: the window's own page IS the phone site.
+// Otherwise the phone site is a view inside the window, and phonePage() is how the
+// rest of this file finds it.
 let one: OneShell | null = null;
 let closeApproved = false;
 let askingToClose = false;
-let swapping = false;
+let oneWindow = false;
 let owner: Owner = NOBODY; // whose cases this computer may show (case-rules.ts)
 
 function phonePage(win: BrowserWindow): Electron.WebContents {
@@ -387,7 +389,7 @@ function handleDialLink(raw: string, source: string): void {
 }
 
 function openDial(req: DialRequest): void {
-  if (owner.win && (!mainWindow || mainWindow.isDestroyed())) mainWindow = createMainWindow();
+  if (oneWindow && (!mainWindow || mainWindow.isDestroyed())) mainWindow = createMainWindow();
   if (one && mainWindow && !mainWindow.isDestroyed()) {
     offerInPanel(req);
     return;
@@ -527,11 +529,8 @@ if (!SINGLE_INSTANCE) {
   });
 }
 
-function createMainWindow(
-  initialUrl: string = APP_URL,
-  show: "normally" | "quietly" | "hidden" = "normally"
-): BrowserWindow {
-  const casesOn = owner.win;
+function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
+  const casesOn = oneWindow;
   const win = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -567,10 +566,10 @@ function createMainWindow(
   });
 
   one = casesOn
-    ? new OneShell(win, { isCallActive, dial: openDial, showWindow, installUpdate: () => void applyUpdate() })
+    ? new OneShell(win, { isCallActive, closing: () => closeApproved, dial: openDial, showWindow, installUpdate: () => void applyUpdate() })
     : null;
   one?.showCases(caseView(owner));
-  installApplicationMenu(app.getName(), one ? oneWindowMenu(one) : undefined);
+  if (one) installApplicationMenu(app.getName(), oneWindowMenu(one));
   const page = phonePage(win);
 
   // Auto-grant mic / notifications / media for eskewphone.info — Twilio Voice
@@ -618,9 +617,7 @@ function createMainWindow(
   loadAppUrl(win, initialUrl);
 
   win.once("ready-to-show", () => {
-    if (show === "hidden") return;
-    if (show === "quietly") win.showInactive();
-    else win.show();
+    win.show();
   });
 
   // Inject a CSS rule that makes the app's top bar draggable. The web app
@@ -994,17 +991,17 @@ async function reloadPhoneWhenFree(): Promise<void> {
 /** Every change of person or switch goes through here. The screen follows first. */
 function setOwner(next: Owner): void {
   if (next !== owner) {
+    const kept = sameOnDisk(owner, next);
     owner = next;
     one?.showCases(caseView(owner));
-    if (!saveOwner(owner) && owner.out) {
-      // The next start would not know they signed out: end it now instead.
-      log.error("[main] the sign-out could not be saved — clearing the case login now");
-      owner = ownerAtStart(owner);
+    if (!kept && !saveOwner(owner) && owner.who !== null) {
+      // The next start would not know whose login this is: end it now instead.
+      log.error("[main] whose cases these are could not be saved — clearing the case login now");
+      owner = ownerGone(owner);
       one?.showCases("none");
     }
   }
   if (owner.wipe) void wipeCaseLogin();
-  watchForSwap();
 }
 
 let wiping: Promise<void> | null = null;
@@ -1023,52 +1020,6 @@ function wipeCaseLogin(): Promise<void> {
   return wiping;
 }
 
-// The switch changed. The window has to be rebuilt, which loads the phone page
-// again, so it waits until nothing can be interrupted: no call, nothing typed,
-// and nobody using the window. It is also picked up at the next start.
-let swapTimer: NodeJS.Timeout | null = null;
-function watchForSwap(): void {
-  const wanted = (): boolean => owner.win !== (one !== null);
-  if (swapTimer || !wanted()) return;
-  swapTimer = setInterval(async () => {
-    const win = mainWindow;
-    if (!wanted() || !win || win.isDestroyed()) {
-      if (swapTimer) clearInterval(swapTimer);
-      swapTimer = null;
-      return;
-    }
-    if (swapping || isQuitting || waitingCall.waiting || owner.wipe) return;
-    const typed = one ? await one.unsaved() : await hasUnsavedTyping(win.webContents, true);
-    const free = maySwap({
-      callActive: isCallActive(),
-      typed,
-      focused: win.isFocused(),
-      idleSeconds: powerMonitor.getSystemIdleTime(),
-    });
-    if (free && wanted() && win === mainWindow && !win.isDestroyed()) rebuildWindow(win);
-  }, 5000);
-}
-
-function rebuildWindow(old: BrowserWindow): void {
-  swapping = true;
-  log.info(`[main] one-window switch is now ${owner.win ? "on" : "off"} — rebuilding the window`);
-  const bounds = old.getNormalBounds();
-  const state = { visible: old.isVisible(), max: old.isMaximized(), min: old.isMinimized() };
-  clearHealthCheck();
-  clearLoadHangTimer();
-  // The old phone page is gone before the new one loads: never two ringers.
-  one?.dispose();
-  one = null;
-  old.destroy();
-  const win = createMainWindow(APP_URL, state.visible && !state.min ? "quietly" : "hidden");
-  mainWindow = win;
-  win.setBounds(bounds);
-  if (state.max) win.maximize();
-  if (state.min) win.minimize();
-  updateTrayMenu(win);
-  swapping = false;
-}
-
 app.whenReady().then(() => {
   // First line of every session — pins version/platform/render-path so the
   // log file reads standalone when pulled off a staffer's machine.
@@ -1079,7 +1030,7 @@ app.whenReady().then(() => {
   // Pin the standard edit roles (and therefore the Ctrl/Cmd+V accelerators)
   // rather than trusting Electron's default menu to be there. The menu bar
   // stays hidden via `autoHideMenuBar`, so nothing changes visually.
-  // (createMainWindow installs it.)
+  installApplicationMenu(app.getName());
 
   // If the previous session ended uncleanly (a crash or a black-screen
   // recovery relaunch), wipe the GPU/shader caches now — before any window
@@ -1158,7 +1109,8 @@ app.whenReady().then(() => {
   if (pendingOpen) log.info("[main] launched by an open link");
   pendingOpen = false;
   setOwner(ownerAtStart(readOwner()));
-  mainWindow = createMainWindow(firstDial && !owner.win ? dialPageUrl(APP_URL, firstDial) : APP_URL);
+  oneWindow = owner.win;
+  mainWindow = createMainWindow(firstDial && !oneWindow ? dialPageUrl(APP_URL, firstDial) : APP_URL);
   if (firstDial && one) offerInPanel(firstDial);
   createTray({
     onShow: showWindow,
@@ -1320,7 +1272,13 @@ app.whenReady().then(() => {
   });
   ipcMain.handle("eskew:before-sign-out", async (event) => {
     if (!one || !fromPhone(event)) return true;
-    return one.okToSignOut(() => event.sender.send("eskew:sign-out-asking"));
+    // "Heard you", before anything that can take time: from here the page waits for
+    // the person, however long they or a slow case page take.
+    event.sender.send("eskew:sign-out-heard");
+    return one.okToSignOut();
+  });
+  ipcMain.on("eskew:stay-signed-in", (event) => {
+    if (fromPhone(event)) one?.signOutOver();
   });
   ipcMain.on("shell:ready", (e) => {
     if (one && e.sender === one.win.webContents) one.ready();
@@ -1409,7 +1367,7 @@ app.on("before-quit", (event) => {
         if (!ok) return;
         if (owner.out) {
           // Signed out: their pages and their case login do not outlive the app.
-          setOwner(ownerAtStart(owner));
+          setOwner(ownerGone(owner));
           await Promise.race([wiping, new Promise((r) => setTimeout(r, 3000))]);
         }
         closeApproved = true;
@@ -1437,7 +1395,6 @@ app.on("before-quit", (event) => {
 // We never call app.quit() here, which keeps the Electron event loop running
 // (Electron only exits when the last window closes AND no quit was requested).
 app.on("window-all-closed", () => {
-  if (swapping) return; // the window is being rebuilt, not closed
   if (process.platform !== "darwin") {
     app.quit();
   }

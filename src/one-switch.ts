@@ -30,7 +30,7 @@ export function saveOwner(o: Owner): boolean {
   try {
     if (o.who === null && !o.wipe && !o.win) fs.rmSync(file(), { force: true });
     else {
-      fs.writeFileSync(file() + ".new", JSON.stringify(o));
+      fs.writeFileSync(file() + ".new", JSON.stringify({ who: o.who, out: o.out, wipe: o.wipe, win: o.win }));
       fs.renameSync(file() + ".new", file());
     }
     return true;
@@ -48,4 +48,9 @@ export async function clearCaseLogin(): Promise<void> {
   await ses.clearStorageData();
   await ses.clearCache();
   await ses.clearAuthCache();
+}
+
+/** What is only known since this start (live, off) is not worth a write. */
+export function sameOnDisk(a: Owner, b: Owner): boolean {
+  return a.who === b.who && a.out === b.out && a.wipe === b.wipe && a.win === b.win;
 }

@@ -4,46 +4,62 @@
 
 // ---- 1. The case side belongs to one person --------------------------------
 
-/** Kept on this computer between starts (one-switch.ts). */
+/** The first four are kept on this computer between starts (one-switch.ts). */
 export interface Owner {
-  /** Whose cases, and whose case login, this computer holds. null = nobody's. */
+  /** Whose case login this computer holds. null = nobody's. */
   readonly who: string | null;
   /** They pressed Sign out: their pages stay in memory, out of sight. */
   readonly out: boolean;
   /** The case login here must be cleared before cases are shown to anyone. */
   readonly wipe: boolean;
-  /** Which window the last clear answer asked for: one window, or today's app. */
+  /** The last clear answer. It decides which window the NEXT start opens. */
   readonly win: boolean;
+  /** Never kept: since THIS start, the phone site has said `who` is signed in and
+      has it on. Without that there are no cases, whatever the file says. */
+  readonly live: boolean;
+  /** Never kept: whose switch went off since this start. On again = next start. */
+  readonly off: readonly string[];
 }
 
-export const NOBODY: Owner = { who: null, out: false, wipe: false, win: false };
+export const NOBODY: Owner = { who: null, out: false, wipe: false, win: false, live: false, off: [] };
 
 /** What the file held. Anything odd = nobody, today's app, and a cleared login. */
 export function parseOwner(raw: unknown): Owner {
   const o = raw as Partial<Owner> | null;
   if (typeof o !== "object" || o === null) return NOBODY;
   if ((o.who !== null && !isPerson(o.who)) || [o.out, o.wipe, o.win].some((v) => typeof v !== "boolean")) return { ...NOBODY, wipe: true };
-  return { who: o.who as string | null, out: !!o.out, wipe: !!o.wipe, win: !!o.win };
+  return { ...NOBODY, who: o.who as string | null, out: !!o.out, wipe: !!o.wipe, win: !!o.win };
 }
 
 export function isPerson(v: unknown): v is string {
   return typeof v === "string" && v.length > 0 && v.length <= 200;
 }
 
+/** Nobody's cases here any more, and the login goes. */
+export function ownerGone(s: Owner): Owner {
+  return { ...s, who: null, out: false, wipe: true, live: false };
+}
+
 /** The app starts. Somebody who signed out before it closed is gone for good. */
 export function ownerAtStart(s: Owner): Owner {
-  return s.out || s.wipe ? { who: null, out: false, wipe: true, win: s.win } : s;
+  return s.out || s.wipe ? ownerGone(s) : s;
 }
 
 /** The phone site says who is signed in (null: they pressed Sign out), and their
-    switch: on, off, or null for "not known yet". */
+    switch: on, off, or null for "not known yet". Only a real "on" brings cases up;
+    "not known yet" changes nothing for the same person and ends the last one's. */
 export function ownerHears(s: Owner, person: string | null, cases: boolean | null): Owner {
-  if (person === null) return s.who === null || s.out ? s : { ...s, out: true };
+  if (person === null) return s.who === null || s.out ? s : { ...s, out: true, live: false };
   const win = cases ?? s.win;
-  if (person === s.who) return s.out || win !== s.win ? { ...s, out: false, win } : s;
+  const off = cases === false && !s.off.includes(person) ? [...s.off, person] : s.off;
+  const live = cases === true && !off.includes(person);
+  if (person === s.who) {
+    if (cases === null || (!s.out && live === s.live && win === s.win && off === s.off)) return s;
+    return { ...s, out: false, win, live, off };
+  }
   const who = cases === true ? person : null;
   const wipe = s.wipe || s.who !== null || who !== null;
-  return who === s.who && wipe === s.wipe && win === s.win ? s : { who, out: false, wipe, win };
+  return who === s.who && wipe === s.wipe && win === s.win && off === s.off ? s : { who, out: false, wipe, win, live, off };
 }
 
 /** The case login on this computer is cleared. */
@@ -54,12 +70,13 @@ export function ownerWiped(s: Owner): Owner {
 /** "show": on screen. "hide": kept, out of sight. "none": no case page may exist. */
 export function caseView(s: Owner): "show" | "hide" | "none" {
   if (s.who === null || s.wipe) return "none";
-  return s.out ? "hide" : "show";
+  if (s.out) return "hide";
+  return s.live ? "show" : "none";
 }
 
 /** Is this somebody other than the person who was here? (their waiting Call goes) */
 export function personLeft(s: Owner, person: string | null): boolean {
-  return person === null || (s.who !== null && s.who !== person);
+  return person === null || (s.live && s.who !== person);
 }
 
 // ---- 2. A Call press waits for the phone -----------------------------------
@@ -135,4 +152,38 @@ export function whenSlow(s: CasePage, empty: boolean): "message" | "stop" | "not
 /** Somebody types on the page that is about to be replaced: keep it. */
 export function whenTyping(s: CasePage): "stop" | "nothing" {
   return s.up && s.opening ? "stop" : "nothing";
+}
+
+// ---- 4. Leaving a page with typing on it -----------------------------------
+
+/** One for EACH case window. A yes given for one window is never a yes for another. */
+export class Leaving {
+  private yes = false;
+  private next: (() => void) | null = null;
+
+  /** The app or the person decided: this window's page may go. */
+  allow(): void {
+    this.yes = true;
+  }
+  /** Another page is up, or this one stays: the next leaving is asked again. */
+  reset(): void {
+    this.yes = false;
+    this.next = null;
+  }
+  /** Where this window's page is going, to finish the trip after a yes. */
+  going(trip: () => void): void {
+    this.next = trip;
+  }
+  /** The window itself is being closed: there is no trip to finish. */
+  closing(): void {
+    this.next = null;
+  }
+  get mayGo(): boolean {
+    return this.yes;
+  }
+  take(): (() => void) | null {
+    const n = this.next;
+    this.next = null;
+    return n;
+  }
 }

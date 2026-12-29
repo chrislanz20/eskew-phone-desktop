@@ -18,7 +18,13 @@ for (const odd of [{ on: true }, { who: 5, out: false, wipe: false, win: true },
   eq([s.who, s.win, s.wipe, o.caseView(s)], [null, false, true, "none"], "an odd file: nobody's, and the login is cleared");
 }
 eq(o.ownerHears(o.NOBODY, "a", null), o.NOBODY, "somebody without the switch: nothing is written or cleared");
-eq(o.ownerHears(o.NOBODY, "a", false), o.NOBODY);
+const never = o.ownerHears(o.NOBODY, "a", false);
+eq([never.who, never.wipe, never.win, o.caseView(never)], [null, false, false, "none"], "switch off from the start: nothing kept, nothing cleared");
+// A saved name is never enough: only the phone's own yes, since this start.
+const saved = o.ownerAtStart(o.parseOwner({ who: "a", out: false, wipe: false, win: true, live: true }));
+eq([o.caseView(saved), o.caseView(o.ownerHears(saved, "a", null)), o.caseView(o.ownerHears(saved, "a", true))], ["none", "none", "show"]);
+const offNow = o.ownerHears(o.ownerHears(saved, "a", true), "a", false);
+eq([o.caseView(offNow), o.caseView(o.ownerHears(offNow, "a", true)), o.ownerHears(offNow, "a", true).win], ["none", "none", true], "off at once; on again at the next start");
 // A page that is on the screen stays; the message only when nothing came up.
 const up = o.arrived();
 eq([o.whenSlow(o.opened(o.NO_PAGE), true), o.whenSlow(o.opened(up), false), o.whenSlow(up, false), o.whenSlow(up, true)], ["message", "stop", "nothing", "message"]);
@@ -63,9 +69,6 @@ eq(r.routeFromPhone(`${cases}/matters/1`).to, "cases");
 const tf = [true, false];
 for (const callActive of tf) for (const typed of tf) {
   eq(r.mayReloadPhone({ callActive, typed }), !callActive && !typed);
-  for (const focused of tf) for (const idleSeconds of [0, 59, 60]) {
-    eq(r.maySwap({ callActive, typed, focused, idleSeconds }), !callActive && !typed && (!focused || idleSeconds >= 60));
-  }
   // RULE 4: closing asks when anything would be lost, and only then.
   eq(r.leaveQuestion({ callActive, typed }) === null, !callActive && !typed);
 }

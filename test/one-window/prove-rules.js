@@ -16,6 +16,10 @@ const RULES = [
   ["6 cases belong to one person", "case-rules.js", /if \(person === s\.who\)/, "if (s.who !== null)", "one person's cases are never another's", "somebody else, and their switch can't be read: no case page is left"],
   ["7 a Call never loads the phone", "main.js", /void waitingCall\.press\(req\);/, "loadAppUrl(mainWindow, (0, dial_link_1.dialPageUrl)(APP_URL, req));", "a Call waits for the phone", "phone still loading: Call opens the panel and loads nothing"],
   ["8 a page with typing stays", "case-rules.js", /if \(!s\.up\)/, "if (true)", "a slow picture changes nothing", "27 seconds later it is the same page with the same words"],
+  ["9 nobody before the phone says who", "case-rules.js", /return s\.live \? "show" : "none";/, 'return "show";', "nobody's cases before the phone says who", "yesterday's person on file, nobody confirmed: no case page, and none asked for"],
+  ["10 off is off at once", "case-rules.js", /if \(cases === null \|\| /, "if (cases !== true || ", "the switch, on and off", "off: Cases is gone at once, the phone has the window"],
+  ["11 each window has its own warning", "one-shell.js", /const its = new case_rules_1\.Leaving\(\);/, "const its = this.leaving;", "a second case window keeps its own warning", "closed while the first one reloads: it asks"],
+  ["12 heard before anything slow", "main.js", /event\.sender\.send\("eskew:sign-out-heard"\);/, "", "the first person to answer for typing is the person", "the app says it heard Sign out at once, however slow the case page is"],
 ];
 let bad = 0;
 RULES.forEach(([rule, file, from, to, only, mustFail], i) => {

@@ -480,6 +480,64 @@ const tests = {
     await sleep(500);
   },
 
+  async "the first person to answer for typing is the person"() {
+    const a = this.a;
+    await a.front();
+    await a.in("cases", "note.value = ''");
+    await a.click("cases", "#note"); await a.write("cases", "not yet saved");
+    const press = (stuck = false) => a.in("phone", `window.said = null; signOut(${stuck}).then((s) => { window.said = s; })`).catch(() => {});
+    const asks = () => until(async () => /isn't saved/.test((await a.bar()).words || ""), 6000);
+    press(); await asks();
+    await a.in("phone", "decide(false)"); await sleep(300);
+    ok("Stay signed in on the phone page: the bar stops asking, nothing is lost", (await a.bar()).words === null && (await a.in("phone", "said")) === "kept" && (await a.in("cases", "note.value")) === "not yet saved");
+    // A case page too busy to say whether anything is typed on it.
+    await a.in("cases", "setTimeout(() => { const t = Date.now(); while (Date.now() - t < 6000); }, 50); 1"); await sleep(200);
+    press(); await sleep(500);
+    ok("the app says it heard Sign out at once, however slow the case page is", (await a.in("phone", "asked")) === true && (await a.in("phone", "said")) === null);
+    ok("and then asks", await asks());
+    await sleep(5000);
+    ok("a question nobody answers stays, still signed in", /isn't saved/.test((await a.bar()).words || "") && (await a.in("phone", "said")) === null && (await a.cases()).seen);
+    await a.shot("19-both-ask");
+    await a.in("phone", "decide(true)").catch(() => {});
+    ok("Sign out anyway on the phone page: Cases is out of sight and the bar is clear", await until(async () => { const c = await a.cases(); return !c.seen && c.phoneFills && (await a.bar()).words === null; }, 4000));
+    await until(async () => (await a.in("phone", "location.pathname")) === "/login"); await sleep(400);
+    await a.in("phone", "signIn('ana')").catch(() => {});
+    ok("the words are there when they come back", await until(async () => (await a.cases()).seen && (await a.in("cases", "note.value")) === "not yet saved"));
+    await a.in("cases", "note.value = ''"); await sleep(500);
+    press(true); // the sign-in service never answers: the phone page comes up again, still signed in
+    await sleep(1500);
+    a.main(`page("https://eskewphone.info").reload()`).catch(() => {}); await sleep(2500);
+    ok("a sign-out the service never finished: Cases stays off, reload or not", (await a.in("phone", "location.pathname")) === "/calls" && !(await a.cases()).seen && (await a.cases()).phoneFills);
+    await a.in("phone", "signIn('ana')").catch(() => {});
+    ok("until they sign in again", await until(async () => (await a.cases()).seen, 8000));
+    await sleep(500);
+  },
+
+  async "a second case window keeps its own warning"() {
+    const a = this.a;
+    const count = () => a.main("E.BrowserWindow.getAllWindows().length");
+    const other = `E.BrowserWindow.getAllWindows().find((w) => w !== main_())`;
+    await a.in("cases", "note.value = ''");
+    await a.click("cases", "#second");
+    await until(async () => (await count()) === 2 && (await a.main(`${other}.webContents.mainFrame.executeJavaScript("document.readyState")`)) === "complete"); await sleep(300);
+    const at = await a.main(`${other}.webContents.mainFrame.executeJavaScript("(() => { const r = note.getBoundingClientRect(); return { x: Math.round(r.x + 40), y: Math.round(r.y + 20) }; })()")`);
+    await a.main(`(() => { const w = ${other}.webContents; w.focus(); for (const type of ["mouseDown", "mouseUp"]) w.sendInputEvent({ type, x: ${at.x}, y: ${at.y}, button: "left", clickCount: 1 }); })()`); await sleep(200);
+    for (const c of "second words") await a.main(`${other}.webContents.sendInputEvent({ type: "char", keyCode: "${c}" })`);
+    const words = () => a.main(`${other}.webContents.mainFrame.executeJavaScript("note.value")`);
+    ok("the second window has its own words", (await words()) === "second words", await words());
+    state.casesSlow = true;
+    await a.click("bar", '[data-id="reload"]'); await sleep(400); // the first window may go; that is no yes for this one
+    await a.main(`${other}.close()`);
+    ok("closed while the first one reloads: it asks", await until(async () => /second Cases window/.test((await a.bar()).words || ""), 4000) && (await count()) === 2 && (await words()) === "second words");
+    await a.click("bar", "#no"); await sleep(300);
+    ok("Keep it keeps it", (await count()) === 2 && (await words()) === "second words");
+    state.casesSlow = false;
+    await a.click("bar", '[data-id="reload"]'); await sleep(1500);
+    await a.main(`${other}.close()`); await until(async () => (await a.bar()).words);
+    await a.click("bar", "#yes");
+    ok("Close it closes it", await until(async () => (await count()) === 1, 4000));
+  },
+
   async "a Call waits for the phone"() {
     const a = this.a;
     await a.click("bar", '[data-id="close"]').catch(() => {}); await sleep(300);
@@ -576,19 +634,48 @@ const tests = {
     await a.click("cases", "#note"); await a.type("still typing");
     await a.in("phone", "eskewDesktop.phonePerson('ana', 'false'); eskewDesktop.phonePerson(7, false); eskewDesktop.phonePerson('', false)"); await sleep(200);
     ok("only a real person with a real true or false counts", a.saved().win === true && a.saved().who === "ana");
+    // Off in the middle of a call: the cases go, and the call never notices.
+    await a.in("phone", "ring(true)"); await a.click("phone", "#answer");
+    const born = await a.in("phone", "born"), heard = await a.in("phone", "sound()");
     await a.in("phone", "eskewDesktop.phonePerson('ana', false)");
+    ok("off: Cases is gone at once, the phone has the window", await until(async () => { const c = await a.cases(); return c.there === 0 && c.phoneFills; }, 2000));
     await a.main("main_().minimize()"); await sleep(7000);
-    ok("off waits while something is typed", (await a.in("cases", "note.value")) === "still typing");
-    await a.main("main_().restore()"); await a.in("cases", "note.value = ''"); await a.main("main_().minimize()");
-    ok("then the app is today's app again", await until(() => a.main(`pages().length === 1 && main_().webContents.getURL().startsWith("https://eskewphone.info")`), 15000));
-    ok("and it did not quit", !a.gone);
-    await sleep(1500); // the new phone page has said its own "off" first
+    const later = await a.in("phone", "sound()");
+    ok("off: the phone page is never loaded again, and the call goes on", (await a.in("phone", "born")) === born && later.state === "running" && later.t - heard.t > 6 && later.level > 0.5, `${(later.t - heard.t).toFixed(1)}s of sound`);
+    await a.main("main_().restore()"); await a.in("phone", "document.getElementById('end').click()"); await sleep(300);
+    await a.shot("20-switched-off-now");
+    await a.in("phone", "eskewDesktop.phonePerson('ana', true)"); await sleep(6500);
+    ok("on again: nothing moves until the app is opened again", (await a.cases()).there === 0 && (await a.in("phone", "born")) === born && a.saved().win === true, JSON.stringify(a.saved()));
     state.on = true;
-    await a.in("phone", "eskewDesktop.phonePerson('ana', true)");
-    ok("on again, without a new version", await until(async () => (await a.main("main_().contentView.children.length")) === 2 && (await a.in("cases", "!!born")), 15000));
-    ok("still one phone page", (await a.main(`pages().filter((w) => w.getURL().startsWith("https://eskewphone.info")).length`)) === 1);
-    await a.main("main_().restore()"); await sleep(400);
     ok("quits without a question when nothing would be lost", (await a.quit()) === 0);
+    await a.start();
+    ok("opened again: Cases is there", await until(async () => (await a.cases()).seen, 15000));
+    await a.quit();
+  },
+
+  async "nobody's cases before the phone says who"() {
+    state.on = null; // the phone sign-in ran out while the app was closed: the page names nobody
+    const loads = state.casesLoads.length;
+    const a = await launch("stale", { saved: true });
+    await until(async () => (await a.in("phone", "document.readyState")) === "complete"); await sleep(3000);
+    ok("yesterday's person on file, nobody confirmed: no case page, and none asked for", (await a.cases()).there === 0 && (await a.cases()).phoneFills && state.casesLoads.length === loads);
+    await a.shot("21-nobody-confirmed");
+    await a.in("phone", "eskewDesktop.phonePerson('ana', null)"); await sleep(600);
+    ok("their name alone is not enough", (await a.cases()).there === 0);
+    const born = await a.in("phone", "born");
+    await a.in("phone", "eskewDesktop.phonePerson('ana', true)");
+    ok("their name and their switch are", await until(async () => (await a.cases()).seen) && (await a.in("phone", "born")) === born);
+    await a.quit();
+    const plain = await launch("plain-on");
+    await until(async () => (await plain.in("phone", "document.readyState")) === "complete"); await sleep(500);
+    const first = await plain.in("phone", "born");
+    await plain.in("phone", "eskewDesktop.phonePerson('ana', true)"); await sleep(6500);
+    ok("switched on in today's app: nothing changes while it is open", (await plain.main("pages().length === 1 && main_().contentView.children.length === 0")) && (await plain.in("phone", "born")) === first);
+    ok("and it still quits without a question", (await plain.quit()) === 0);
+    state.on = true;
+    await plain.start();
+    ok("the next time it opens, Cases is there", await until(async () => (await plain.cases()).seen, 15000));
+    await plain.quit();
   },
 };
 
@@ -607,6 +694,9 @@ tests["a Call link starts the app"] = async function () {
   ok("signed out, then quit: the case login does not outlive the app", (await on.quit()) === 0 && on.saved().who === null && on.saved().out === false, JSON.stringify(on.saved()));
   const logins = state.caseLogins;
   await on.start();
+  await until(async () => (await on.in("phone", "document.readyState")) === "complete"); await sleep(1500);
+  ok("nobody's cases after that, even though the app opens again", (await on.cases()).there === 0);
+  await on.in("phone", "signIn('ana')").catch(() => {});
   await until(async () => (await on.cases()).seen, 15000);
   ok("the next start asks for a new sign-in to Cases", state.caseLogins === logins + 1, `${logins} then ${state.caseLogins}`);
   await on.quit();

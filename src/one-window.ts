@@ -136,12 +136,6 @@ export function mayReloadPhone(f: { callActive: boolean; typed: boolean }): bool
   return !f.callActive && !f.typed;
 }
 
-/** May the window be rebuilt because the person's switch changed? The phone page
-    loads again when it is, so: no call, nothing typed, and nobody looking. */
-export function maySwap(f: { callActive: boolean; typed: boolean; focused: boolean; idleSeconds: number }): boolean {
-  return mayReloadPhone(f) && (!f.focused || f.idleSeconds >= 60);
-}
-
 /** The words of the question asked before the app closes. null = nothing to ask. */
 export function leaveQuestion(f: { callActive: boolean; typed: boolean }): string | null {
   if (f.callActive && f.typed) return "You're on a call, and something you typed isn't saved.";

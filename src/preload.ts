@@ -23,15 +23,19 @@ contextBridge.exposeInMainWorld("eskewDesktop", {
   // Who is signed in to the phone, and their "cases and phone in one window"
   // switch: true, false, or null for "not known yet". Sent the moment somebody is
   // signed in, before their switch is read, so one person's cases never stay up
-  // for the next. person null = Sign out was pressed. See case-rules.ts.
+  // for the next. Cases show only after a true sent since the app started. person null = Sign out was pressed. See case-rules.ts.
   phonePerson: (person: string | null, cases: boolean | null) => ipcRenderer.send("eskew:person", person, cases),
-  // Asked before Sign out does anything. false = "Keep it open". `asking` is
-  // called when a question is on the screen, so the page knows to wait for it.
-  beforeSignOut: (asking: () => void): Promise<boolean> => {
-    const onAsking = (): void => asking();
-    ipcRenderer.once("eskew:sign-out-asking", onAsking);
-    return ipcRenderer.invoke("eskew:before-sign-out").finally(() => ipcRenderer.off("eskew:sign-out-asking", onAsking));
+  // Asked before Sign out does anything. true = go ahead, false = "Keep it open",
+  // null = the question left the bar unanswered (the page still has its own).
+  // `heard` is called at once, before the case pages are looked at: from then on
+  // the page waits for the person, never for a clock.
+  beforeSignOut: (heard: () => void): Promise<boolean | null> => {
+    const onHeard = (): void => heard();
+    ipcRenderer.once("eskew:sign-out-heard", onHeard);
+    return ipcRenderer.invoke("eskew:before-sign-out").finally(() => ipcRenderer.off("eskew:sign-out-heard", onHeard));
   },
+  // They answered "Stay signed in" on the page itself: the bar stops asking.
+  staySignedIn: () => ipcRenderer.send("eskew:stay-signed-in"),
   retryConnect: () => ipcRenderer.send("eskew:retry-connect"),
   resetReload: () => ipcRenderer.send("eskew:reset-reload"),
   quit: () => ipcRenderer.send("eskew:quit"),

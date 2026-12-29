@@ -32,9 +32,17 @@ const d = window.eskewDesktop;
 const $ = (i) => document.getElementById(i);
 // Who is signed in, said before their switch is read; a failed read says nothing more.
 const who = ${JSON.stringify(who)}, on = ${JSON.stringify(on)};
-if (on !== null && location.pathname !== "/login" && d && d.phonePerson) { d.phonePerson(who, null); if (!${JSON.stringify(!!readFails)}) setTimeout(() => d.phonePerson(who, on), 150); }
-window.signOut = async () => { const go = await d.beforeSignOut(() => { window.asked = true; }); if (!go) return "kept"; d.phonePerson(null, null); location.href = "/login"; return "out"; };
-window.signIn = async (name) => { await fetch("/sign-in?who=" + name); d.phonePerson(name, null); location.href = "/calls"; };
+// Signed out of, with the sign-in still there: the real page names nobody (lib/desktop-cases.ts).
+if (on !== null && !localStorage.ended && location.pathname !== "/login" && d && d.phonePerson) { d.phonePerson(who, null); if (!${JSON.stringify(!!readFails)}) setTimeout(() => d.phonePerson(who, on), 150); }
+// window.decide(true or false) is the page's own "Sign out anyway" and "Stay signed in".
+window.signOut = async (stuck) => {
+  window.asked = false;
+  const page = new Promise((r) => { window.decide = (go) => { if (!go) d.staySignedIn(); r(go); }; });
+  const go = await Promise.race([d.beforeSignOut(() => { window.asked = true; }).then((v) => (v === null ? page : v)), page]);
+  if (!go) return "kept";
+  localStorage.ended = "1"; d.phonePerson(null, null); location.href = stuck ? "/calls" : "/login"; return "out";
+};
+window.signIn = async (name) => { delete localStorage.ended; await fetch("/sign-in?who=" + name); d.phonePerson(name, null); location.href = "/calls"; };
 if (location.pathname !== "/login") {
   window.__eskewDialReady = true;
   addEventListener("eskew:dial", (e) => { dials.push(e.detail); $("who").textContent = "Call " + (e.detail.name || "") + " " + e.detail.number + "?"; $("confirm").style.display = "flex"; });

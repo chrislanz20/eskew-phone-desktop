@@ -23,7 +23,7 @@ import {
 import * as fs from "fs";
 import * as path from "path";
 import { openInChrome } from "./chrome";
-import { arrived, NO_PAGE, opened, settled, whenSlow, whenTyping, type CasePage } from "./case-rules";
+import { arrived, Leaving, NO_PAGE, opened, settled, whenSlow, whenTyping, type CasePage } from "./case-rules";
 import { type DialRequest } from "./dial-link";
 import { attachContextMenu } from "./edit-menu";
 import { log } from "./logger";
@@ -58,13 +58,15 @@ export type PhoneStatus = "ok" | "ringing" | "call" | "signin" | "offline";
 
 export interface ShellDeps {
   isCallActive(): boolean;
+  /** The app is closing for good, and the person has already been asked. */
+  closing(): boolean;
   /** Offer a number through the phone site's own confirm. */
   dial(req: DialRequest): void;
   showWindow(): void;
   installUpdate(): void;
 }
 
-type Notice = { text: string; yes?: string; no?: string; tone: "ask" | "info"; done: (yes: boolean) => void };
+type Notice = { text: string; yes?: string; no?: string; tone: "ask" | "info"; done: (yes: boolean | null) => void };
 
 export class OneShell {
   readonly phone: WebContentsView;
@@ -88,10 +90,13 @@ export class OneShell {
   private infoTimer: NodeJS.Timeout | null = null;
   private updateReady = false;
   private buttonsColor = PAPER;
-  /** The person said "leave" to the question; the next unload may go ahead. */
-  private mayLeave = false;
-  /** Where the page was going when it was stopped, to finish the trip on "leave". */
-  private pending: (() => void) | null = null;
+  /** The main case page's own; every second window has one of its own. */
+  private leaving = new Leaving();
+  /** The question asked for Sign out, and a count that ends one still being looked into. */
+  private signOutAsk: Notice | null = null;
+  private signOuts = 0;
+  /** Somebody has used the phone page while it had the window to itself. */
+  private phoneUsed = false;
   /** The last plain link pressed on the case page. */
   private clicked = { url: "", at: 0 };
   private lastOpened = { url: "", at: 0 };
@@ -135,12 +140,14 @@ export class OneShell {
     this.cases?.setVisible(shown);
     for (const w of this.caseWindows) if (!w.isDestroyed()) shown ? w.showInactive() : w.hide();
     if (shown) {
-      // They have just signed in on the phone: it stays on screen beside the case.
-      if (this.phoneArrived) this.panel = "open";
+      // Somebody is in the middle of something on the phone: it stays on screen.
+      if (this.phoneUsed) this.panel = "open";
+      if (this.panel === "closed") this.lastFocused = "cases";
+      this.phoneUsed = false;
     } else {
       this.lastFocused = "phone";
       // A question or a file name from a case is not for the next person.
-      this.answer(false);
+      this.answer(null);
       this.info = null;
     }
     this.place();
@@ -154,7 +161,7 @@ export class OneShell {
     configureCasesSession(session.fromPartition(CASES_PARTITION), this);
     this.casesUrl = CASES_ORIGIN;
     this.crashes = 0;
-    this.lastFocused = this.phoneArrived ? "phone" : "cases";
+    this.leaving = new Leaving();
     this.setUpCases(this.cases.webContents);
     this.loadCases(this.casesUrl);
   }
@@ -166,7 +173,6 @@ export class OneShell {
     this.stopLoadTimer();
     this.cases = null;
     this.page = NO_PAGE;
-    this.pending = null;
     this.clicked = this.lastOpened = { url: "", at: 0 };
     this.casesLoading = false;
     v.setVisible(false);
@@ -243,7 +249,7 @@ export class OneShell {
   }
 
   isWide(): boolean {
-    return this.panelNow() === "wide";
+    return this.panel === "wide";
   }
 
   isPhoneOnScreen(): boolean {
@@ -293,6 +299,9 @@ export class OneShell {
     watchTyping(wc);
     attachContextMenu(this.win, wc);
     wc.on("focus", () => (this.lastFocused = "phone"));
+    wc.on("input-event", (_e, input) => {
+      if (!this.casesShown && ["mouseDown", "rawKeyDown", "keyDown", "char", "touchStart"].includes(input.type)) this.phoneUsed = true;
+    });
     wc.setWindowOpenHandler(({ url }) => {
       this.followFromPhone(url);
       return { action: "deny" };
@@ -307,7 +316,10 @@ export class OneShell {
     wc.on("did-fail-load", (_e, code, _desc, _url, main) => {
       if (main && code !== -3) this.phoneArrived = false;
     });
-    wc.on("did-navigate", (_e, url) => (this.phoneArrived = isPhoneUrl(url)));
+    wc.on("did-navigate", (_e, url) => {
+      this.phoneArrived = isPhoneUrl(url);
+      this.signOutOver(); // the page that asked is gone
+    });
     // The bar is the handle that moves the window. A page's own drag areas would
     // swallow clicks, and its top bar no longer needs room for the Mac's buttons.
     wc.on("did-finish-load", () => {
@@ -372,7 +384,7 @@ export class OneShell {
 
   private setUpCases(wc: WebContents): void {
     wc.on("focus", () => (this.lastFocused = "cases"));
-    this.applyCaseRules(wc, this.win);
+    this.applyCaseRules(wc, this.win, this.leaving);
 
     wc.on("did-start-loading", () => this.setLoading(true));
     wc.on("did-stop-loading", () => {
@@ -392,7 +404,7 @@ export class OneShell {
     });
     wc.on("did-fail-load", (_e, code, desc, url, main) => {
       if (wc !== this.cases?.webContents) return;
-      if (main) this.mayLeave = false;
+      if (main) this.leaving.reset();
       if (code === -3 || !main || this.showingMessage || !isCasesUrl(url)) return;
       log.error(`[one] cases did-fail-load ${code} ${desc}`);
       this.casesUrl = url;
@@ -419,7 +431,7 @@ export class OneShell {
   }
 
   /** The rules every case page gets, in the main window or a second one. */
-  private applyCaseRules(wc: WebContents, owner: BrowserWindow): void {
+  private applyCaseRules(wc: WebContents, owner: BrowserWindow, leaving: Leaving): void {
     watchTyping(wc);
     attachContextMenu(owner, wc);
     wc.setUserAgent(`${wc.getUserAgent()} EskewPhoneDesktop/${app.getVersion()}`);
@@ -457,7 +469,7 @@ export class OneShell {
       if (isCasesUrl(e.url)) {
         startedAt = e.url;
         const next = e.url;
-        this.pending = () => this.loadCases(next);
+        leaving.going(() => (owner === this.win ? this.loadCases(next) : void wc.loadURL(next).catch(() => undefined)));
         return;
       }
       e.preventDefault();
@@ -472,30 +484,38 @@ export class OneShell {
     // The page would lose something typed. Electron refuses the move without a
     // word; ask instead, without a box that could sit on top of a ringing call.
     wc.on("will-prevent-unload", (e) => {
-      if (this.mayLeave) {
+      if (leaving.mayGo || this.deps.closing()) {
         e.preventDefault();
         return;
       }
+      const trip = leaving.take();
       if (wc !== this.cases?.webContents) {
-        void this.askInBar("The second Cases window has typing that isn't saved.", "Close it", "Keep it").then((yes) => {
-          if (yes && !owner.isDestroyed()) owner.destroy();
+        const words = "The second Cases window has typing that isn't saved.";
+        void this.askInBar(words, trip ? "Leave it" : "Close it", "Keep it").then((yes) => {
+          if (!yes || owner.isDestroyed()) return;
+          if (!trip) return owner.destroy();
+          leaving.allow();
+          trip();
         });
         return;
       }
       const asked = Date.now();
-      const pending = this.pending;
       void this.askInBar("Leave this page? Typing here isn't saved.", "Leave", "Stay").then((yes) => {
         if (!yes || wc.isDestroyed()) return;
-        this.mayLeave = true;
-        if (pending) pending();
+        leaving.allow();
+        if (trip) trip();
         else this.loadCases(Math.abs(asked - this.clicked.at) < 2000 ? this.clicked.url : this.casesUrl);
       });
     });
 
     wc.on("did-create-window", (child) => {
+      const its = new Leaving();
       this.caseWindows.add(child);
+      child.on("close", () => its.closing());
+      child.webContents.on("did-navigate", () => its.reset());
+      child.webContents.on("did-fail-load", (_ev, _code, _desc, _url, main) => main && its.reset());
       child.on("closed", () => this.caseWindows.delete(child));
-      this.applyCaseRules(child.webContents, child);
+      this.applyCaseRules(child.webContents, child, its);
     });
   }
 
@@ -524,8 +544,7 @@ export class OneShell {
   }
 
   private sawCaseUrl(url: string): void {
-    this.mayLeave = false;
-    this.pending = null;
+    this.leaving.reset();
     if (isCasesUrl(url)) {
       this.casesUrl = url;
       this.showingMessage = false;
@@ -538,7 +557,7 @@ export class OneShell {
     if (!wc) return;
     this.showingMessage = false;
     this.page = opened(this.page);
-    this.mayLeave = true;
+    this.leaving.allow();
     this.stopLoadTimer();
     this.loadTimer = setTimeout(() => {
       this.loadTimer = null;
@@ -570,7 +589,7 @@ export class OneShell {
   private stayOnPage(why: string): void {
     this.stopLoadTimer();
     this.page = settled(this.page);
-    this.mayLeave = false;
+    this.leaving.reset();
     this.cases?.webContents.stop();
     this.tell(why);
   }
@@ -584,7 +603,7 @@ export class OneShell {
     if (!this.cases || this.page.up) return;
     this.stopLoadTimer();
     this.showingMessage = true;
-    this.mayLeave = true;
+    this.leaving.allow();
     this.cases.webContents.loadFile(CASES_MESSAGE, { search: why }).catch(() => log.error("[one] cases message did not load"));
     this.push();
   }
@@ -597,14 +616,14 @@ export class OneShell {
   back(): void {
     const h = this.casesShown ? this.cases?.webContents.navigationHistory : null;
     if (!h?.canGoBack()) return;
-    this.pending = () => h.goBack();
+    this.leaving.going(() => h.goBack());
     h.goBack();
   }
 
   forward(): void {
     const h = this.casesShown ? this.cases?.webContents.navigationHistory : null;
     if (!h?.canGoForward()) return;
-    this.pending = () => h.goForward();
+    this.leaving.going(() => h.goForward());
     h.goForward();
   }
 
@@ -630,7 +649,7 @@ export class OneShell {
 
   private async okToLeaveCase(text: string, yes: string): Promise<boolean> {
     if (!this.cases || !(await hasUnsavedTyping(this.cases.webContents, true))) return true;
-    return this.askInBar(text, yes, "Stay");
+    return (await this.askInBar(text, yes, "Stay")) === true;
   }
 
   // ---- Closing, updating, switching off -------------------------------------
@@ -644,12 +663,23 @@ export class OneShell {
     return (await Promise.all(pages.map((wc) => hasUnsavedTyping(wc, true)))).some(Boolean);
   }
 
-  /** Before Sign out. true = go ahead. Asks only about typing in Cases. */
-  async okToSignOut(asking: () => void): Promise<boolean> {
+  /** Before Sign out. true = go ahead. Asks only about typing in Cases. null = the
+      question left the bar with no answer: the phone page is still asking it. */
+  async okToSignOut(): Promise<boolean | null> {
+    this.signOutOver();
+    const mine = this.signOuts;
     if (!this.casesShown || !(await this.caseTyped()) || !this.casesShown) return true;
+    if (mine !== this.signOuts) return null;
     const answer = this.askInBar(leaveQuestion({ callActive: false, typed: true })!, "Sign out anyway", "Keep it open");
-    asking();
-    return answer;
+    this.signOutAsk = this.ask;
+    return (await answer) ?? (this.casesShown ? null : true); // no cases any more: nothing to lose
+  }
+
+  /** The phone page has its answer, or is gone: nobody waits for one from the bar. */
+  signOutOver(): void {
+    this.signOuts++;
+    if (this.ask && this.ask === this.signOutAsk) this.answer(null);
+    this.signOutAsk = null;
   }
 
   async unsaved(): Promise<boolean> {
@@ -661,14 +691,15 @@ export class OneShell {
     // Pages kept for somebody who signed out are not this person's to answer for.
     const typed = this.casesShown ? await this.unsaved() : await this.phoneTyped();
     const q = leaveQuestion({ callActive: this.deps.isCallActive(), typed });
-    return q === null || this.askInBar(q, yes, "Keep it open");
+    return q === null || (await this.askInBar(q, yes, "Keep it open")) === true;
   }
 
   // ---- The bar --------------------------------------------------------------
 
-  /** A question in the bar. Nothing is covered or locked while it waits. */
-  askInBar(text: string, yes: string, no: string): Promise<boolean> {
-    this.ask?.done(false);
+  /** A question in the bar. Nothing is covered or locked while it waits. null = it
+      was taken away unanswered (another question, or the cases went). */
+  askInBar(text: string, yes: string, no: string): Promise<boolean | null> {
+    this.ask?.done(null);
     this.deps.showWindow();
     return new Promise((resolve) => {
       this.ask = { text, yes, no, tone: "ask", done: resolve };
@@ -676,7 +707,7 @@ export class OneShell {
     });
   }
 
-  private answer(yes: boolean): void {
+  private answer(yes: boolean | null): void {
     const a = this.ask;
     this.ask = null;
     this.push();
@@ -685,7 +716,7 @@ export class OneShell {
 
   tell(text: string, yes?: string, onYes?: () => void, forMs = 9000): void {
     if (this.infoTimer) clearTimeout(this.infoTimer);
-    this.info = { text, yes, tone: "info", done: (y) => y && onYes?.() };
+    this.info = { text, yes, tone: "info", done: (y) => void (y && onYes?.()) };
     this.infoTimer = setTimeout(() => {
       this.info = null;
       this.push();
@@ -818,7 +849,7 @@ export class OneShell {
     this.push();
   }
 
-  /** Take everything down with the window (the switch changed). */
+  /** Take everything down with the window. */
   dispose(): void {
     for (const t of [this.slideTimer, this.loadTimer, this.signinTimer, this.infoTimer]) if (t) clearTimeout(t);
     this.slideTimer = null;
