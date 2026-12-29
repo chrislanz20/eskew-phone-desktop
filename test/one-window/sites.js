@@ -47,6 +47,7 @@ if (location.pathname !== "/login") {
   addEventListener("eskew:dial", (e) => { dials.push(e.detail); $("who").textContent = "Call " + (e.detail.name || "") + " " + e.detail.number + "?"; $("confirm").style.display = "flex"; });
 }
 const q = new URLSearchParams(location.search); if (q.get("dial")) dials.push({ number: q.get("dial"), name: q.get("name"), page: true });
+$("text").oninput = () => fetch("/typed?" + encodeURIComponent($("text").value));
 $("callnow").onclick = () => placed++;
 let ctx, an, osc, beat; const guard = (e) => { e.preventDefault(); e.returnValue = ""; };
 window.sound = () => { if (!an) return { state: "none", t: 0, level: 0 }; const b = new Float32Array(an.fftSize); an.getFloatTimeDomainData(b); return { state: ctx.state, t: ctx.currentTime, level: Math.max(...b.map(Math.abs)) }; };
@@ -88,6 +89,7 @@ const show = () => { document.getElementById("title").textContent = location.pat
 document.querySelectorAll("aside a").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); history.pushState(null, "", a.getAttribute("href")); show(); }));
 addEventListener("popstate", show); show();
 const note = document.getElementById("note");
+note.oninput = () => fetch("/typed?" + encodeURIComponent(note.value));
 addEventListener("beforeunload", (e) => { if (note.value) { e.preventDefault(); e.returnValue = ""; } });
 </script></html>`;
 
@@ -97,6 +99,7 @@ exports.start = async (cert, state) => {
   const html = (res, body) => { res.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" }); res.end(body); };
   const phone = await listen((req, res) => {
     if (req.url.startsWith("/sign-in")) { state.who = new URL(req.url, "https://x").searchParams.get("who"); return res.writeHead(204).end(); }
+    if (req.url.startsWith("/typed?")) { state.typed.push("phone:" + decodeURIComponent(req.url.slice(7))); return res.writeHead(204).end(); }
     state.phoneLoads.push(req.url);
     if (state.phoneDown) return req.socket.destroy();
     // A page that loads "fine" and shows nothing at all.
@@ -106,7 +109,9 @@ exports.start = async (cert, state) => {
   });
   const cases = await listen((req, res) => {
     if (state.casesDown) return req.socket.destroy();
+    if (req.url.startsWith("/typed?")) { state.typed.push("cases:" + decodeURIComponent(req.url.slice(7))); return res.writeHead(204).end(); }
     if (state.casesSlow) return; // never answers
+    if (state.casesHeld) return void state.casesHeld.push(() => html(res, CASES(req.url, false))); // when the test says so
     if (req.url === "/file.csv") { res.writeHead(200, { "content-type": "text/csv", "content-disposition": 'attachment; filename="one-window-test.csv"' }); return res.end("made,up\n1,2\n"); }
     if (req.url === "/slow.csv") { // half of it now, the rest when the test says so
       res.writeHead(200, { "content-type": "text/csv", "content-disposition": 'attachment; filename="anas-slow-file.csv"', "content-length": "19" });

@@ -23,7 +23,7 @@ import {
 import * as fs from "fs";
 import * as path from "path";
 import { openInChrome } from "./chrome";
-import { arrived, Leaving, NO_PAGE, opened, settled, shortcutFor, whenSlow, whenTyping, type Asked, type CasePage } from "./case-rules";
+import { agree, arrived, Leaving, NO_PAGE, opened, settled, shortcutFor, whenSlow, whenTyping, type CasePage, type Loss } from "./case-rules";
 import { type DialRequest } from "./dial-link";
 import { attachContextMenu } from "./edit-menu";
 import { log } from "./logger";
@@ -42,7 +42,7 @@ import {
   type Panel,
 } from "./one-window";
 import { CASES_PARTITION } from "./one-switch";
-import { hasUnsavedTyping, isEmptyPage, watchTyping } from "./page-watch";
+import { isEmptyPage, unsavedTyping, watchTyping } from "./page-watch";
 
 const ASSETS = path.join(__dirname, "..", "assets");
 const CASES_MESSAGE = path.join(ASSETS, "cases-message.html");
@@ -58,8 +58,10 @@ export type PhoneStatus = "ok" | "ringing" | "call" | "signin" | "offline";
 
 export interface ShellDeps {
   isCallActive(): boolean;
-  /** What the person is being told about calls, for the last look before the app ends. */
-  asked(): Asked;
+  /** The call that is up now, by its number. */
+  callNow(): number | null;
+  /** Somebody types or presses on a page. */
+  used(): void;
   /** The app is closing for good, and the person has already been asked. */
   closing(): boolean;
   /** Offer a number through the phone site's own confirm. */
@@ -86,7 +88,6 @@ export class OneShell {
   private casesUrl = CASES_ORIGIN;
   private casesLoading = false;
   private showingMessage = false;
-  private crashes = 0;
   private loadTimer: NodeJS.Timeout | null = null;
   private slideTimer: NodeJS.Timeout | null = null;
   private signinTimer: NodeJS.Timeout | null = null;
@@ -135,7 +136,13 @@ export class OneShell {
     win.contentView.addChildView(this.phone);
     this.setUpPhone();
 
-    win.loadFile(path.join(ASSETS, "shell.html")).catch(() => log.error("[one] the top bar did not load"));
+    const bar = win.webContents;
+    const loadBar = (): void => {
+      if (!win.isDestroyed()) win.loadFile(path.join(ASSETS, "shell.html")).catch(() => log.error("[one] the top bar did not load"));
+    };
+    this.mend(bar, "bar", loadBar, () => setTimeout(loadBar, 5000));
+    bar.on("unresponsive", () => bar.forcefullyCrashRenderer()); // nothing on it to lose
+    loadBar();
     win.on("resize", () => this.place());
     win.on("restore", () => this.place());
     win.on("focus", () => this.focusLast());
@@ -180,7 +187,6 @@ export class OneShell {
     this.win.contentView.addChildView(this.cases, 0); // under the phone panel
     configureCasesSession(session.fromPartition(CASES_PARTITION), this);
     this.casesUrl = CASES_ORIGIN;
-    this.crashes = 0;
     this.leaving = new Leaving();
     this.setUpCases(this.cases.webContents);
     this.loadCases(this.casesUrl);
@@ -303,6 +309,37 @@ export class OneShell {
     return this.shortcutPage()?.wc ?? null;
   }
 
+  /** The one repair for a page that dies: it is opened again, and one that dies
+      again within 30 seconds gets `again` instead. (The phone page has today's, in
+      main.ts.) No other page is touched for it. */
+  private mend(wc: WebContents, name: string, open: () => void, again: () => void): void {
+    let last = -Infinity;
+    wc.on("render-process-gone", (_e, d) => {
+      log.error(`[one] ${name} page gone: ${d.reason}`);
+      if (d.reason === "clean-exit" || this.win.isDestroyed()) return;
+      const soon = Date.now() - last < 30000;
+      last = Date.now();
+      if (soon) again();
+      else open();
+    });
+  }
+
+  /** A case page that stops answering is ended only if the person says so. */
+  private whenStuck(wc: WebContents, words: string, yes: string, end: () => void): void {
+    let mine: Notice | null = null;
+    wc.on("unresponsive", () => {
+      log.warn("[one] a case page is not answering");
+      if (!this.casesShown) return;
+      void this.askInBar(words, yes, "Wait").then((ok) => {
+        if (ok && !wc.isDestroyed()) end();
+      });
+      mine = this.ask;
+    });
+    wc.on("responsive", () => {
+      if (mine && this.ask === mine) this.answer(false);
+    });
+  }
+
   // ---- Calls --------------------------------------------------------------
 
   /** A call is ringing: the panel opens by itself. The keyboard stays put. */
@@ -331,6 +368,7 @@ export class OneShell {
   private setUpPhone(): void {
     const wc = this.phone.webContents;
     watchTyping(wc);
+    this.noticeUse(wc);
     attachContextMenu(this.win, wc);
     wc.on("focus", () => (this.lastFocused = "phone"));
     wc.on("input-event", (_e, input) => {
@@ -433,9 +471,6 @@ export class OneShell {
       this.sawCaseUrl(url);
     });
     wc.on("did-navigate-in-page", (_e, url, main) => main && this.sawCaseUrl(url));
-    wc.on("did-finish-load", () => {
-      if (isCasesUrl(wc.getURL())) setTimeout(() => (this.crashes = 0), 30000).unref();
-    });
     wc.on("did-fail-load", (_e, code, desc, url, main) => {
       if (wc !== this.cases?.webContents) return;
       if (main) this.leaving.reset();
@@ -445,28 +480,29 @@ export class OneShell {
       this.page = NO_PAGE; // the browser engine has already taken the page away
       this.showCasesMessage("offline");
     });
-    wc.on("render-process-gone", (_e, d) => {
-      log.error(`[one] cases page gone: ${d.reason}`);
-      if (d.reason === "clean-exit" || this.win.isDestroyed() || wc !== this.cases?.webContents) return;
+    const open = (): void => {
+      if (wc !== this.cases?.webContents) return;
       this.page = NO_PAGE;
-      if (this.crashes++ < 1) this.loadCases(this.casesUrl);
-      else this.showCasesMessage("stopped");
+      this.loadCases(this.casesUrl);
+    };
+    this.mend(wc, "cases", open, () => {
+      if (wc !== this.cases?.webContents) return;
+      this.page = NO_PAGE;
+      this.showCasesMessage("stopped");
     });
-    wc.on("unresponsive", () => {
-      log.warn("[one] cases page not answering");
-      if (!this.casesShown) return;
-      void this.askInBar("Cases stopped answering.", "Reload Cases", "Wait").then((yes) => {
-        if (yes && !wc.isDestroyed()) wc.forcefullyCrashRenderer();
-      });
-    });
-    wc.on("responsive", () => {
-      if (this.ask?.text === "Cases stopped answering.") this.answer(false);
+    this.whenStuck(wc, "Cases stopped answering.", "Reload Cases", () => wc.forcefullyCrashRenderer());
+  }
+
+  private noticeUse(wc: WebContents): void {
+    wc.on("input-event", (_e, input) => {
+      if (["mouseDown", "rawKeyDown", "keyDown", "char", "touchStart"].includes(input.type)) this.deps.used();
     });
   }
 
   /** The rules every case page gets, in the main window or a second one. */
   private applyCaseRules(wc: WebContents, owner: BrowserWindow, leaving: Leaving): void {
     watchTyping(wc);
+    this.noticeUse(wc);
     attachContextMenu(owner, wc);
     wc.setUserAgent(`${wc.getUserAgent()} EskewPhoneDesktop/${app.getVersion()}`);
 
@@ -493,6 +529,8 @@ export class OneShell {
       return { action: "deny" };
     });
 
+    let loads = 0;
+    wc.on("did-navigate", () => loads++);
     let startedAt = "";
     wc.on("will-navigate", (e) => {
       if (this.showingMessage && e.url.startsWith(RETRY_LINK)) {
@@ -523,9 +561,19 @@ export class OneShell {
         return;
       }
       const trip = leaving.take();
+      const asks = loads;
+      const mayLeave = (words: string, yes: string, no: string): Promise<boolean | null> =>
+        agree(
+          async () => {
+            const typed = await unsavedTyping(wc, true);
+            // The page that asked is gone: there is nothing left to answer.
+            return wc.isDestroyed() || asks !== loads ? null : { call: null, words: [...typed, "the page asked"] };
+          },
+          () => this.askInBar(words, yes, no)
+        );
       if (wc !== this.cases?.webContents) {
         const words = "The second Cases window has typing that isn't saved.";
-        void this.askInBar(words, trip ? "Leave it" : "Close it", "Keep it").then((yes) => {
+        void mayLeave(words, trip ? "Leave it" : "Close it", "Keep it").then((yes) => {
           if (!yes || owner.isDestroyed()) return;
           if (!trip) return owner.destroy();
           leaving.allow();
@@ -534,7 +582,7 @@ export class OneShell {
         return;
       }
       const asked = Date.now();
-      void this.askInBar("Leave this page? Typing here isn't saved.", "Leave", "Stay").then((yes) => {
+      void mayLeave("Leave this page? Typing here isn't saved.", "Leave", "Stay").then((yes) => {
         if (!yes || wc.isDestroyed()) return;
         leaving.allow();
         if (trip) trip();
@@ -553,7 +601,13 @@ export class OneShell {
       child.webContents.on("did-navigate", () => its.reset());
       child.webContents.on("did-fail-load", (_ev, _code, _desc, _url, main) => main && its.reset());
       child.on("closed", () => this.caseWindows.delete(child));
-      this.applyCaseRules(child.webContents, child, its);
+      const page = child.webContents;
+      this.mend(page, "second case", () => page.reload(), () => {
+        if (!child.isDestroyed()) child.destroy();
+        this.tell("The second Cases window stopped working, so it was closed. Open it again.", "OK", undefined, 60000);
+      });
+      this.whenStuck(page, "The second Cases window stopped answering.", "Close it", () => child.destroy());
+      this.applyCaseRules(page, child, its);
     });
   }
 
@@ -708,19 +762,18 @@ export class OneShell {
   }
 
   private async okToLeaveCase(text: string, yes: string): Promise<boolean> {
-    if (!this.cases || !(await hasUnsavedTyping(this.cases.webContents, true))) return true;
-    return (await this.askInBar(text, yes, "Stay")) === true;
+    const wc = this.cases?.webContents;
+    if (!wc) return true;
+    const look = async (): Promise<Loss> => ({ call: null, words: await unsavedTyping(wc, true) });
+    return (await agree(look, () => this.askInBar(text, yes, "Stay"))) === true;
   }
 
   // ---- Closing, updating, switching off -------------------------------------
 
-  async phoneTyped(): Promise<boolean> {
-    return hasUnsavedTyping(this.phone.webContents, false);
-  }
-
-  async caseTyped(): Promise<boolean> {
+  private async caseTyped(): Promise<string[]> {
+    if (!this.casesShown) return []; // kept for somebody who signed out: not this person's to answer for
     const pages = [...(this.cases ? [this.cases.webContents] : []), ...[...this.caseWindows.keys()].filter((w) => !w.isDestroyed()).map((w) => w.webContents)];
-    return (await Promise.all(pages.map((wc) => hasUnsavedTyping(wc, true)))).some(Boolean);
+    return (await Promise.all(pages.map((wc) => unsavedTyping(wc, true)))).flat();
   }
 
   /** Before Sign out. true = go ahead. Asks only about typing in Cases. null = the
@@ -728,12 +781,18 @@ export class OneShell {
   async okToSignOut(): Promise<boolean | null> {
     this.signOutOver();
     const mine = this.signOuts;
-    const typed = this.casesShown && (await this.caseTyped());
-    if (mine !== this.signOuts) return null; // somebody else is here now, or they stayed
-    if (!typed || !this.casesShown) return true;
-    const answer = this.askInBar(leaveQuestion({ callActive: false, typed: true })!, "Sign out anyway", "Keep it open");
-    this.signOutAsk = this.ask;
-    return answer; // only a press is a yes: the cases going away meanwhile is not one
+    return agree(
+      async () => {
+        const words = await this.caseTyped();
+        if (mine !== this.signOuts) return null; // somebody else is here now, or they stayed
+        return { call: null, words: this.casesShown ? words : [] };
+      },
+      () => {
+        const answer = this.askInBar(leaveQuestion({ callActive: false, typed: true })!, "Sign out anyway", "Keep it open");
+        this.signOutAsk = this.ask;
+        return answer; // only a press is a yes: the cases going away meanwhile is not one
+      }
+    );
   }
 
   /** The phone page has its answer, or is gone, or somebody else signed in: nobody
@@ -744,36 +803,38 @@ export class OneShell {
     this.signOutAsk = null;
   }
 
-  async unsaved(): Promise<boolean> {
-    return (await Promise.all([this.phoneTyped(), this.caseTyped()])).some(Boolean);
-  }
-
-  /** Before the app closes, restarts or updates: ask if something would be lost.
-      null = no. Otherwise what they were told about calls: whoever ends the app
-      looks once more, right before it does (case-rules.ts Ending). Asked for again
-      while the bar is still asking, the question comes in a box of its own: the
+  /** Before the app closes, restarts, updates or resets: ask about whatever would be
+      lost (case-rules.ts agree). true = end it now, in the same breath. `last`: what has
+      to be done first. A call that comes in after they pressed keeps the app open. Asked
+      for again while the bar is still asking, the question comes in a box of its own: the
       window may be black, and then nobody can press anything in it. */
-  async okToClose(yes: string): Promise<Asked | null> {
-    if (this.boxOpen) return null;
+  async okToEnd(yes: string, last?: () => Promise<void>): Promise<boolean> {
+    if (this.boxOpen) return false;
     const mine = ++this.closes;
     const again = this.closing > 0;
     this.closing++;
-    try {
-      // Pages kept for somebody who signed out are not this person's to answer for.
-      const typed = this.casesShown ? await this.unsaved() : await this.phoneTyped();
-      if (mine !== this.closes) return null;
-      const asked = this.deps.asked();
-      const q = leaveQuestion({ callActive: asked.call !== null, typed });
-      if (q === null) return asked;
+    const look = async (): Promise<Loss | null> => {
+      const words = (await Promise.all([unsavedTyping(this.phone.webContents, false), this.caseTyped()])).flat();
+      return mine === this.closes ? { call: this.deps.callNow(), words } : null;
+    };
+    const ask = async (fresh: { call: boolean; typed: boolean }, first: boolean): Promise<boolean | null> => {
+      if (fresh.call && !first) {
+        log.info("[one] a call came in: the app stays open");
+        this.stayedForCall();
+        return null;
+      }
+      const q = leaveQuestion({ callActive: fresh.call, typed: fresh.typed })!;
       if (again) {
         this.dropCloseAsk();
         this.boxOpen = true;
-        const ok = await this.deps.askInBox(q, yes, "Keep it open").finally(() => (this.boxOpen = false));
-        return ok ? asked : null;
+        return this.deps.askInBox(q, yes, "Keep it open").finally(() => (this.boxOpen = false));
       }
       const answer = this.askInBar(q, yes, "Keep it open");
       this.closeAsk = this.ask;
-      return (await answer) === true && mine === this.closes ? asked : null;
+      return answer;
+    };
+    try {
+      return (await agree(look, ask, last)) === true;
     } finally {
       this.closing--;
     }
@@ -791,7 +852,7 @@ export class OneShell {
     if (this.dropCloseAsk()) this.stayedForCall();
   }
 
-  stayedForCall(): void {
+  private stayedForCall(): void {
     this.tell("A call started, so the app stayed open. Try again after the call.", "OK", undefined, 60000);
   }
 
@@ -926,7 +987,7 @@ export class OneShell {
   }
 
   private push(): void {
-    if (this.win.isDestroyed()) return;
+    if (this.win.isDestroyed() || this.win.webContents.isCrashed()) return; // it asks when it is back
     const h = this.casesShown ? this.cases?.webContents.navigationHistory : null;
     const panel = this.panelNow();
     const [w] = this.win.getContentSize();
@@ -951,8 +1012,12 @@ export class OneShell {
     });
   }
 
+  /** The bar has loaded, for the first time or again: it draws what is true now. A
+      question still open is asked again, with a new number. */
   ready(): void {
+    for (const n of [this.ask, this.info, this.updateReady]) if (n) n.n = ++this.notices;
     this.push();
+    this.focusLast();
   }
 
   /** Take everything down with the window. */

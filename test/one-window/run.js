@@ -36,7 +36,7 @@ function cert() {
   return { key: fs.readFileSync(path.join(dir, "k.pem")), cert: fs.readFileSync(path.join(dir, "c.pem")) };
 }
 
-const state = { on: true, who: "ana", readFails: false, phoneSlow: null, slowPicture: false, caseLogins: 0, phoneLoads: [], casesLoads: [], phoneDown: false, phoneBlank: false, casesDown: false, casesSlow: false, slowFiles: [] };
+const state = { on: true, who: "ana", readFails: false, phoneSlow: null, slowPicture: false, caseLogins: 0, phoneLoads: [], casesLoads: [], phoneDown: false, phoneBlank: false, casesDown: false, casesSlow: false, casesHeld: null, slowFiles: [], typed: [] };
 let server;
 
 class App {
@@ -102,7 +102,9 @@ class App {
     this.main("E.app.quit()").catch(() => {});
     await sleep(1200);
     this.ws.close();
-    return Promise.race([this.exited, sleep(8000).then(() => "still open")]);
+    const how = await Promise.race([this.exited, sleep(8000).then(() => "still open")]);
+    await this.stop(); // one that stayed to ask something would lie over the next one's pictures
+    return how;
   }
   main(expression) {
     return new Promise((resolve, reject) => {
@@ -128,12 +130,45 @@ class App {
     else for (const c of text) { await this.main(`(() => { const w = E.webContents.getFocusedWebContents(); if (w) w.sendInputEvent({ type: "char", keyCode: ${JSON.stringify(c)} }); })()`); await sleep(8); }
     await sleep(200);
   }
+  /** Click where that box is and type, all in one moment. What is on top there gets the click, and
+      what has the keyboard gets the keys: the app decides both, and a cover gets what a cover gets. */
+  hand(site, text, sel = site === "phone" ? "#text" : "#note", at = null) {
+    const o = { phone: "https://eskewphone.info", cases: "https://eskew-os.vercel.app" }[site];
+    return this.main(`(() => {
+      const p = ${JSON.stringify(site)} === "second" ? E.BrowserWindow.getAllWindows().find((w) => w !== main_()).webContents : page(${JSON.stringify(o)});
+      const w = E.BrowserWindow.getAllWindows().find((x) => x.webContents === p || x.contentView.children.some((v) => v.webContents === p));
+      const own = w.contentView.children.find((v) => v.webContents === p), b = own ? own.getBounds() : { x: 0, y: 0 }, at = ${JSON.stringify(at)};
+      const x = b.x + at.x, y = b.y + at.y;
+      const top = [...w.contentView.children].reverse().find((v) => { const r = v.getBounds(); return v.getVisible() && x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height; });
+      const hit = top ? top.webContents : w.webContents, t = top ? top.getBounds() : { x: 0, y: 0 };
+      hit.focus();
+      for (const type of ["mouseDown", "mouseUp"]) hit.sendInputEvent({ type, x: x - t.x, y: y - t.y, button: "left", clickCount: 1 });
+      const keys = [w.webContents, ...w.contentView.children.map((v) => v.webContents)].find((c) => c.isFocused()) || hit;
+      for (const c of ${JSON.stringify(text)}) keys.sendInputEvent({ type: "char", keyCode: c });
+      return hit === p ? "page" : "cover"; })()`);
+  }
+  /** Where a box is on its page: asked while the page still answers. */
+  spot(site, sel) {
+    const js = `(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: Math.round(r.x + 30), y: Math.round(r.y + 15) }; })()`;
+    return site === "second" ? this.main(`E.BrowserWindow.getAllWindows().find((w) => w !== main_()).webContents.mainFrame.executeJavaScript(${JSON.stringify(js)})`) : this.in(site, js);
+  }
+  /** A click by Windows itself, at a spot on the case page. */
+  async realClick(at) {
+    if (!WIN) return;
+    const p = await this.main(`(() => { const w = main_(), b = w.getContentBounds(), v = w.contentView.children[0].getBounds(); return E.screen.dipToScreenPoint({ x: b.x + v.x + ${at.x}, y: b.y + v.y + ${at.y} }); })()`);
+    cp.spawnSync("powershell", ["-NoProfile", "-Command", `Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(int f, int x, int y, int d, int e);' -Name M -Namespace W; [W.M]::SetProcessDPIAware(); [W.M]::SetCursorPos(${Math.round(p.x)}, ${Math.round(p.y)}); [W.M]::mouse_event(2,0,0,0,0); [W.M]::mouse_event(4,0,0,0,0)`]);
+    await sleep(150);
+  }
+  /** The words on the covers that can be seen now, and whether "Go back" is there. */
+  covers() { return this.main(`Promise.all(E.BrowserWindow.getAllWindows().flatMap((w) => w.contentView.children).filter((v) => v.getVisible() && v.webContents.getURL().includes("cover.html")).map((v) => v.webContents.mainFrame.executeJavaScript("[document.getElementById('words').textContent, getComputedStyle(document.getElementById('back')).visibility === 'visible'].join()"))).then((a) => a.sort().join(" | "))`); }
+  /** Press "Go back" on the first cover that can be seen. */
+  goBack() { return this.main(`(() => { const v = E.BrowserWindow.getAllWindows().flatMap((w) => w.contentView.children).find((v) => v.getVisible() && v.webContents.getURL().includes("cover.html")); if (!v) return false; v.webContents.mainFrame.executeJavaScript("(() => { const r = document.getElementById('back').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()").then(([x, y]) => { for (const type of ["mouseDown", "mouseUp"]) v.webContents.sendInputEvent({ type, x: Math.round(x), y: Math.round(y), button: "left", clickCount: 1 }); }); return true; })()`).then((v) => sleep(500).then(() => v)); }
   /** Words for a page, not a check of the keyboard: works even if Windows keeps another program in front. */
   async write(site, text) {
     for (const c of text) await this.main(`page(${JSON.stringify({ phone: "https://eskewphone.info", cases: "https://eskew-os.vercel.app" }[site])}).sendInputEvent({ type: "char", keyCode: ${JSON.stringify(c)} })`);
     await sleep(200);
   }
-  bounds() { return this.main(`(() => { const w = main_(); return { content: w.getContentSize(), views: w.contentView.children.map((v) => v.getBounds()) }; })()`); }
+  bounds() { return this.main(`(() => { const w = main_(); return { content: w.getContentSize(), views: w.contentView.children.filter((v) => !v.webContents.getURL().includes("cover.html")).map((v) => v.getBounds()) }; })()`); }
   size(w, h) { return this.main(`main_().setContentSize(${w}, ${h})`).then(() => sleep(400)); }
   bar() { return this.in("bar", `({ cls: document.body.className, phone: document.body.dataset.phone, words: document.body.classList.contains("notice") ? document.getElementById("words").textContent : null })`); }
   /** Every button in the bar can be seen and pressed: none under Windows' own. */
@@ -494,7 +529,7 @@ const tests = {
     await a.in("cases", "note.value = ''");
     await a.click("cases", "#note"); await a.write("cases", "not yet saved");
     const press = (stuck = false) => a.in("phone", `window.said = null; signOut(${stuck}).then((s) => { window.said = s; })`).catch(() => {});
-    const asks = () => until(async () => /isn't saved/.test((await a.bar()).words || ""), 6000);
+    const asks = () => until(async () => /isn't saved|may not be saved/.test((await a.bar()).words || ""), 6000);
     press(); await asks();
     await a.in("phone", "decide(false)"); await sleep(300);
     ok("Stay signed in on the phone page: the bar stops asking, nothing is lost", (await a.bar()).words === null && (await a.in("phone", "said")) === "kept" && (await a.in("cases", "note.value")) === "not yet saved");
@@ -504,7 +539,7 @@ const tests = {
     ok("a case page too busy to answer is not a yes", (await a.in("phone", "said")) === null && (await a.in("phone", "location.pathname")) === "/calls");
     ok("and the bar then asks", await asks());
     await sleep(5000);
-    ok("a question nobody answers stays, still signed in", /isn't saved/.test((await a.bar()).words || "") && (await a.in("phone", "said")) === null && (await a.cases()).seen);
+    ok("a question nobody answers stays, still signed in", /isn't saved|may not be saved/.test((await a.bar()).words || "") && (await a.in("phone", "said")) === null && (await a.cases()).seen);
     await a.shot("19-both-ask");
     await a.in("phone", "decide(true)").catch(() => {});
     ok("Sign out anyway on the phone page: Cases is out of sight and the bar is clear", await until(async () => { const c = await a.cases(); return !c.seen && c.phoneFills && (await a.bar()).words === null; }, 4000));
@@ -618,14 +653,18 @@ const tests = {
     state.slowPicture = false;
     await a.in("cases", "note.value = ''");
     await a.click("bar", '[data-id="reload"]'); await sleep(1200);
-    // Another page is being opened, slowly, and they go on typing on this one.
-    const stay = await a.in("cases", "born");
-    state.casesSlow = true;
-    await a.click("bar", '[data-id="reload"]'); await sleep(300);
-    await a.click("cases", "#note"); await a.write("cases", "still here");
-    state.casesSlow = false;
-    await sleep(1000);
-    ok("typing stops a page that was about to replace this one", (await a.in("cases", "born")) === stay && (await a.in("cases", "note.value")) === "still here" && /stays open/.test((await a.bar()).words || ""), (await a.bar()).words);
+    // Another page is being opened, slowly: this one is covered, for the mouse and the keyboard of Windows itself.
+    const stay = await a.in("cases", "born"), at = await a.spot("cases", "#note");
+    await a.click("cases", "#note"); await a.type("kept");
+    state.casesHeld = [];
+    await a.click("bar", '[data-id="reload"]'); await until(async () => /isn't saved/.test((await a.bar()).words || "")); await a.click("bar", "#yes"); await sleep(400);
+    await a.realClick(at); await a.type("lost?"); await a.hand("cases", "nor this", "#note", at); await sleep(300);
+    ok("a page on its way: no key and no click reaches the one it replaces", (await a.in("cases", "born")) === stay && (await a.in("cases", "note.value")) === "kept", await a.in("cases", "note.value"));
+    await a.shot("26-loading");
+    ok("the cover says why, and has Go back within 5 seconds", await until(async () => (await a.covers()) === "Loading...,true", 5000), await a.covers());
+    await a.shot("27-go-back");
+    await a.goBack(); state.casesHeld.splice(0).forEach((f) => f()); state.casesHeld = null; await sleep(1000);
+    ok("Go back: the page and its words are there, and can be typed on", (await a.in("cases", "born")) === stay && (await a.covers()) === "" && (await a.hand("cases", "!", "#note", at)) === "page" && (await until(async () => /^kept.*!|!.*kept/.test(await a.in("cases", "note.value")), 2000)), await a.in("cases", "note.value"));
     await a.in("cases", "note.value = ''");
     await until(async () => !(await a.bar()).words, 12000); // that line leaves by itself
   },
@@ -978,7 +1017,7 @@ for (const when of ["idle", "in a call", "with a question open", "while Sign out
         const back = !!(await crash(12000));
         ok("in a call: the bar comes back and shows the call", back && (await bar()).phone === "call");
         ok("in a call: the sound never stops and no page loads again", (await heard()) && (await same()));
-        await a.shot("24-bar-back-in-a-call");
+        await a.front(); await a.shot("24-bar-back-in-a-call");
       }
       if (when === "with a question open") {
         await a.in("phone", "ring(true)"); await sleep(300); await a.click("phone", "#answer");
@@ -1048,10 +1087,16 @@ tests["a yes is only for what they were shown"] = async function () {
     await a.click("bar", "#yes"); await sleep(800);
     ok("a yes to those as well: the update goes ahead", (await a.main("installed")) === 1, await a.main("installed"));
   }
-  // A Mac may need a moment between "install" and closing: they typed on in that moment.
-  await add(" three"); await a.main(`globalThis.ended = 0; E.app.once("before-quit", (e) => { ended = e.defaultPrevented ? 0 : 1; e.preventDefault(); }); 1`);
+  // A Mac may need a moment between "install" and closing: nothing can be typed in that moment.
+  const at = await a.spot("cases", "#note"), had = await note();
+  await a.hand("cases", " three", "#note", at); await sleep(300);
+  ok("after the yes and before the app closes: no key reaches a page", (await note()) === had && /^Closing\.\.\./.test(await a.covers()), `${await note()} [${await a.covers()}]`);
+  await until(async () => /Closing\.\.\.,true/.test(await a.covers()), 5000); await a.shot("28-closing");
+  await a.goBack(); await a.hand("cases", " three", "#note", at); await sleep(300);
+  ok("Go back: everything can be typed on again", (await a.covers()) === "" && (await note()) !== had, await note());
+  await a.main(`globalThis.ended = 0; E.app.once("before-quit", (e) => { ended = e.defaultPrevented ? 0 : 1; e.preventDefault(); }); 1`);
   quit(); await sleep(1500);
-  ok("words typed after the yes and before the app closes: asked again", (await a.main("ended")) === 0 && typedOnly.test(await words()), await words());
+  ok("and the next quit asks about the new words", (await a.main("ended")) === 0 && typedOnly.test(await words()), await words());
   if (typedOnly.test(await words())) await a.click("bar", "#no");
   if (/update is ready/.test(await words())) await a.click("bar", "#no");
 
@@ -1061,13 +1106,74 @@ tests["a yes is only for what they were shown"] = async function () {
   await add("typed while it asks");
   await a.click("phone", "#end"); await sleep(400);
   if (!(await again(typedOnly, "quit in a call, words typed while it asks, the call ends, Close anyway: it asks about the words", async () => (await note()) === "typed while it asks"))) return void (await a.stop());
-  await a.shot("25-asked-about-the-new-words");
+  await a.front(); await a.shot("25-asked-about-the-new-words");
   await a.click("phone", "#text"); await a.write("phone", "hello");
   if (!(await again(typedOnly, "and words typed in the phone meanwhile: the same", async () => (await a.in("phone", "text.value")) === "hello"))) return void (await a.stop());
   a.click("bar", "#yes").catch(() => {});
   ok("nothing new since: Close anyway closes the app", await Promise.race([a.exited.then(() => true), sleep(1500).then(() => a.ws.close()).then(() => a.exited).then(() => true), sleep(9000).then(() => false)]));
 };
 
+// The ninth review: words typed after a check had gone past them. Every key a page really got is
+// told to the stand-in site at once, so it is known here even when the app is gone.
+tests["nothing typed after the check is lost"] = async function () {
+  const start = async (name) => {
+    const a = await behindCases(name);
+    a.words = async () => (await a.bar()).words || "";
+    a.asks = (what, ms = 6000) => until(async () => what.test(await a.words()), ms);
+    await a.in("cases", "note.value = ''"); await a.click("bar", '[data-id="phone"]'); await sleep(400);
+    state.typed = [];
+    return a;
+  };
+  const yes = (a) => a.click("bar", "#yes").catch(() => {});
+  const ends = (a, ms) => Promise.race([a.exited.then(() => true), sleep(ms).then(() => false)]);
+
+  let a = await start("late-hang");
+  const box = await a.spot("phone", "#text");
+  await a.in("cases", "setTimeout(() => { const t = Date.now(); while (Date.now() - t < 9000); }, 50); 1"); await sleep(200);
+  a.main("E.app.quit()").catch(() => {});
+  await a.asks(/isn't/); yes(a); await sleep(700);
+  if (!a.gone) await a.hand("phone", "too late", "#text", box).catch(() => {});
+  await sleep(1500).then(() => a.ws.close());
+  const over = await ends(a, 6000);
+  ok("Cases hangs while quitting: no word typed on the phone goes with the app", over ? state.typed.length === 0 : true, `${over ? "closed" : "open"}, the phone got ${JSON.stringify(state.typed)}`);
+  await a.stop();
+
+  a = await start("late-second");
+  await a.click("cases", "#second");
+  const other = "E.BrowserWindow.getAllWindows().find((w) => w !== main_())";
+  const its = (js) => a.main(`${other}.webContents.mainFrame.executeJavaScript(${JSON.stringify(js)})`);
+  await until(() => its("document.readyState === 'complete' && !!window.born")); await sleep(300);
+  const there = await a.spot("second", "#note"), born = await its("born");
+  await a.hand("second", "first", "#note", there); await sleep(300);
+  state.casesHeld = [];
+  await until(() => a.main(`(() => { E.app.focus({ steal: true }); ${other}.focus(); return ${other}.isFocused(); })()`)); await sleep(200);
+  await a.main(`E.Menu.getApplicationMenu().items.find((i) => i.label === "&View").submenu.items.find((i) => i.label === "Reload").click()`);
+  await a.asks(/second Cases window/); await yes(a); await sleep(500);
+  const got = state.typed.length;
+  await a.hand("second", " and more", "#note", there); await sleep(400);
+  const slow = state.typed.slice(got);
+  state.casesHeld.splice(0).forEach((f) => f()); state.casesHeld = null;
+  const fresh = await until(async () => (await its("window.born || ''").catch(() => "")) !== born, 5000);
+  ok("a second window loads again slowly: no word typed meanwhile goes with the old page", slow.length === 0 || !fresh, `the old page got ${JSON.stringify(slow)}`);
+  ok("and the new page can be typed on", !!fresh && (await sleep(300), await a.hand("second", "new", "#note", there)) === "page" && !!(await until(async () => (await its("note.value")) === "new", 2000)));
+  await a.stop();
+
+  a = await start("late-picture");
+  state.slowPicture = true;
+  const was = await a.in("cases", "born"); await a.click("bar", '[data-id="reload"]');
+  await until(async () => (await a.in("cases", "born")) !== was); await sleep(300);
+  const spot = await a.spot("cases", "#note");
+  await a.hand("cases", "one", "#note", spot); await sleep(200);
+  const loading = await a.main(`page("https://eskew-os.vercel.app").isLoading()`);
+  a.main("E.app.quit()").catch(() => {});
+  await a.asks(/isn't saved/); await a.hand("cases", "two", "#note", spot); await sleep(200);
+  const n = await a.in("bar", 'document.getElementById("yes").notice');
+  yes(a);
+  const again = await until(async () => /isn't saved/.test(await a.words()) && (await a.in("bar", 'document.getElementById("yes").notice')) !== n, 5000).catch(() => false);
+  ok("a picture still loading, more words after the question, a yes: it asks about those", loading && !!again && !a.gone && /two/.test(await a.in("cases", "note.value")), a.gone ? "the app closed" : "");
+  state.slowPicture = false;
+  await a.stop();
+};
 tests["a download is only for who started it"] = async function () {
   const a = await behindCases("download");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-files-"));
@@ -1178,7 +1284,7 @@ process.on("exit", () => apps.forEach((a) => a.gone || a.proc?.kill("SIGKILL")))
       if (ONLY && ![...(ONLY === "opens every time" ? [] : ["layout"]), ...ONLY.split("|")].includes(name)) continue;
       console.log(`\n${name}`);
       try { await Promise.race([fn.call(ctx), new Promise((_, no) => setTimeout(() => no(new Error("took too long")), Math.max(100000, STARTS * 15000)).unref())]); } catch (e) { ok(name + ": ran to the end", false, e.message.split("\n")[0]); }
-      const held = state.phoneSlow || []; Object.assign(state, { phoneSlow: null, slowPicture: false, casesSlow: false, casesDown: false, phoneDown: false, phoneBlank: false, readFails: false }); held.forEach((f) => f());
+      const held = state.phoneSlow || []; Object.assign(state, { phoneSlow: null, slowPicture: false, casesSlow: false, casesHeld: null, casesDown: false, phoneDown: false, phoneBlank: false, readFails: false }); held.forEach((f) => f());
     }
   } finally {
     for (const a of apps) await a.stop();

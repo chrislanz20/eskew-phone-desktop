@@ -36,21 +36,25 @@ const INSTALL = `(() => {
 
 const ASK = (askPage: boolean): string => `(() => {
   const boxes = window.__typed;
+  const marks = [];
+  // The words themselves stay on the page: only a number made from them leaves it.
+  const mark = (words) => { let h = 2166136261; for (let i = 0; i < words.length; i++) h = Math.imul(h ^ words.charCodeAt(i), 16777619); marks.push(words.length + "." + (h >>> 0)); };
   // Nobody was keeping track on this page: any words in a writing box count.
   if (!boxes) for (const el of document.querySelectorAll("textarea, [contenteditable=true]")) {
-    if ((el.isContentEditable ? el.innerText : el.value).trim() !== "") return true;
+    const now = el.isContentEditable ? el.innerText : el.value;
+    if (now.trim() !== "") mark(now);
   }
   if (boxes) for (const [el, before] of boxes) {
     if (!el.isConnected) { boxes.delete(el); continue; }
     const now = el.isContentEditable ? el.innerText : String(el.value ?? "");
-    if (now.trim() !== "" && now !== before) return true;
+    if (now.trim() !== "" && now !== before) mark(now);
   }
   if (${askPage}) {
     const e = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(e);
-    if (e.defaultPrevented) return true;
+    if (e.defaultPrevented) marks.push("asks");
   }
-  return false;
+  return marks;
 })()`;
 
 /** Pages where somebody typed before everything on them had arrived. */
@@ -106,18 +110,20 @@ export async function showsNothing(wc: WebContents): Promise<boolean> {
   return Promise.race([answer, busy]).finally(() => clearTimeout(timer));
 }
 
-/** `askPage`: also ask the page's own "leave without saving?" guard. A page that
-    does not answer in time counts as unsaved: better one question too many. */
-export async function hasUnsavedTyping(wc: WebContents, askPage: boolean): Promise<boolean> {
-  if (wc.isDestroyed() || wc.isCrashed() || !wc.getURL().startsWith("https:")) return false;
-  const late = new Promise<boolean>((r) => setTimeout(() => r(true), 1500));
+/** A mark for each thing typed and not saved; none = nothing to lose. `askPage`: also
+    ask the page's own "leave without saving?" guard. A page that does not answer in
+    time counts as unsaved: better one question too many. */
+export async function unsavedTyping(wc: WebContents, askPage: boolean): Promise<string[]> {
+  if (wc.isDestroyed() || wc.isCrashed() || !wc.getURL().startsWith("https:")) return [];
+  const id = wc.id;
+  const late = new Promise<string[]>((r) => setTimeout(() => r(["busy"]), 1500));
   // Still loading: the notes kept on the page can't be read yet (see watchTyping).
-  if (wc.isLoadingMainFrame() && typedEarly.has(wc)) return true;
+  if (wc.isLoadingMainFrame() && typedEarly.has(wc)) return [`${id} early`];
   const asked = wc.isLoadingMainFrame()
     ? wc.mainFrame.executeJavaScript(ASK(askPage))
     : wc.executeJavaScriptInIsolatedWorld(WORLD, [{ code: ASK(askPage) }]);
   const answer = asked
-    .then((v: unknown) => v === true)
-    .catch(() => false);
-  return Promise.race([answer, late]);
+    .then((v: unknown) => (Array.isArray(v) ? v.map(String) : []))
+    .catch(() => []);
+  return (await Promise.race([answer, late])).map((m) => `${id} ${m}`);
 }
