@@ -54,6 +54,7 @@ class App {
     this.proc.stdout.pipe(this.log); this.proc.stderr.pipe(this.log);
     let fromApp = "";
     for (const pipe of [this.proc.stdout, this.proc.stderr]) pipe.on("data", (d) => (fromApp = (fromApp + d).slice(-20000)));
+    this.gone = false; // the same app may be opened again after a quit
     this.exited = new Promise((r) => this.proc.on("exit", (c) => { this.gone = true; this.code = c; r(c); }));
     let text = "";
     this.proc.stderr.on("data", (d) => (text += d));
