@@ -22,6 +22,8 @@ jobs:
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
     steps:
+      - name: Keep line endings as they are in the repo
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -50,18 +52,22 @@ jobs:
         continue-on-error: true
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - name: Drive the installed app
+        timeout-minutes: 10
         shell: bash
         run: node test/one-window/run.js --app "$EXE" --out shots/100
       - name: Again at 125 percent
-        if: always()
+        if: ${{ !cancelled() && env.EXE }}
+        timeout-minutes: 10
         shell: bash
         run: node test/one-window/run.js --app "$EXE" --out shots/125 --scale 1.25
       - name: Again at 150 percent
-        if: always()
+        if: ${{ !cancelled() && env.EXE }}
+        timeout-minutes: 10
         shell: bash
         run: node test/one-window/run.js --app "$EXE" --out shots/150 --scale 1.5
       - name: Take each hard rule out and check the test notices
-        if: always()
+        if: ${{ !cancelled() && env.EXE }}
+        timeout-minutes: 15
         shell: bash
         run: node test/one-window/prove-rules.js shots/rules
       - uses: actions/upload-artifact@v4

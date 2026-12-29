@@ -91,7 +91,8 @@ class App {
     return new Promise((resolve, reject) => {
       if (this.ws.readyState !== 1) return reject(new Error("app closed"));
       const id = ++this.n;
-      this.waits.set(id, (d) => { const x = d.error ? { text: d.error.message } : d.result.exceptionDetails; x ? reject(new Error(x.exception?.description || x.text)) : resolve(d.result.result.value); });
+      const late = setTimeout(() => { this.waits.delete(id); reject(new Error("no answer from the app in 20 s: " + expression.slice(0, 90))); }, 20000);
+      this.waits.set(id, (d) => { clearTimeout(late); const x = d.error ? { text: d.error.message } : d.result.exceptionDetails; x ? reject(new Error(x.exception?.description || x.text)) : resolve(d.result.result.value); });
       this.ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }));
     });
   }
@@ -474,7 +475,7 @@ process.on("exit", () => apps.forEach((a) => a.gone || a.proc?.kill("SIGKILL")))
     for (const [name, fn] of Object.entries(tests)) {
       if (ONLY && !["layout", ...ONLY.split("|")].includes(name)) continue;
       console.log(`\n${name}`);
-      try { await fn.call(ctx); } catch (e) { ok(name + ": ran to the end", false, e.message.split("\n")[0]); }
+      try { await Promise.race([fn.call(ctx), new Promise((_, no) => setTimeout(() => no(new Error("took over 100 s")), 100000).unref())]); } catch (e) { ok(name + ": ran to the end", false, e.message.split("\n")[0]); }
     }
   } finally {
     for (const a of apps) await a.stop();
