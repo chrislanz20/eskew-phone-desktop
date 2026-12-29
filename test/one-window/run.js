@@ -36,7 +36,7 @@ function cert() {
   return { key: fs.readFileSync(path.join(dir, "k.pem")), cert: fs.readFileSync(path.join(dir, "c.pem")) };
 }
 
-const state = { on: true, who: "ana", readFails: false, phoneSlow: null, slowPicture: false, caseLogins: 0, phoneLoads: [], casesLoads: [], phoneDown: false, casesDown: false, casesSlow: false };
+const state = { on: true, who: "ana", readFails: false, phoneSlow: null, slowPicture: false, caseLogins: 0, phoneLoads: [], casesLoads: [], phoneDown: false, phoneBlank: false, casesDown: false, casesSlow: false };
 let server;
 
 class App {
@@ -802,6 +802,105 @@ tests["a Call link starts the app"] = async function () {
   state.on = true;
 };
 
+// The phone behind Cases, panel closed, breaks by itself. Nobody opens the panel here.
+const LIVE_MENDS_IN = 9000 + 2500; // today's app: a look 9 s after the load, and one more 2.5 s later
+async function behindCases(name) {
+  state.on = true; state.who = "ana";
+  const a = await launch(name, { saved: true });
+  await until(async () => (await a.cases()).seen, 20000);
+  await settle(a);
+  await a.click("cases", "#note"); await a.write("cases", "half a note");
+  const caseBorn = await a.in("cases", "born");
+  a.shut = async () => { const b = await a.bounds(); return b.views[1].x >= b.content[0]; };
+  a.caseKept = async () => (await a.in("cases", "born")) === caseBorn && (await a.in("cases", "note.value")) === "half a note";
+  a.born = () => a.in("phone", "window.born || null").catch(() => null);
+  /** The phone page loads again and comes up empty; the site itself is fine from then on. */
+  a.blank = async () => {
+    state.phoneBlank = true;
+    a.main(`page("https://eskewphone.info").reload()`).catch(() => {});
+    const empty = await until(() => a.in("phone", "document.readyState === 'complete' && !window.born"), 8000);
+    state.phoneBlank = false;
+    return empty ? Date.now() : 0;
+  };
+  a.mended = async (from) => { const up = await until(a.born, LIVE_MENDS_IN + 5000); return up ? Date.now() - from : null; };
+  return a;
+}
+tests["a blank phone behind Cases"] = async function () {
+  const a = await behindCases("blank");
+  ok("panel closed: the phone page still counts itself as on screen, so its own upkeep runs", (await a.shut()) && (await a.in("phone", "document.visibilityState")) === "visible");
+  let from = await a.blank();
+  let took = from && (await a.mended(from));
+  ok("the phone goes blank with the panel closed: mended by itself, as fast as today's app", took && took < LIVE_MENDS_IN + 4000 && (await a.shut()) && (await a.caseKept()), `${took} ms`);
+  const born = await a.born();
+  await sleep(LIVE_MENDS_IN + 3000);
+  ok("a healthy phone with the panel closed is never loaded again", !!born && (await a.born()) === born);
+  await a.main("main_().close()"); await sleep(300);
+  from = await a.blank();
+  took = from && (await a.mended(from));
+  ok("the same with the window closed to the tray", took && took < LIVE_MENDS_IN + 4000 && (await a.main("main_().isVisible()")) === false, `${took} ms`);
+  await a.main("main_().show()"); await a.quit().catch(() => {});
+};
+tests["a blank phone in a call"] = async function () {
+  const a = await behindCases("blank-call");
+  await a.main(`page("https://eskewphone.info").reload()`).catch(() => {}); // a fresh load: the look comes 9 s from now
+  await until(() => a.in("phone", "document.readyState === 'complete' && !!window.born")); await sleep(300);
+  await a.in("phone", "ring(false)"); await sleep(500);
+  await a.click("bar", '[data-id="close"]'); await until(a.shut);
+  const born = await a.born();
+  await sleep(LIVE_MENDS_IN + 2000);
+  ok("ringing, panel closed: a healthy phone is never loaded again", (await a.born()) === born && (await a.shut()));
+  a.main(`(() => { const w = page("https://eskewphone.info"); w.mainFrame.executeJavaScript("d.setCallActive(false); clearInterval(beat); removeEventListener('beforeunload', guard); osc.stop(); 1"); w.reload(); })()`).catch(() => {});
+  await until(async () => { const b = await a.born(); return b && b !== born; }); await sleep(300);
+  await a.in("phone", "ring(false); document.getElementById('answer').click()"); await sleep(500);
+  await a.click("bar", '[data-id="close"]'); await until(a.shut);
+  const second = await a.born();
+  await a.in("phone", "document.body.replaceChildren(); 1"); // nothing left to see, and they are still talking
+  await sleep(LIVE_MENDS_IN + 3000);
+  const s = await a.in("phone", "sound()");
+  ok("blank in a call, panel closed: the call is never cut off", (await a.born()) === second && s.state === "running" && s.level > 0.5);
+  await a.in("phone", "removeEventListener('beforeunload', guard); clearInterval(beat); osc.stop(); d.callEnded(); d.setCallActive(false); 1");
+  const back = await until(async () => { const b = await a.born(); return b && b !== second; }, LIVE_MENDS_IN + 5000);
+  ok("and it is mended once the call is over", back && (await a.caseKept()));
+  await a.quit().catch(() => {});
+};
+tests["a crashed phone behind Cases"] = async function () {
+  const a = await behindCases("crash");
+  const back = [];
+  for (let i = 0; i < 4 && !a.gone; i++) {
+    const was = await a.born();
+    a.main(`page("https://eskewphone.info").forcefullyCrashRenderer()`).catch(() => {});
+    back.push(!!was && !!(await until(async () => { const b = await a.born(); return b && b !== was; }, 8000)));
+    await sleep(LIVE_MENDS_IN);
+  }
+  // Each one is a first crash: the page was well again in between. Today's app loads it
+  // again every time, and never gets as far as closing itself to clear its files.
+  ok("the phone crashes with the panel closed, four times: back each time, and the app never closes itself", back.length === 4 && back.every(Boolean) && !a.gone && (await a.shut().catch(() => false)) && (await a.caseKept().catch(() => false)), back.join());
+  if (!a.gone) await a.quit().catch(() => {});
+};
+tests["Sign out with no case page open"] = async function () {
+  const ASK = "(async () => { const t = performance.now(); const v = await eskewDesktop.beforeSignOut(); return [v, Math.round(performance.now() - t)]; })()";
+  const bad = [];
+  const atOnce = async (a, where, js = ASK) => { const [v, ms] = await a.in("phone", js); if (v !== true || ms > 400) bad.push(`${where}: ${v} in ${ms} ms`); info(`${where}: ${v} in ${ms} ms`); if ((await a.main("pages().length")) > 1 && (await a.bar()).words) bad.push(`${where}: a question`); };
+  const up = (a) => until(async () => (await a.in("phone", "document.readyState")) === "complete", 20000);
+  const reload = async (a) => { await a.in("phone", "window.old = 1"); await a.main(`page("https://eskewphone.info").reload()`); await until(() => a.in("phone", "document.readyState === 'complete' && !window.old")); };
+  state.on = null; state.who = "ana";
+  const off = await launch("ask-off");
+  await up(off); await atOnce(off, "never on, just opened");
+  await reload(off); await atOnce(off, "never on, page just loaded again");
+  await off.main("main_().close()"); await atOnce(off, "never on, window closed to the tray");
+  await off.main("main_().show()"); await off.quit();
+  const cold = await launch("ask-cold", { saved: true });
+  await up(cold); await atOnce(cold, "one window, nobody named yet");
+  await cold.quit();
+  const a = await behindCases("ask-now-off");
+  await atOnce(a, "turned off this very moment, with words on the case page", `eskewDesktop.phonePerson('ana', false), ${ASK}`);
+  state.on = false; await reload(a); await atOnce(a, "turned off, page just loaded again");
+  await a.main("main_().close()"); await atOnce(a, "turned off, window closed to the tray");
+  await a.main("main_().show()"); await a.quit();
+  ok("no case page open: Sign out gets its yes at once, with no question, every time", bad.length === 0, bad.join(" | "));
+  state.on = true;
+};
+
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(130));
 process.on("exit", () => apps.forEach((a) => a.gone || a.proc?.kill("SIGKILL"))); // never leave an app running
 (async () => {
@@ -812,7 +911,7 @@ process.on("exit", () => apps.forEach((a) => a.gone || a.proc?.kill("SIGKILL")))
       if (ONLY && ![...(ONLY === "opens every time" ? [] : ["layout"]), ...ONLY.split("|")].includes(name)) continue;
       console.log(`\n${name}`);
       try { await Promise.race([fn.call(ctx), new Promise((_, no) => setTimeout(() => no(new Error("took too long")), Math.max(100000, STARTS * 15000)).unref())]); } catch (e) { ok(name + ": ran to the end", false, e.message.split("\n")[0]); }
-      const held = state.phoneSlow || []; Object.assign(state, { phoneSlow: null, slowPicture: false, casesSlow: false, casesDown: false, phoneDown: false, readFails: false }); held.forEach((f) => f());
+      const held = state.phoneSlow || []; Object.assign(state, { phoneSlow: null, slowPicture: false, casesSlow: false, casesDown: false, phoneDown: false, phoneBlank: false, readFails: false }); held.forEach((f) => f());
     }
   } finally {
     for (const a of apps) await a.stop();

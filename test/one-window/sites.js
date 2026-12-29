@@ -98,7 +98,9 @@ exports.start = async (cert, state) => {
     if (req.url.startsWith("/sign-in")) { state.who = new URL(req.url, "https://x").searchParams.get("who"); return res.writeHead(204).end(); }
     state.phoneLoads.push(req.url);
     if (state.phoneDown) return req.socket.destroy();
-    const answer = () => html(res, PHONE(req.url, state));
+    // A page that loads "fine" and shows nothing at all.
+    const blank = state.phoneBlank;
+    const answer = () => html(res, blank ? "<!doctype html><title>Eskew Phone</title><body style='background:#0b1220'><script>1</script></body>" : PHONE(req.url, state));
     if (state.phoneSlow) state.phoneSlow.push(answer); else answer();
   });
   const cases = await listen((req, res) => {
