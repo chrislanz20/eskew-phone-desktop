@@ -59,7 +59,7 @@ jobs:
         run: |
           npm ci; if ($LASTEXITCODE) { exit 1 }
           npm run build:ts; if ($LASTEXITCODE) { exit 1 }
-          npx --no-install electron-builder --win --publish never -c.extraMetadata.version=1.0.99; if ($LASTEXITCODE) { exit 1 }
+          npx --no-install electron-builder --win --publish never '-c.extraMetadata.version=1.0.99'; if ($LASTEXITCODE) { exit 1 }
       - name: Build today's
         if: ${{ startsWith(matrix.kind, 'over-') || startsWith(matrix.kind, 'self-') }}
         shell: pwsh

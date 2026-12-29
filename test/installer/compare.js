@@ -36,6 +36,8 @@ const [da, db] = [appDir(old), appDir(neu)]; lists("app folder", walk(da), walk(
 const res = (d) => (process.platform === "darwin" ? path.join(d, "Eskew Phone.app/Contents/Resources") : path.join(d, "resources"));
 const inside = (d) => { const f = path.join(res(d), "app.asar"); return asar.listPackage(f, {}).filter((p) => { const s = asar.statFile(f, p.replace(/^[\\/]/, "")); return !s.files; }).map((p) => [p, sha(asar.extractFile(f, p.replace(/^[\\/]/, "")))]); };
 lists("app.asar", inside(da), inside(db));
+const flat = (l) => l.map(([p, h]) => [p.replace(/^.*node_modules[\\/]/, "node_modules/").replace(/\\/g, "/"), h]).sort((x, y) => (x[0] + x[1] < y[0] + y[1] ? -1 : 1));
+const [fa, fb] = [inside(da), inside(db)].map(flat); line(JSON.stringify(fa) === JSON.stringify(fb), `app.asar, wherever each part's folder sits: ${fb.length} files, names and contents`);
 const yml = [da, db].map((d) => fs.readFileSync(path.join(res(d), "app-update.yml"), "utf8")); line(yml[0] === yml[1], `app-update.yml: ${JSON.stringify(yml[1])}${yml[0] === yml[1] ? "" : " OLD " + JSON.stringify(yml[0])}`);
 if (process.platform === "win32") for (const what of ["VersionInfo | Select-Object ProductName,ProductVersion,FileVersion,FileDescription,CompanyName,LegalCopyright,OriginalFilename,InternalName"]) {
   const ask = (f) => cp.execFileSync("powershell", ["-NoProfile", "-Command", `(Get-Item '${f}').${what} | ConvertTo-Json -Compress; Add-Type -AssemblyName System.Drawing; $i=[System.Drawing.Icon]::ExtractAssociatedIcon('${f}').ToBitmap(); $s=New-Object IO.MemoryStream; $i.Save($s,'Png'); (Get-FileHash -InputStream ([IO.MemoryStream]::new($s.ToArray()))).Hash; (Get-AuthenticodeSignature '${f}').Status`], { encoding: "utf8" }).trim().replace(/\s+/g, " ");
