@@ -82,6 +82,30 @@ export async function isEmptyPage(wc: WebContents): Promise<boolean> {
   return Promise.race([answer, late]);
 }
 
+/** The phone page while nobody can see it: is there nothing on it at all? Any words,
+    picture, box or button that has a size counts as something. A page that says
+    nothing for ten seconds is stuck, and a stuck page can't ring either. */
+export async function showsNothing(wc: WebContents): Promise<boolean> {
+  if (wc.isDestroyed()) return false;
+  const js = `(() => {
+    const b = document.body;
+    if (!b) return true;
+    if (b.innerText.trim() !== "") return false;
+    for (const el of b.querySelectorAll("*")) {
+      const r = el.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) continue;
+      const s = getComputedStyle(el);
+      if (s.visibility !== "visible") continue;
+      if (/^(img|svg|canvas|video|iframe|input|textarea|select|button)$/i.test(el.tagName) || s.backgroundImage !== "none" || parseFloat(s.borderTopWidth) > 0) return false;
+    }
+    return true;
+  })()`;
+  let timer: NodeJS.Timeout | undefined;
+  const stuck = new Promise<boolean>((r) => (timer = setTimeout(() => r(true), 10000)));
+  const answer = wc.mainFrame.executeJavaScript(js).then((v: unknown) => v === true, () => false);
+  return Promise.race([answer, stuck]).finally(() => clearTimeout(timer));
+}
+
 /** `askPage`: also ask the page's own "leave without saving?" guard. A page that
     does not answer in time counts as unsaved: better one question too many. */
 export async function hasUnsavedTyping(wc: WebContents, askPage: boolean): Promise<boolean> {

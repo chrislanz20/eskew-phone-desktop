@@ -22,10 +22,10 @@ import {
 import { log } from "./logger";
 import { handleIncomingCall } from "./incoming-call";
 import { OneShell, WINDOW_BUTTONS } from "./one-shell";
-import { CallWaiting, caseView, Ending, isPerson, NOBODY, ownerAtStart, ownerGone, ownerHears, ownerWiped, personLeft, type Asked, type Owner } from "./case-rules";
+import { CallWaiting, caseView, Ending, isPerson, NOBODY, ownerAtStart, ownerGone, ownerHears, ownerWiped, personLeft, phoneLook, type Asked, type Owner } from "./case-rules";
 import { clearCaseLogin, readOwner, sameOnDisk, saveOwner } from "./one-switch";
 import { attachContextMenu, installApplicationMenu, type OneWindowMenu } from "./edit-menu";
-import { sawTyping } from "./page-watch";
+import { sawTyping, showsNothing } from "./page-watch";
 import {
   DIAL_SCHEME,
   dialLinkFromArgv,
@@ -248,29 +248,40 @@ const HEALTH_RECHECK_DURING_CALL_MS = 30000;
 // (Re)arm the post-load health check. Called from did-finish-load, so it covers
 // the cold start and every reload/recovery — and re-armed with a shorter delay
 // when a black screen is confirmed but deferred behind a live call.
-function scheduleHealthCheck(win: BrowserWindow, delayMs = HEALTH_CHECK_DELAY_MS): void {
+// One window: the same check at the same moments, panel open or closed; only the way
+// of looking differs (phoneLook). `read`: this load's page was read and is fine.
+function scheduleHealthCheck(win: BrowserWindow, delayMs = HEALTH_CHECK_DELAY_MS, read = false): void {
   clearHealthCheck();
   healthCheckTimer = setTimeout(async () => {
     healthCheckTimer = null;
     if (recovering || isShowingErrorPage || win.isDestroyed()) return;
     // Only judge the real app — never the local error page.
     if (!phonePage(win).getURL().startsWith(APP_URL)) return;
-    // A closed phone panel is off the screen, so its picture proves nothing.
-    // Look again once it is open; never reload it for a picture nobody sees.
-    if (one && !(one.isPhoneOnScreen() && win.isVisible() && !win.isMinimized())) {
-      scheduleHealthCheck(win, HEALTH_RECHECK_DURING_CALL_MS);
-      return;
-    }
+    const how = (): "picture" | "page" | "later" =>
+      one ? phoneLook({ onScreen: one.isPhoneOnScreen() && win.isVisible() && !win.isMinimized(), read }) : "picture";
+    if (how() === "later") return scheduleHealthCheck(win, BLACK_CONFIRM_DELAY_MS, true);
+    let last = "picture";
+    const looksDead = (): Promise<boolean> => {
+      last = how() === "picture" ? "picture" : "page";
+      return last === "picture" ? looksBlack(win) : showsNothing(phonePage(win));
+    };
+    const healthy = (): void => {
+      recoveryAttempt = 0; // confirmed healthy — reset the ladder
+      if (last === "page" && !healthCheckTimer) scheduleHealthCheck(win, BLACK_CONFIRM_DELAY_MS, true);
+    };
 
-    if (!(await looksBlack(win))) {
+    if (!(await looksDead())) {
       log.info("[main] health check: render OK");
-      recoveryAttempt = 0; // confirmed healthy paint — reset the ladder
+      healthy();
       return;
     }
     // Re-confirm to rule out a transient black frame mid-render.
     await new Promise((res) => setTimeout(res, BLACK_CONFIRM_DELAY_MS));
     if (recovering || isShowingErrorPage || win.isDestroyed()) return;
-    if (await looksBlack(win)) {
+    if (one && healthCheckTimer) return; // the page loaded again meanwhile: that load has its own check
+    if (await looksDead()) {
+      // Empty because another page is on its way in: look at that one.
+      if (last === "page" && phonePage(win).isLoadingMainFrame()) return scheduleHealthCheck(win, BLACK_CONFIRM_DELAY_MS);
       // The screen looks dead — but the audio path may well be alive, and a
       // reload is guaranteed to kill any call in progress. capturePage is a
       // heuristic (and GPU-dependent itself), so while a call is live we only
@@ -288,7 +299,7 @@ function scheduleHealthCheck(win: BrowserWindow, delayMs = HEALTH_CHECK_DELAY_MS
       recover(win, "Black screen detected");
     } else {
       log.info("[main] health check: render OK (recovered from transient)");
-      recoveryAttempt = 0;
+      healthy();
     }
   }, delayMs);
 }

@@ -91,6 +91,10 @@ for (const casesShown of tf) for (const panelClosed of tf) for (const last of ["
   eq(o.shortcutFor({ window: "main", casesShown, panelClosed, last }), casesShown && (panelClosed || last === "cases") ? "cases" : "phone");
 }
 
+// A phone page behind a closed panel is read on the first look, never left for later.
+for (const read of tf) eq(o.phoneLook({ onScreen: true, read }), "picture", "on the screen: today's look");
+eq([o.phoneLook({ onScreen: false, read: false }), o.phoneLook({ onScreen: false, read: true })], ["page", "later"]);
+
 // Where a case page that leaves for another site ends up.
 eq(r.redirectTarget(`${cases}/api/connect`, "https://login.example.com/x"), `${cases}/api/connect`);
 eq(r.redirectTarget(`${cases}/f/1`, "https://a.supabase.co/storage/v1/x"), "https://a.supabase.co/storage/v1/x");

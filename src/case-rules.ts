@@ -220,3 +220,13 @@ export function shortcutFor(f: { window: "main" | "second" | "none"; casesShown:
   if (f.window !== "main") return f.window;
   return !f.casesShown || (f.last === "phone" && !f.panelClosed) ? "phone" : "cases";
 }
+
+// ---- 7. Is the phone page blank? ---------------------------------------------
+
+/** How to look, on today's timing whatever the panel does. On the screen: at its
+    picture, as today. Off the screen a picture proves nothing, so the page itself is
+    read, once per load; its picture is then looked at when it is next on the screen. */
+export function phoneLook(f: { onScreen: boolean; read: boolean }): "picture" | "page" | "later" {
+  if (f.onScreen) return "picture";
+  return f.read ? "later" : "page";
+}
