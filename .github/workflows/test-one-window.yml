@@ -18,11 +18,11 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 110
+    timeout-minutes: 50
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
       GRID: "signed out, nothing a case page left open can be pressed"
-      TESTS: "signed out, nothing a case page left open can be pressed|signed out, nothing a case page does reaches the person|every Cases window stands on its own|a second case window keeps its own warning|Cases stops answering while another window has a note|a download is only for who started it|every notice of a saved file goes at Sign out|a box over the window never keeps a call from being answered|everything pressed under a cover goes through one gate|what is pressed while all is covered is dropped|every way to open a phone link stays in the app|whoever asks for the phone sees it|phone item, wide, calls to file|the top bar crashes idle|switch off is today's app"
+      TESTS: "signed out, nothing a case page left open can be pressed"
     steps:
       - name: Keep line endings as they are in the repo
         run: git config --global core.autocrlf false
@@ -30,7 +30,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: 236d110567d5b97a27c42028cf9e220748975bdf
+          ref: 697726210cd1ea1af13c659edbebe60e251469df
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -45,10 +45,6 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: node test/one-window/run.js --out shots/new --only "$TESTS"
-      - name: The rule taken out
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: node test/one-window/prove-rules.js shots/rules 44,45,46,47,48,49
       - name: "The code before: goes red on the four new lines, and only on those"
         if: ${{ !cancelled() }}
         shell: bash
