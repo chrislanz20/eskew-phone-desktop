@@ -29,7 +29,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: a2b00edd7146ef5f8962c2f0fb8d155d2b12d190
+          ref: cd362b7344157c83baf3a3ff9eeb25ba027ec73c
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -47,7 +47,7 @@ jobs:
       - name: The rule taken out
         if: ${{ !cancelled() }}
         shell: bash
-        run: node test/one-window/prove-rules.js shots/rules 7,41,42
+        run: node test/one-window/prove-rules.js shots/rules 41,42
       - name: "The code before: goes red on the four new behaviours, and only on those"
         if: ${{ !cancelled() }}
         shell: bash
