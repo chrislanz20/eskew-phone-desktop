@@ -1586,7 +1586,7 @@ tests["Cases comes back just after Reload is pressed"] = async function () {
     const was = await births(), proc = await pid(), end = Date.now() + ms;
     await js(0, `setTimeout(() => { while (Date.now() < ${end}); }, 50); 1`); await sleep(400);
     await a.main(`(() => { const w = ${wc(0)}; for (const type of ["mouseDown", "mouseUp"]) w.sendInputEvent({ type, x: 5, y: 5, button: "left", clickCount: 1 }); return 1; })()`);
-    let asked = false; while (Date.now() < end - 1300) { if (/every Cases window/.test(await words())) { asked = true; await a.click("bar", "#no"); } await sleep(100); }
+    let asked = false; while (Date.now() < end - 1300) { const q = await words(); if (q) { asked ||= /every Cases window/.test(q); await a.click("bar", "#no"); } await sleep(100); } // the second window, in the same process, asks for itself too
     await sleep(end - 900 - Date.now()); await a.click("bar", '[data-id="reload"]');
     const left = end - Date.now(), under = await a.covers(); let said = "";
     const until_ = end + 6000; while (Date.now() < until_) { said ||= await words(); await sleep(150); }
@@ -1608,18 +1608,19 @@ tests["Cases comes back just after Reload is pressed"] = async function () {
   await a.stop();
 };
 
-// The eighteenth review: a box with nothing in it was never unsaved. scripts/check-typing.js has every way.
+// The eighteenth and nineteenth reviews: a box with nothing in it was never unsaved, and what the page put in it later was never seen. scripts/check-typing.js has every way.
 tests["a saved note is emptied"] = async function () {
   const a = await behindCases("emptied");
   const asks = () => until(async () => /isn't saved/.test((await a.bar()).words || ""), 5000).catch(() => false);
   await a.in("cases", "note.value = ''"); // the page empties the half a note that was typed: sent
   await a.click("bar", '[data-id="reload"]'); await sleep(2500);
   ok("typed, then emptied by the page: Reload asks nothing", !(await a.bar()).words && (await a.in("cases", "note.value")) === "");
-  await a.in("cases", "note.value = 'a saved note'"); await a.click("cases", "#note");
-  await a.main(`(() => { const w = page("https://eskew-os.vercel.app"); w.selectAll(); for (const type of ["keyDown", "keyUp"]) w.sendInputEvent({ type, keyCode: "Backspace" }); return 1; })()`); await sleep(400);
+  const erase = () => a.main(`(() => { const w = page("https://eskew-os.vercel.app"); w.selectAll(); for (const type of ["keyDown", "keyUp"]) w.sendInputEvent({ type, keyCode: "Backspace" }); return 1; })()`).then(() => sleep(400));
+  await a.click("cases", "#note"); await a.write("cases", "oops"); await erase();
+  await a.in("cases", "note.value = 'a saved note'"); await erase();
   const empty = (await a.in("cases", "note.value")) === "";
   a.main("E.app.quit()").catch(() => {}); const asked = await asks();
-  ok("a saved note, all selected and deleted, then quit: it asks", empty && !!asked && !a.gone, `empty: ${empty}, asked: ${asked}`);
+  ok("typed and erased, the page brings a saved note into the same box, all of it deleted, quit: it asks", empty && !!asked && !a.gone, `empty: ${empty}, asked: ${asked}`);
   await a.stop();
 };
 
