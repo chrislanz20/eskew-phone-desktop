@@ -22,7 +22,7 @@ jobs:
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
       GRID: "signed out, nothing a case page left open can be pressed"
-      TESTS: "signed out, nothing a case page left open can be pressed"
+      TESTS: "signed out, nothing a case page left open can be pressed|signed out, nothing a case page does reaches the person|a box over the window never keeps a call from being answered"
     steps:
       - name: Keep line endings as they are in the repo
         run: git config --global core.autocrlf false
@@ -30,7 +30,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: 697726210cd1ea1af13c659edbebe60e251469df
+          ref: 6deaff50def81efa614a3d48272f4e1d25670f9f
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -45,7 +45,7 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: node test/one-window/run.js --out shots/new --only "$TESTS"
-      - name: "The code before: goes red on the four new lines, and only on those"
+      - name: "The code before: goes red on the five new lines, and only on those"
         if: ${{ !cancelled() }}
         shell: bash
         run: |
@@ -54,9 +54,9 @@ jobs:
           node test/one-window/run.js --out shots/before --only "$GRID" || echo "red, as it should be: which ones is checked next"
           node -e '
             const red = JSON.parse(require("fs").readFileSync("shots/before/results.json", "utf8")).filter((r) => !r.pass).map((r) => r.name);
-            const want = [/right-click menu is open, Sign out: it is closed/, /press in it that was still on its way does nothing/, /open, Sign out: what is pressed in it then reaches no case/, /allowed, then Sign out, then it is drawn/];
+            const want = [/right-click menu is open, Sign out: it is closed/, /press in it that was still on its way does nothing/, /open, Sign out: what is pressed in it then reaches no case/, /question is allowed, then Sign out, then it is drawn/, /print window is allowed, then Sign out, then it is drawn/];
             const right = red.length === want.length && want.every((w, i) => w.test(red[i]));
-            console.log(right ? "BEFORE  red on exactly the four new lines" : "BEFORE  WRONG: red on " + JSON.stringify(red));
+            console.log(right ? "BEFORE  red on exactly the five new lines" : "BEFORE  WRONG: red on " + JSON.stringify(red));
             process.exit(right ? 0 : 1);'
       - uses: actions/upload-artifact@v4
         if: always()
