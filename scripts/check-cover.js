@@ -154,7 +154,7 @@ const nothing = { setPermissionRequestHandler() {}, setPermissionCheckHandler() 
 const electron = {
   app: { getVersion: () => "1", getPath: () => "/", isPackaged: false, on() {}, getName: () => "x", setPath() {} }, BrowserWindow: Window, WebContentsView: View, Notification: class { static isSupported() { return false; } },
   nativeTheme: { shouldUseHighContrastColors: true }, systemPreferences: { getAnimationSettings: () => ({ shouldRenderRichAnimation: false }) }, session: { fromPartition: () => nothing }, shell: { openExternal: () => { day.outside = (day.outside || 0) + 1; return Promise.resolve(); } }, Menu: { buildFromTemplate: (items) => ({ items, popup() { if (day.menu) day.menu.up = false; day.menu = Object.assign(this, { up: true, of: day.clickedOn }); }, closePopup() { this.up = false; } }) },
-  clipboard: { writeText: () => void day.copied++ }, webContents: { getFocusedWebContents: () => focused }, dialog: {}, ipcMain: new EventEmitter(),
+  clipboard: { writeText: () => void day.copied++ }, webContents: { getFocusedWebContents: () => focused }, dialog: { showMessageBox: (win, o) => day.drawsQuestion(win, o) }, ipcMain: new EventEmitter(),
 };
 const load = Module._load;
 Module._load = (name, ...a) => (name === "electron" ? electron : /[/\\]?logger$/.test(name) ? { log: { info() {}, warn() {}, error() {} } } : /chrome$/.test(name) ? { openInChrome() { day.outside = (day.outside || 0) + 1; } } : load(name, ...a));
@@ -163,7 +163,7 @@ const { OneShell } = require(path.join(DIST, "one-shell.js"));
 // ---- a day ---------------------------------------------------------------------
 class Broken extends Error { constructor(rule, why) { super(`${rule}: ${why}`); this.rule = rule; } }
 const random = (s) => () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-const seen = { ended: 0, replaced: 0, typed: 0, switched: 0, askedForWhileCovered: 0, keysOnACover: 0, asked: 0, askedTwice: 0, callStoppedIt: 0, wentBack: 0, yesInARow: 0, pressedUnderACover: 0, lifted: 0, killed: 0, cameBack: 0, unseenSteps: 0, windowsWhileUnseen: 0, windowsFromAFrozenPage: 0, menus: 0, picked: 0, pickedUnseen: 0, boxes: 0, boxesCutOff: 0 };
+const seen = { ended: 0, replaced: 0, typed: 0, switched: 0, askedForWhileCovered: 0, keysOnACover: 0, asked: 0, askedTwice: 0, callStoppedIt: 0, wentBack: 0, yesInARow: 0, pressedUnderACover: 0, lifted: 0, killed: 0, cameBack: 0, unseenSteps: 0, windowsWhileUnseen: 0, windowsFromAFrozenPage: 0, menus: 0, picked: 0, pickedUnseen: 0, boxes: 0, boxesCutOff: 0, answered: 0 };
 const CASES = "https://eskew-os.vercel.app", PHONE = "https://eskewphone.info";
 
 class Day {
@@ -223,24 +223,36 @@ class Day {
   opensBox(p, kind, late = 0) {
     if (!p || p === this.phone || p.gone || p.crashed || p.hung || this.box_ || !p.url.startsWith("https:")) return;
     if (/^(viewer|picker)$/.test(kind) && this.away(p)) return; // those take a click on the page
+    if (kind === "question" && this.shell.pageAsks) { // the app draws it, and answers the page itself
+      const b = (this.box_ = { p, kind, nav: p.nav, on: null, late }), wakes = () => this.pages().forEach((x) => x !== this.phone && !x.hung && x.waiting.splice(0).forEach((f) => f()));
+      return this.shell.pageAsks(p, true, "Delete it?", (yes) => { if (this.box_ === b) this.box_ = null; seen.answered++; if (yes && this.away(p)) this.failed = new Broken("H", "the question of somebody who signed out was answered with OK"); wakes(); });
+    }
     if (/^(question|print)$/.test(kind) && this.shell.may && !(this.shell.mayBox ? this.shell.mayBox(p) : this.shell.may("case-box"))) return;
     const b = (this.box_ = { p, kind, nav: p.nav, on: null }), up = () => { if (this.box_ !== b) return; b.on = this.windowOf(p); seen.boxes++; };
     if (late) setTimeout(up, late); else up();
   }
+  /** dialog.showMessageBox: on the screen a moment later; the app's own signal takes it away. */
+  drawsQuestion(win, o) {
+    const b = this.box_; return new Promise((r) => {
+      const up = () => { if (this.box_ !== b || o.signal.aborted) return; b.on = win; seen.boxes++; }; b.press = () => r({ response: 0 });
+      o.signal.addEventListener("abort", () => { if (this.box_ === b) this.box_ = null; r({ response: o.cancelId }); }); if (b.late) setTimeout(up, b.late); else up(); });
+  }
   holds(p) { const b = this.box_; return !!b && b.kind !== "picker" && !b.dead && p !== this.phone && this.pages().includes(p); }
   locksOne() { return this.win.boxed || !!this.box_; }
   /** Its page is gone. The browser engine takes its question away; Print and the picker stay until somebody shuts them. */
-  boxLoses(p) { const b = this.box_; if (!b || b.p !== p) return; b.dead = true; if (!this.shell.casesShown) seen.boxesCutOff++; if (b.kind === "question" || !b.on || b.on.webContents === p) this.box_ = null; }
+  boxLoses(p) { const b = this.box_; if (!b || b.p !== p) return; b.dead = true; if (!this.shell.casesShown) seen.boxesCutOff++;
+    if (b.kind === "question" && b.on && !b.press) p.deaf = true; // Electron 33 takes it away and never answers it: no page in there takes a click or a key again (measured on Windows)
+    if (b.kind === "question" || !b.on || b.on.webContents === p) this.box_ = null; }
   /** OK, Print or Open is pressed in it. */
   boxPress() {
-    const b = this.box_; if (!b?.on) return; this.box_ = null; if (b.dead) return;
+    const b = this.box_; if (!b?.on) return; if (b.press) return b.press(); this.box_ = null; if (b.dead) return;
     if (this.away(b.p)) return void (this.failed = new Broken("H", `the ${b.kind} of somebody who signed out was answered, and their page did it`));
     this.shell.boxOver?.(b.p); this.pages().forEach((p) => p !== this.phone && !p.hung && p.waiting.splice(0).forEach((f) => f()));
   }
   /** Signed out: the case pages are still there, and nobody sees them. */
   away(p) { return p !== this.phone && !this.shell.casesShown; }
   hidden() {
-    if (this.shell.casesShown) { if (this.children.some((w) => !w.gone && !w.up)) throw new Broken("H", "a Cases window never came back"); return; }
+    if (this.shell.casesShown) { if (this.pages().some((p) => p.deaf)) throw new Broken("B", "a case page is there and takes no click and no key any more"); if (this.children.some((w) => !w.gone && !w.up)) throw new Broken("H", "a Cases window never came back"); return; }
     if (this.cases) seen.unseenSteps++;
     if (this.children.some((w) => !w.gone && w.up)) throw new Broken("H", "a Cases window is on the screen, and nobody is signed in");
     if (this.pages().some((p) => this.away(p) && !p.muted)) throw new Broken("H", "a case page can still be heard");
@@ -548,6 +560,10 @@ const WRITTEN = {
     d.opensBox(p, kind); await pass(300); d.shell.showCases("hide"); await quiet(); d.check(); d.boxPress(); await pass(20000); d.check(); d.shell.showCases("show"); await pass(20000); d.check(); if (d.cases.crashed || d.children[0].webContents.crashed) throw new Broken("M", "a window never came back"); }]))),
   ...Object.fromEntries(["question", "print"].map((kind) => [`the ${kind} of a case page is allowed, then Sign out, then it comes up`, async (d) => {
     d.r = () => 0.5; await d.open(); d.opensBox(d.cases, kind, 40); await pass(10); d.shell.showCases("hide"); await pass(100); d.check(); d.boxPress(); await pass(3000); d.check(); }])),
+  "a note is typed, a question is open, Sign out and in again: the same page, with the note, and the answer was Cancel": async (d) => {
+    d.r = () => 0.5; await d.open(); d.type(d.cases); const was = d.cases.nav, two = d.children[0].webContents.nav; d.opensBox(d.cases, "question"); await pass(300); if (!d.box_?.on) throw new Broken("H", "nothing was asked"); d.shell.showCases("hide"); await pass(3000); d.check(); d.shell.showCases("show"); await pass(3000); d.check(); if (d.box_ || d.cases.nav !== was || d.children[0].webContents.nav !== two || !d.cases.words.length) throw new Broken("K", "the question took the page with it"); },
+  "a question stays open for minutes: nobody says that the page isn't answering": async (d) => {
+    d.r = () => 0.5; await d.open(); for (const p of [d.cases, d.children[0].webContents]) { d.opensBox(p, "question"); await pass(300); d.cases.emit("unresponsive"); d.children[0].webContents.emit("unresponsive"); await pass(60000); if (d.asking()) throw new Broken("Q", "it says so"); d.cases.emit("responsive"); d.boxPress(); await pass(100); d.check(); } },
   "nothing is open on a case page, Sign out: the pages stay as they are": async (d) => {
     d.r = () => 0.5; await d.open(); const was = [d.cases.nav, d.children[0].webContents.nav].join(); d.opensBox(d.cases, "question"); await pass(100); d.boxPress(); await pass(100); d.shell.showCases("hide"); await pass(3000); d.shell.showCases("show"); await pass(3000); d.check(); if ([d.cases.nav, d.children[0].webContents.nav].join() !== was) throw new Broken("R", "they were loaded again for nothing"); },
   "Calls to file, Cases is too busy to hear it, Sign out, signed in again, and only then it wakes": async (d) => {

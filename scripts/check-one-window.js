@@ -120,7 +120,7 @@ const read = (f) => fs.readFileSync(path.join(__dirname, "../src", f), "utf8").r
 const asked = (body) => [...body.matchAll(/\b(?:one|this|current)\??\.(?:command|may)\("([^"]+)"|\b(?:press|may)\("([^"]+)"/g)].map((m) => m[1] || m[2]);
 const gated = (what, body) => {
   const names = asked(body);
-  assert(names.length || /one\??\.(press|callLink|mayFile|noPhoneItem|mayBox)\(/.test(body), `${what} acts without asking the gate`);
+  assert(names.length || /one\??\.(press|callLink|mayFile|noPhoneItem|mayBox|pageAsks)\(/.test(body), `${what} acts without asking the gate`);
   for (const name of names) assert(name in COMMANDS, `${what}: "${name}" is not in the table`);
   n++;
 };
@@ -145,7 +145,10 @@ eq([E, S, M, T].map((x) => x.split(".popup(").length - 1).join(), "1,0,0,0", "on
 // Cases leaves the screen: what a case page left open on it goes too, before anybody else can press it.
 eq(/this\.casesShown = shown;\s+if \(was && !shown\) this\.clearScreen\(\);/.test(S), true, "in the same breath as Cases goes");
 eq(/clearScreen\(\): void \{\s+this\.caseMenu\?\.closePopup\(\);\s+this\.caseMenu = null;\s+this\.filing = false;/.test(S), true, "the menu is closed, and a press still on its way is off");
-eq(/find\(\(p\) => p\.box \|\| !windowOf\(p\)\.isEnabled\(\)\);[\s\S]{0,200}boxed\.wc\.forcefullyCrashRenderer\(\);/.test(S), true, "a box that is open, or allowed a moment ago, has no page left to answer to");
+eq(/find\(\(p\) => p\.box \|\| \(p\.question \? p\.question\.over : !this\.windowOf\(p\)\.isEnabled\(\)\)\);\s+for \(const p of pages\) p\.question\?\.close\(\);[\s\S]{0,200}boxed\.wc\.forcefullyCrashRenderer\(\);/.test(S), true, "its question is closed; a print window or file picker that is open, or allowed a moment ago, has no page left to answer to");
+// Ended with a question of Electron's own open, a page never takes a click or a key again: there are none of those.
+eq([/disableDialogs: true/.test(S), (S.match(/webPreferences: this\.casesPrefs\(\)/g) || []).length, /own\.apply|window\.(alert|confirm)\b(?! = )/.test(read("cases-preload.ts"))], [true, 2, false], "a case page's alert and question are the app's own, in every Cases window");
+eq(/end\(r\.response === 0 && this\.may\("case-box"\)\)/.test(S) && /p\.question\?\.close\(\);\s+\};\s+p\.wc\.on\("render-process-gone", fresh\)/.test(S), true, "OK asks again when it is pressed, and a page that is gone leaves no question behind");
 eq([/up: \(menu\) => \(this\.caseMenu = menu\)/.test(S), /"notifications"/.test(S)], [true, false], "the window knows the menu of a case page, and Cases has no pop-ups to leave behind");
 eq(/one\?\.command\(name, about\)/.test(M), true, "the app menu ends in the gate");
 

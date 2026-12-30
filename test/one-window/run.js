@@ -1962,7 +1962,7 @@ tests["signed out, nothing a case page left open can be pressed"] = async functi
   let ended = 0; // a page that dies twice in 30 seconds counts as broken: not what is tested here
   const heard = () => state.typed.filter((t) => /^cases:(answered|printed|picked)/.test(t)), wrong = [], cost = [];
   for (const [box, [js_, keys]] of Object.entries(BOXES)) for (const [where, wc] of PLACES) {
-    await sleep(Math.max(0, ended + 31000 - Date.now())); await front(wc); state.typed.length = 0; await js(wc, js_); const up = await until(async () => (await onScreen(a)).length, 8000); if (!up) wrong.push(`${box}, ${where}: it never came up`); await sleep(600);
+    await sleep(Math.max(0, ended + 31000 - Date.now())); await front(wc); state.typed.length = 0; const born = [await js(FIRST, "born"), await js(SECOND, "born")].join(); await js(wc, js_); const up = await until(async () => (await onScreen(a)).length, 8000); if (!up) wrong.push(`${box}, ${where}: it never came up`); await sleep(600);
     const pic = `${44 + Object.keys(BOXES).indexOf(box)}-${where === "Cases" ? "main" : "second"}`;
     ended = Date.now();
     if (where === "Cases") await a.main("leave()");
@@ -1970,20 +1970,26 @@ tests["signed out, nothing a case page left open can be pressed"] = async functi
       a.in("phone", "signOut()").catch(() => {}); const asked = await until(async () => /isn't answering/.test((await a.bar()).words || ""), box === "its file picker" ? 2500 : 6000);
       if (asked) await a.click("bar", "#yes"); await until(async () => (await a.in("phone", "location.pathname")) === "/login", 6000); ended = Date.now(); }
     await until(async () => !(await seen()), 6000); await sleep(1500); await a.shot(`${pic}-signed-out`);
-    const now = await onScreen(a, { keys }); await sleep(2500); const then = await onScreen(a);
-    info(`${box}, ${where}: open at Sign out [${up}], after it [${now.join(" + ")}], after a press [${then.join(" + ")}], the page heard [${heard().join()}]`);
-    if (heard().length || (box === "its own question" && now.length) || then.some((w) => /save/i.test(w))) wrong.push(`${box}, ${where}: after it ${now.join(" + ") || "nothing"}, after a press ${then.join(" + ") || "nothing"}, the page heard ${heard().join() || "nothing"}`);
+    const told = heard().join(), now = await onScreen(a, { keys }); await sleep(2500); const then = await onScreen(a);
+    info(`${box}, ${where}: open at Sign out [${up}], after it [${now.join(" + ")}], after a press [${then.join(" + ")}], the page heard [${told}] and then [${heard().join()}]`);
+    // Its own question ends at Sign out as if Cancel was pressed. Nothing else gets to a page, and nothing at all from the press.
+    if (told !== (box === "its own question" ? "cases:answered-false" : "") || heard().join() !== told || (box === "its own question" && now.length) || then.some((w) => /save/i.test(w))) wrong.push(`${box}, ${where}: after it ${now.join(" + ") || "nothing"}, after a press ${then.join(" + ") || "nothing"}, the page heard ${heard().join() || "nothing"}`);
     await onScreen(a, { shut: true }); await sleep(500); if (where !== "Cases") await a.in("phone", "signIn('ana')").catch(() => {}); await sleep(where === "Cases" ? 0 : 1500); await back();
     if (!(await a.main("main_().isEnabled()")) || (await a.main("E.BrowserWindow.getAllWindows().length")) !== 2) cost.push(`${box}, ${where}`);
+    if (box === "its own question" && [await js(FIRST, "born"), await js(SECOND, "born")].join() !== born) cost.push(`${box}, ${where}: the pages were loaded again for it`);
     for (const [there, wc2] of PLACES) { const bad = await works(wc2); if (bad) cost.push(`${box}, ${where}: afterwards ${there} is ${bad}`); if (box === "its own question") await a.shot(`${pic}-signed-in-again-${there === "Cases" ? "main" : "second"}`); }
   }
   ok("a case page's question, print window or file picker is open, Sign out: what is pressed in it then reaches no case", wrong.length === 0, wrong.join(" | "));
   ok("and at the next sign-in both Cases windows are there and work", cost.length === 0, cost.join(" | "));
 
   // Allowed, and Sign out is heard before Windows has drawn it.
-  await sleep(Math.max(0, ended + 31000 - Date.now())); await front(FIRST); state.typed.length = 0; await a.main(`E.ipcMain.once("cases:may-box", () => leave()); 1`); await a.in("cases", BOXES["its own question"][0]); await sleep(2500);
+  await sleep(Math.max(0, ended + 31000 - Date.now())); await front(FIRST); state.typed.length = 0; await a.main(`{ let once = () => { once = () => {}; leave(); }; for (const c of ["cases:asks", "cases:may-box"]) E.ipcMain.once(c, () => once()); } 1`); await a.in("cases", BOXES["its own question"][0]); await sleep(2500);
   const late = await onScreen(a, { keys: "{ENTER}" }); await sleep(800);
-  ok("a question is allowed, then Sign out, then it is drawn: it never comes up", late.length === 0 && heard().length === 0 && !(await seen()), `${late.join(" + ")}; ${heard().join()}`);
+  ok("a question is allowed, then Sign out, then it is drawn: it never comes up", late.length === 0 && /^(cases:answered-false)?$/.test(heard().join()) && !(await seen()), `${late.join(" + ")}; ${heard().join()}`);
+  await a.main(`for (const c of ["cases:asks", "cases:may-box"]) E.ipcMain.listeners(c).slice(1).forEach((f) => E.ipcMain.removeListener(c, f)); 1`); await back();
+  await front(FIRST); state.typed.length = 0; await a.main(`E.ipcMain.once("cases:may-box", () => leave()); 1`); await a.in("cases", BOXES["its print window"][0]); await sleep(2500);
+  const paper = await onScreen(a, { keys: "{ENTER}" }); await sleep(2500); const printed = await onScreen(a);
+  ok("a print window is allowed, then Sign out, then it is drawn: nothing in it prints the case", !printed.some((w) => /save/i.test(w)) && heard().length === 0 && !(await seen()), `${paper.join(" + ")} -> ${printed.join(" + ")}; ${heard().join()}`);
   await back();
 
   lists.push(await dropped("after a restart"));

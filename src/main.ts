@@ -1322,6 +1322,11 @@ app.whenReady().then(() => {
   ipcMain.on("cases:going-to", (e, url: unknown) => {
     if (one && typeof url === "string") one.goingTo(e.sender, url);
   });
+  // The page waits for this answer, as it does for the browser's own question.
+  ipcMain.on("cases:asks", (e, asks: unknown, text: unknown) => {
+    if (one) one.pageAsks(e.sender, asks === true, String(text), (yes) => (e.returnValue = yes));
+    else e.returnValue = false;
+  });
   ipcMain.on("cases:may-box", (e) => {
     e.returnValue = !!one?.mayBox(e.sender);
   });

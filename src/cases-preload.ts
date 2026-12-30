@@ -56,18 +56,26 @@ ipcRenderer.on("cases:calls-to-file", async () => {
   }
 });
 
-// The page's own alert, question and print window are boxes over the app's window. A page
-// that waits unseen for somebody who signed out may not open one: the app says so. And it is
-// told when the box is closed: one still open at Sign out is nobody else's to answer.
-const BOX = "eskew:box", OVER = "eskew:box-over";
+// The page's own alert and question are drawn by the app, which can take them away at Sign out
+// (one-shell.ts pageAsks). Its print window is still the browser's: a page that waits unseen for
+// somebody who signed out may not open one, and the app is told when it is closed.
+const ALERT = "eskew:alert", ASK = "eskew:ask", BOX = "eskew:box", OVER = "eskew:box-over";
+for (const name of [ALERT, ASK]) {
+  window.addEventListener(name, (e) => {
+    if (!ipcRenderer.sendSync("cases:asks", name === ASK, String((e as CustomEvent).detail))) e.preventDefault();
+  });
+}
 window.addEventListener(OVER, () => ipcRenderer.send("cases:box-over"));
 window.addEventListener(BOX, (e) => {
   if (!ipcRenderer.sendSync("cases:may-box")) e.preventDefault();
 });
-void webFrame.executeJavaScript(`for (const name of ["alert", "confirm", "print"]) {
-  const own = window[name];
-  window[name] = (...a) => {
-    if (!window.dispatchEvent(new Event("${BOX}", { cancelable: true }))) return name === "confirm" ? false : undefined;
-    try { return own.apply(window, a); } finally { window.dispatchEvent(new Event("${OVER}")); }
+void webFrame.executeJavaScript(`{
+  const says = (name, a) => window.dispatchEvent(new CustomEvent(name, { cancelable: true, detail: a.length ? String(a[0]) : "" }));
+  const print = window.print;
+  window.alert = (...a) => void says("${ALERT}", a);
+  window.confirm = (...a) => says("${ASK}", a);
+  window.print = () => {
+    if (!says("${BOX}", [])) return;
+    try { print.call(window); } finally { says("${OVER}", []); }
   };
 }`);

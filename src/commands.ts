@@ -91,5 +91,5 @@ export const NO_GATE: Record<string, string> = {
   "eskew:stay-signed-in": "the answer to Sign out, given on the phone page",
   "shell:ready": "the bar has loaded",
   "cases:going-to": "remembered for the page's own question",
-  "cases:box-over": "its own question or print window is closed",
+  "cases:box-over": "its own print window is closed",
 };

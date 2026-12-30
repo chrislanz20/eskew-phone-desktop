@@ -11,6 +11,7 @@
 import {
   app,
   BrowserWindow,
+  dialog,
   Notification,
   nativeTheme,
   session,
@@ -107,8 +108,10 @@ interface Page {
   mend: (() => void) | null;
   /** It stopped answering and hasn't started again. */
   stuck: boolean;
-  /** Its own question or print window was allowed, and it hasn't said that it is over. */
+  /** Its print window was allowed, and it hasn't said that it is over. */
   box: boolean;
+  /** Its own question that is on the screen now (pageAsks). `over`: something else locked the window already. */
+  question: { over: boolean; close(): void } | null;
 }
 
 /** One at a time: quit, restart or reset ("end"), sign out ("out"), one case page ("leave"). */
@@ -231,19 +234,25 @@ export class OneShell {
     this.focusLast();
   }
 
-  /** Cases leaves the screen: what a case page left open on it goes too. Its right-click menu is closed.
-      Its own question, its print window or a file picker can't be closed from here, and what is pressed in
-      it goes to the page: so the page goes instead, and with it every Cases window (they share one process).
-      They open again by themselves, unseen, as after a crash. (Sign out asked about anything typed first.) */
+  /** Cases leaves the screen: what a case page left open on it goes too. Its right-click menu and its own
+      question are closed (the question with Cancel), and the page stays as it was.
+      Its print window or a file picker can't be closed from here, and what is pressed in it goes to the
+      page: so the page goes instead, and with it every Cases window (they share one process). They open
+      again by themselves, unseen, as after a crash. (Sign out asked about anything typed first.) */
   private clearScreen(): void {
     this.caseMenu?.closePopup();
     this.caseMenu = null;
     this.filing = false; // Calls to file, pressed and not heard yet
-    const windowOf = (p: Page): BrowserWindow => [...this.caseWindows].find(([, its]) => its === p)?.[0] ?? this.win;
-    const boxed = this.allPages().slice(1).find((p) => p.box || !windowOf(p).isEnabled());
+    const pages = this.allPages().slice(1);
+    const boxed = pages.find((p) => p.box || (p.question ? p.question.over : !this.windowOf(p).isEnabled()));
+    for (const p of pages) p.question?.close();
     if (!boxed) return;
     log.warn("[one] Cases leaves the screen with a box of its own open: its pages start again");
     boxed.wc.forcefullyCrashRenderer();
+  }
+
+  private windowOf(p: Page): BrowserWindow {
+    return [...this.caseWindows].find(([, its]) => its === p)?.[0] ?? this.win;
   }
 
   private addCases(): void {
@@ -281,6 +290,7 @@ export class OneShell {
       preload: path.join(__dirname, "cases-preload.js"),
       plugins: true, // the PDF viewer inside document previews
       spellcheck: true,
+      disableDialogs: true, // a page's alert and question are the app's own: pageAsks
     };
   }
 
@@ -460,6 +470,8 @@ export class OneShell {
   private whenStuck(p: Page, end: () => void): void {
     let mine: Going | null = null;
     p.wc.on("unresponsive", () => {
+      // Waiting for an answer to a question is not a page that hangs. (One process: it holds them all up.)
+      if (this.allPages().some((x) => x.question)) return;
       log.warn("[one] a case page is not answering");
       p.stuck = true;
       if (this.going || !this.may("case-stuck")) return;
@@ -517,6 +529,7 @@ export class OneShell {
       mend: null,
       stuck: false,
       box: false,
+      question: null,
     };
     const fit = (): void => p.cover?.setBounds(p.area());
     if (own) on.on("bounds-changed", fit);
@@ -540,9 +553,13 @@ export class OneShell {
       p.mayGo = false;
       this.uncover(p, "load");
     };
-    p.wc.on("render-process-gone", () => (p.stuck = p.box = false));
-    p.wc.on("did-navigate", () => {
+    const fresh = (): void => {
       p.stuck = p.box = false;
+      p.question?.close();
+    };
+    p.wc.on("render-process-gone", fresh);
+    p.wc.on("did-navigate", () => {
+      fresh();
       p.mend = null;
       settle();
       if (this.going?.page === p) this.stop(); // the page that was asked about is gone
@@ -993,6 +1010,7 @@ export class OneShell {
       });
       child.on("closed", () => {
         this.caseWindows.delete(child);
+        its.question?.close();
         its.cover?.webContents.close();
         if (this.going?.page === its) this.stop();
       });
@@ -1308,7 +1326,33 @@ export class OneShell {
     this.press("phone");
   }
 
-  /** A case page is about to open its own question or print window: may it? It says when that is over. */
+  /** A case page's own alert or question. The app draws it, just as Electron would, and answers the page:
+      so the app can also take it away. (Electron can only do that by ending the page, and it then never
+      answers: no page in that process takes a click or a key again.) OK counts only while Cases is shown;
+      whatever else ends the question is Cancel. */
+  pageAsks(from: WebContents, asks: boolean, text: string, answer: (yes: boolean) => void): void {
+    const p = this.allPages().find((x) => x.wc === from);
+    if (!p || p.question || !this.may("case-box")) return answer(false);
+    const win = this.windowOf(p), off = new AbortController();
+    const end = (yes: boolean): void => {
+      if (p.question !== mine) return; // answered already
+      p.question = null;
+      answer(yes);
+    };
+    const mine = {
+      over: !win.isEnabled(),
+      close: () => {
+        end(false);
+        off.abort();
+      },
+    };
+    p.question = mine;
+    dialog
+      .showMessageBox(win, { message: text, signal: off.signal, ...(asks ? { buttons: ["OK", "Cancel"], defaultId: 0, cancelId: 1 } : { buttons: ["OK"], defaultId: -1, cancelId: 0 }) })
+      .then((r) => end(r.response === 0 && this.may("case-box")), () => end(false));
+  }
+
+  /** A case page is about to open its print window: may it? It says when that is over. */
   mayBox(from: WebContents): boolean {
     const p = this.allPages().find((x) => x.wc === from);
     if (!p || !this.may("case-box")) return false;
