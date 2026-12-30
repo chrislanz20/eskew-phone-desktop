@@ -17,6 +17,7 @@ import {
   shell,
   systemPreferences,
   WebContentsView,
+  type Menu,
   type Session,
   type WebContents,
 } from "electron";
@@ -106,6 +107,8 @@ interface Page {
   mend: (() => void) | null;
   /** It stopped answering and hasn't started again. */
   stuck: boolean;
+  /** Its own question or print window was allowed, and it hasn't said that it is over. */
+  box: boolean;
 }
 
 /** One at a time: quit, restart or reset ("end"), sign out ("out"), one case page ("leave"). */
@@ -155,6 +158,8 @@ export class OneShell {
   /** Calls to file was pressed and Cases has not heard it yet. A cover ends that. */
   private filing = false;
   private boxOpen = false;
+  /** The right-click menu that came up last on a case page. */
+  private caseMenu: Menu | null = null;
   private readonly phonePage: Page;
   private casesPage: Page | null = null;
   /** Somebody has used the phone page while it had the window to itself. */
@@ -200,11 +205,12 @@ export class OneShell {
   showCases(view: "show" | "hide" | "none"): void {
     this.casesWait = view === "show" && !this.casesShown && this.locked; // unlock() turns them on
     if (this.casesWait) return;
+    const shown = view === "show", was = this.casesShown;
+    this.casesShown = shown;
+    if (was && !shown) this.clearScreen();
     if (view === "none") this.dropCases();
     if (view === "show" && !this.cases) this.addCases();
-    const shown = view === "show";
-    if (shown === this.casesShown) return;
-    this.casesShown = shown;
+    if (shown === was) return;
     this.turn++;
     this.cases?.setVisible(shown);
     for (const w of this.caseWindows.keys()) if (!w.isDestroyed()) shown ? w.showInactive() : w.hide();
@@ -223,6 +229,21 @@ export class OneShell {
     }
     this.place();
     this.focusLast();
+  }
+
+  /** Cases leaves the screen: what a case page left open on it goes too. Its right-click menu is closed.
+      Its own question, its print window or a file picker can't be closed from here, and what is pressed in
+      it goes to the page: so the page goes instead, and with it every Cases window (they share one process).
+      They open again by themselves, unseen, as after a crash. (Sign out asked about anything typed first.) */
+  private clearScreen(): void {
+    this.caseMenu?.closePopup();
+    this.caseMenu = null;
+    this.filing = false; // Calls to file, pressed and not heard yet
+    const windowOf = (p: Page): BrowserWindow => [...this.caseWindows].find(([, its]) => its === p)?.[0] ?? this.win;
+    const boxed = this.allPages().slice(1).find((p) => p.box || !windowOf(p).isEnabled());
+    if (!boxed) return;
+    log.warn("[one] Cases leaves the screen with a box of its own open: its pages start again");
+    boxed.wc.forcefullyCrashRenderer();
   }
 
   private addCases(): void {
@@ -495,6 +516,7 @@ export class OneShell {
       trip: { go: () => undefined, at: 0 },
       mend: null,
       stuck: false,
+      box: false,
     };
     const fit = (): void => p.cover?.setBounds(p.area());
     if (own) on.on("bounds-changed", fit);
@@ -518,9 +540,9 @@ export class OneShell {
       p.mayGo = false;
       this.uncover(p, "load");
     };
-    p.wc.on("render-process-gone", () => (p.stuck = false));
+    p.wc.on("render-process-gone", () => (p.stuck = p.box = false));
     p.wc.on("did-navigate", () => {
-      p.stuck = false;
+      p.stuck = p.box = false;
       p.mend = null;
       settle();
       if (this.going?.page === p) this.stop(); // the page that was asked about is gone
@@ -529,6 +551,11 @@ export class OneShell {
     p.wc.on("did-navigate-in-page", () => p.wc.isLoadingMainFrame() || settle());
     p.wc.on("did-fail-load", (_e, _code, _desc, url, main) => main && url === p.next && settle());
     return p;
+  }
+
+  /** An item of a right-click menu acts on the page with the keyboard: Paste is typing too. */
+  private usedByMenu(): void {
+    for (const p of this.allPages()) if (p.wc.isFocused()) p.used = true;
   }
 
   /** From this moment no key and no click reaches the page. After 5 seconds the cover
@@ -761,7 +788,7 @@ export class OneShell {
 
   private setUpPhone(): void {
     const wc = this.phone.webContents;
-    attachContextMenu(this.win, wc, (name) => this.may(name), (url) => browserLink("phone", url));
+    attachContextMenu(this.win, wc, { may: (name) => this.may(name), inBrowser: (url) => browserLink("phone", url), used: () => this.usedByMenu() });
     wc.on("focus", () => (this.lastFocused = "phone"));
     wc.setWindowOpenHandler(({ url }) => {
       this.followFromPhone(url);
@@ -885,7 +912,12 @@ export class OneShell {
   /** The rules every case page gets, in the main window or a second one. */
   private applyCaseRules(p: Page, owner: BrowserWindow): void {
     const wc = p.wc;
-    attachContextMenu(owner, wc, (name) => this.may("case-menu") && this.may(name), (url) => browserLink("cases", url));
+    attachContextMenu(owner, wc, {
+      may: (name) => this.may("case-menu") && this.may(name),
+      inBrowser: (url) => browserLink("cases", url),
+      used: () => this.usedByMenu(),
+      up: (menu) => (this.caseMenu = menu),
+    });
     wc.setUserAgent(`${wc.getUserAgent()} EskewPhoneDesktop/${app.getVersion()}`);
 
     wc.setWindowOpenHandler(({ url }) => {
@@ -1276,6 +1308,18 @@ export class OneShell {
     this.press("phone");
   }
 
+  /** A case page is about to open its own question or print window: may it? It says when that is over. */
+  mayBox(from: WebContents): boolean {
+    const p = this.allPages().find((x) => x.wc === from);
+    if (!p || !this.may("case-box")) return false;
+    return (p.box = true);
+  }
+
+  boxOver(from: WebContents): void {
+    const p = this.allPages().find((x) => x.wc === from);
+    if (p) p.box = false;
+  }
+
   callLink(url: string): void {
     if (/^(eskewphone|tel):/i.test(url)) this.command("case-link", url);
   }
@@ -1375,9 +1419,11 @@ function configureCasesSession(ses: Session, shellNow: OneShell): void {
   // or live. Electron grants everything when no handler is set, so this is what
   // keeps the rest off.
   const allowed = (permission: string, media: readonly string[] | undefined): boolean => {
-    if (!current?.may("case-permission")) return false; // signed out: no pop-ups with client names
+    if (!current?.may("case-permission")) return false;
     if (permission === "media") return !!media && media.length > 0 && media.every((m) => m === "audio") && !current?.callActive;
-    return ["notifications", "clipboard-sanitized-write", "fullscreen"].includes(permission);
+    // No notifications: the case site has none, and one would stay in Windows' list, client's name and
+    // all, for whoever signs in next.
+    return ["clipboard-sanitized-write", "fullscreen"].includes(permission);
   };
   ses.setPermissionRequestHandler((_wc, permission, callback, details) => {
     const media = "mediaTypes" in details ? details.mediaTypes : undefined;

@@ -50,13 +50,13 @@ export const COMMANDS = {
   "case-phone-item": "works", // "Phone" in Cases' own menu
   "open-phone": "works",
   // They put something on the screen, and nothing on a page moves for them.
-  menu: "works", // the right-click menu itself
+  menu: "works", // the right-click menu: asked before it comes up, and again by every item pressed in it
   "case-menu": "works", // the same on a case page, and all that is pressed in it
   "case-tell": "works", // a notice from Cases in the bar
   "case-box": "works", // a page's own alert, question or print window
   "case-stuck": "works", // a case page stopped answering, and the app asks about it
   "case-download": "works",
-  "case-permission": "works", // pop-ups, the microphone, full screen
+  "case-permission": "works", // the microphone, full screen
 } as const;
 
 export type Command = keyof typeof COMMANDS;
@@ -91,4 +91,5 @@ export const NO_GATE: Record<string, string> = {
   "eskew:stay-signed-in": "the answer to Sign out, given on the phone page",
   "shell:ready": "the bar has loaded",
   "cases:going-to": "remembered for the page's own question",
+  "cases:box-over": "its own question or print window is closed",
 };

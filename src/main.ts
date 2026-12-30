@@ -1323,8 +1323,9 @@ app.whenReady().then(() => {
     if (one && typeof url === "string") one.goingTo(e.sender, url);
   });
   ipcMain.on("cases:may-box", (e) => {
-    e.returnValue = !one || one.may("case-box");
+    e.returnValue = !!one?.mayBox(e.sender);
   });
+  ipcMain.on("cases:box-over", (e) => one?.boxOver(e.sender));
   // The page may have been too busy to hear the press until now: it asks whether it still counts.
   ipcMain.handle("cases:may-file", (e) => !!one?.isCasePage(e.sender) && one.mayFile());
   ipcMain.on("cases:no-phone-item", (e) => {

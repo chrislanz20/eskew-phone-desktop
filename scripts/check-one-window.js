@@ -120,7 +120,7 @@ const read = (f) => fs.readFileSync(path.join(__dirname, "../src", f), "utf8").r
 const asked = (body) => [...body.matchAll(/\b(?:one|this|current)\??\.(?:command|may)\("([^"]+)"|\b(?:press|may)\("([^"]+)"/g)].map((m) => m[1] || m[2]);
 const gated = (what, body) => {
   const names = asked(body);
-  assert(names.length || /one\.(press|callLink|mayFile|noPhoneItem)\(/.test(body), `${what} acts without asking the gate`);
+  assert(names.length || /one\??\.(press|callLink|mayFile|noPhoneItem|mayBox)\(/.test(body), `${what} acts without asking the gate`);
   for (const name of names) assert(name in COMMANDS, `${what}: "${name}" is not in the table`);
   n++;
 };
@@ -138,7 +138,15 @@ for (const c of T.match(/click: .*/g)) { assert(/handlers!\.on|showAboutPanel/.t
 const view = E.slice(E.indexOf("function oneWindowView"), E.indexOf("export function installApplicationMenu")), items = view.match(/\{ (?:label|role).*/g);
 eq(items.length > 10, true, "the View menu was found");
 for (const i of items) if (!/role: "togglefullscreen"/.test(i)) gated(`the menu's ${i}`, i);
-for (const c of E.slice(E.indexOf("export function attachContextMenu")).split("click: ").slice(1)) if (!/^\(\) => clipboard\.writeText/.test(c)) gated("the right-click menu", c.slice(0, 200));
+// The right-click menu: ONE wrapper asks at the moment any item is pressed. No list of items that need it.
+eq(/items\.length === 0 \|\| !may\("menu"\)\) return;\s+const menu = Menu\.buildFromTemplate\(one \? items\.map\(askingFirst\(one\)\) : items\);\s+one\?\.up\?\.\(menu\);\s+menu\.popup/.test(E), true, "asked before it comes up, every item wrapped, and the window knows which menu is up");
+eq(/click: \(\) => \{\s+if \(!one\.may\("menu"\)\) return;\s+one\.used\(\);\s+act\(\);/.test(E) && !/\.\.\.item,[^}]*role/.test(E.slice(E.indexOf("function askingFirst"))), true, "and nothing of an item runs before it asked, the standard ones included");
+eq([E, S, M, T].map((x) => x.split(".popup(").length - 1).join(), "1,0,0,0", "one place where a menu comes up");
+// Cases leaves the screen: what a case page left open on it goes too, before anybody else can press it.
+eq(/this\.casesShown = shown;\s+if \(was && !shown\) this\.clearScreen\(\);/.test(S), true, "in the same breath as Cases goes");
+eq(/clearScreen\(\): void \{\s+this\.caseMenu\?\.closePopup\(\);\s+this\.caseMenu = null;\s+this\.filing = false;/.test(S), true, "the menu is closed, and a press still on its way is off");
+eq(/find\(\(p\) => p\.box \|\| !windowOf\(p\)\.isEnabled\(\)\);[\s\S]{0,200}boxed\.wc\.forcefullyCrashRenderer\(\);/.test(S), true, "a box that is open, or allowed a moment ago, has no page left to answer to");
+eq([/up: \(menu\) => \(this\.caseMenu = menu\)/.test(S), /"notifications"/.test(S)], [true, false], "the window knows the menu of a case page, and Cases has no pop-ups to leave behind");
 eq(/one\?\.command\(name, about\)/.test(M), true, "the app menu ends in the gate");
 
 // Inside the window: what a press does is reached from the table of deeds, or right after asking.
@@ -186,10 +194,9 @@ for (const name of new Set(Object.values(HEARD).filter(Boolean))) eq(ears.includ
 eq([/this\.tell\(/.test(rules + part("  private async tooSlow(", "  private stayOnPage(")), /this\.tell\(/.test(part("  noPhoneItem(", "  private push("))], [false, false], "a notice from Cases past the gate");
 eq(rest.split("this.tell(").length - 1, 4, "a link already asked about, a call that came in, and a download that began while Cases was shown (two)");
 eq(/show: false,/.test(rules) && /if \(this\.casesShown\) child\.show\(\);/.test(rules), true, "a late window is only shown while Cases is");
-eq(/if \(items\.length === 0 \|\| !may\("menu"\)\) return;\s+Menu\.buildFromTemplate\(items\)\.popup/.test(E), true, "the right-click menu asks before it comes up");
 eq(S.includes('(name) => this.may("case-menu") && this.may(name)'), true, "and on a case page it asks as Cases");
 eq(/on\("will-download", \(e, item, wc\) => \{\s+if \(!current\?\.may\("case-download"\)\) return e\.preventDefault/.test(S), true, "a download asks first");
-eq(/!ipcRenderer\.sendSync\("cases:may-box"\)/.test(read("cases-preload.ts")), true, "a page's own box asks first");
+eq(/!ipcRenderer\.sendSync\("cases:may-box"\)/.test(read("cases-preload.ts")) && /!this\.may\("case-box"\)\) return false;\s+return \(p\.box = true\);/.test(S), true, "a page's own box asks first");
 
 // ONE WAY TO THE PHONE: a person who asks for it goes through showPhone, which brings the window along.
 // Every other place that opens the panel is on this list, with why it is no person asking.

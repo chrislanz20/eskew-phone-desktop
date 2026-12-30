@@ -1,4 +1,4 @@
-import { BrowserWindow, Menu, MenuItemConstructorOptions, clipboard, shell, type WebContents } from "electron";
+import { BrowserWindow, Menu, MenuItemConstructorOptions, clipboard, shell, webContents, type WebContents } from "electron";
 import type { Command } from "./commands";
 
 // ---------------------------------------------------------------------------
@@ -165,6 +165,40 @@ async function readTextUnderCursor(wc: WebContents, x: number, y: number): Promi
   }
 }
 
+/** What the one-window app tells the right-click menu of a page, and hears from it. */
+export interface PageMenu {
+  may: (name: Command) => boolean;
+  /** Where a link may go in the browser: null = nowhere. */
+  inBrowser: (url: string) => string | null;
+  /** Something in it was pressed: that is using the page, like a key. */
+  used: () => void;
+  /** This one comes up now. */
+  up?: (menu: Menu) => void;
+}
+
+const EDIT_KEYS = { cut: "X", copy: "C", paste: "V", selectAll: "A" } as const;
+
+/** The one-window app: EVERY item asks again at the moment it is pressed, whatever it does. The menu may
+    have been up for a while, and what it holds is the page's of whoever right-clicked. (Cut, Copy, Paste
+    and Select All as plain presses: on a Mac the standard ones never come by here. They go where the
+    keyboard is, as those do.) */
+function askingFirst(one: PageMenu) {
+  return ({ role, ...item }: MenuItemConstructorOptions): MenuItemConstructorOptions => {
+    if (item.type === "separator") return item;
+    const edit = role as keyof typeof EDIT_KEYS | undefined;
+    const act = edit ? () => webContents.getFocusedWebContents()?.[edit]() : (item.click as () => void);
+    return {
+      ...item,
+      ...(edit && { accelerator: `CmdOrCtrl+${EDIT_KEYS[edit]}`, registerAccelerator: false }),
+      click: () => {
+        if (!one.may("menu")) return;
+        one.used();
+        act();
+      },
+    };
+  };
+}
+
 /**
  * Attach a right-click context menu to a window's web contents.
  *
@@ -179,10 +213,9 @@ async function readTextUnderCursor(wc: WebContents, x: number, y: number): Promi
 export function attachContextMenu(
   win: BrowserWindow,
   wc: WebContents = win.webContents,
-  // The one-window app: nothing while it is covered, and one rule for where a link goes.
-  may: (name: Command) => boolean = () => true,
-  inBrowser: (url: string) => string | null = (url) => url
+  one?: PageMenu // the one-window app only
 ): void {
+  const may = one?.may ?? (() => true);
   wc.on("context-menu", async (_event, params) => {
     const flags = params.editFlags;
     const hasSelection = params.selectionText.trim().length > 0;
@@ -193,7 +226,8 @@ export function attachContextMenu(
       for (const suggestion of params.dictionarySuggestions.slice(0, 5)) {
         items.push({
           label: suggestion,
-          click: () => may("spelling") && wc.replaceMisspelling(suggestion),
+          // One window: like Paste, only while the page has the keyboard. Under a cover the cover has it.
+          click: () => may("spelling") && (!one || wc.isFocused()) && wc.replaceMisspelling(suggestion),
         });
       }
       items.push({ type: "separator" });
@@ -246,7 +280,7 @@ export function attachContextMenu(
     // and share links out of this app constantly.
     if (params.linkURL) {
       if (items.length > 0) items.push({ type: "separator" });
-      const target = inBrowser(params.linkURL);
+      const target = one ? one.inBrowser(params.linkURL) : params.linkURL;
       items.push(
         {
           label: "Copy Link",
@@ -261,6 +295,8 @@ export function attachContextMenu(
     // Looked at last: reading the page took a moment, and they may have signed out meanwhile.
     if (items.length === 0 || !may("menu")) return;
 
-    Menu.buildFromTemplate(items).popup({ window: win });
+    const menu = Menu.buildFromTemplate(one ? items.map(askingFirst(one)) : items);
+    one?.up?.(menu);
+    menu.popup({ window: win });
   });
 }
