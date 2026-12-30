@@ -48,6 +48,7 @@ const RULES = [
   ["37 a Cases window outlives the one that opened it", "one-shell.js", /outlivesOpener: true,/, "", "every Cases window stands on its own", "the second window is closed: a third one opened from it by a link stays, with its words"],
   ["38 ending the Cases process asks every Cases window", "one-shell.js", /(page: p,\s+pages: \(\) => )this\.casePages\(\)/, "$1[p]", "Cases stops answering while another window has a note", "Cases stops answering while a second window has a note: one question names every Cases window, and both were covered while asked"],
   ["39 the Cases process is ended only while it doesn't answer", "one-shell.js", /if \(p\.stuck\)(?=\s+return ok \?)/, "if (true)", "Cases comes back just after Reload is pressed", "nothing unsaved, Cases comes back while it is asked: only that window loads again"],
+  ["40 a box the person emptied is unsaved", "typing-preload.js", /blank\(left\) && !blank\(before\)/, "false", "a saved note is emptied", "a saved note, all selected and deleted, then quit: it asks"],
   // Last: without the rule the app closes and opens itself, and that copy is nobody's to stop.
   ["18 a crash mended long ago is over", "case-rules.js", /return f\.read \? "later" : "page";/, 'return "later";', "a crashed phone behind Cases", "the phone crashes with the panel closed, four times: back each time, and the app never closes itself"],
 ];

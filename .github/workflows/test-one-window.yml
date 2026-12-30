@@ -35,6 +35,7 @@ jobs:
       - run: npm run check:one-window
       - run: npm run check:orders
       - run: npm run check:cover
+      - run: npm run check:typing
       - run: npm run check:dial-link
       - run: npm run check:ring-focus
       - name: Build the real Windows installer, unsigned, kept on this machine

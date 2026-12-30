@@ -1608,6 +1608,21 @@ tests["Cases comes back just after Reload is pressed"] = async function () {
   await a.stop();
 };
 
+// The eighteenth review: a box with nothing in it was never unsaved. scripts/check-typing.js has every way.
+tests["a saved note is emptied"] = async function () {
+  const a = await behindCases("emptied");
+  const asks = () => until(async () => /isn't saved/.test((await a.bar()).words || ""), 5000).catch(() => false);
+  await a.in("cases", "note.value = ''"); // the page empties the half a note that was typed: sent
+  await a.click("bar", '[data-id="reload"]'); await sleep(2500);
+  ok("typed, then emptied by the page: Reload asks nothing", !(await a.bar()).words && (await a.in("cases", "note.value")) === "");
+  await a.in("cases", "note.value = 'a saved note'"); await a.click("cases", "#note");
+  await a.main(`(() => { const w = page("https://eskew-os.vercel.app"); w.selectAll(); for (const type of ["keyDown", "keyUp"]) w.sendInputEvent({ type, keyCode: "Backspace" }); return 1; })()`); await sleep(400);
+  const empty = (await a.in("cases", "note.value")) === "";
+  a.main("E.app.quit()").catch(() => {}); const asked = await asks();
+  ok("a saved note, all selected and deleted, then quit: it asks", empty && !!asked && !a.gone, `empty: ${empty}, asked: ${asked}`);
+  await a.stop();
+};
+
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(130));
 process.on("exit", () => apps.forEach((a) => a.gone || a.proc?.kill("SIGKILL"))); // never leave an app running
 (async () => {

@@ -15,6 +15,7 @@
     "check:dial-link": "npm run build:ts && node scripts/check-dial-link.js",
     "check:ring-focus": "npm run build:ts && node scripts/check-ring-focus.js",
     "check:orders": "npm run build:ts && node scripts/check-orders.js",
+    "check:typing": "npm run build:ts && node scripts/check-typing.js",
     "check:cover": "npm run build:ts && node scripts/check-cover.js",
     "check:one-window": "npm run build:ts && node scripts/check-one-window.js",
     "test:one-window": "npm run build:ts && node test/one-window/run.js",
