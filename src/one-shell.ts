@@ -101,6 +101,8 @@ interface Page {
   trip: { go: () => void; at: number };
   /** It crashed and is not open again yet: this opens it. */
   mend: (() => void) | null;
+  /** It stopped answering and hasn't started again. */
+  stuck: boolean;
 }
 
 /** One at a time: quit, restart or reset ("end"), sign out ("out"), one case page ("leave"). */
@@ -430,17 +432,28 @@ export class OneShell {
   }
 
   /** A case page that stops answering is ended only if the person says so. */
-  private whenStuck(p: Page, yes: string, end: () => void): void {
+  private whenStuck(p: Page, end: () => void): void {
     let mine: Going | null = null;
     p.wc.on("unresponsive", () => {
       log.warn("[one] a case page is not answering");
+      p.stuck = true;
       if (!this.casesShown || this.going) return;
-      void this.leave(p, yes, end);
+      end();
       mine = this.going;
     });
     p.wc.on("responsive", () => {
+      p.stuck = false;
       if (mine && this.going === mine) this.stop();
     });
+  }
+
+  /** THE way the Cases process is ended: Reload Cases on a page that isn't answering. Every Cases
+      window lives in that process and goes with it, so all of them are asked about, in one question,
+      before anything is killed. Keep waiting = nothing is killed. (Quit, restart, update and reset ask
+      the same list in okToEnd, Sign out in okToSignOut, before the pages go.) */
+  private endCasesProcess(): void {
+    const p = this.casesPage;
+    if (p) void this.leave(p, "Reload", () => p.wc.forcefullyCrashRenderer(), true);
   }
 
   // ---- Covers ---------------------------------------------------------------
@@ -458,6 +471,7 @@ export class OneShell {
       mayGo: false,
       trip: { go: () => undefined, at: 0 },
       mend: null,
+      stuck: false,
     };
     const fit = (): void => p.cover?.setBounds(p.area());
     if (own) on.on("bounds-changed", fit);
@@ -481,7 +495,9 @@ export class OneShell {
       p.mayGo = false;
       this.uncover(p, "load");
     };
+    p.wc.on("render-process-gone", () => (p.stuck = false));
     p.wc.on("did-navigate", () => {
+      p.stuck = false;
       p.mend = null;
       settle();
       if (this.going?.page === p) this.stop(); // the page that was asked about is gone
@@ -658,16 +674,20 @@ export class OneShell {
     return this.phonePage.mayGo;
   }
 
-  /** One page is closed or replaced: `act` does it. */
-  private async leave(p: Page, yes: string, act: () => void): Promise<void> {
+  /** One page is closed or replaced: `act` does it. `process`: act ends the Cases process, and
+      with it every Cases window. */
+  private async leave(p: Page, yes: string, act: () => void, process = false): Promise<void> {
     if (p.wc.isDestroyed()) return;
     const where = p === this.casesPage ? "Cases" : p === this.phonePage ? "Phone" : "The second Cases window";
     const g: Going = {
       kind: "leave",
       page: p,
-      pages: () => [p],
+      pages: () => (process ? this.casePages() : [p]),
       words: "Loading...",
-      ask: (_typed, silent) => this.askInBar(silent ? `${where} isn't answering. Something typed there may not be saved.` : `${where} has something that isn't saved.`, yes, "Keep it"),
+      ask: (_typed, silent) =>
+        process
+          ? this.askInBar(`${silent ? "Cases is not responding. " : ""}Reloading closes every Cases window, and anything typed there and not saved will be lost.`, yes, "Keep waiting")
+          : this.askInBar(silent ? `${where} isn't answering. Something typed there may not be saved.` : `${where} has something that isn't saved.`, yes, "Keep it"),
     };
     if ((await this.go(g)) !== true) return;
     p.mayGo = true;
@@ -824,7 +844,7 @@ export class OneShell {
       this.page = NO_PAGE;
       this.showCasesMessage("stopped");
     }, p);
-    this.whenStuck(p, "Reload Cases", () => wc.forcefullyCrashRenderer());
+    this.whenStuck(p, () => this.endCasesProcess());
   }
 
   /** The rules every case page gets, in the main window or a second one. */
@@ -911,7 +931,7 @@ export class OneShell {
         close();
         this.tell("The second Cases window stopped working, so it was closed. Open it again.", "OK", undefined, 60000);
       }, its);
-      this.whenStuck(its, "Close it", close);
+      this.whenStuck(its, () => void this.leave(its, "Close it", close));
       this.applyCaseRules(its, child);
     });
   }
@@ -1048,6 +1068,7 @@ export class OneShell {
   }
 
   private reloadCases(): void {
+    if (this.casesPage?.stuck) return this.endCasesProcess();
     if (this.casesPage) void this.leave(this.casesPage, "Reload", () => this.loadCases(this.casesUrl));
   }
 

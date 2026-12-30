@@ -115,7 +115,8 @@ class Contents extends EventEmitter {
   stopped() { this.emit("did-stop-loading"); }
   /** Everything on the page is gone. */
   replaced(own) { own ||= this.asToday; if (this === day.phone && day.call && !own) throw (day.failed = new Broken("C", "the phone page is loaded again and the call is gone")); const by = this.leftByPage || []; this.leftByPage = null; this.asToday = false; if (!own) day.lost(this, this.words.filter((w) => !by.includes(w))); this.words = []; this.times = this.presses = 0; this.nav++; this.hung = false; this.waiting = []; }
-  forcefullyCrashRenderer() { this.dies(); }
+  /** Every Cases window shares one process: ending it ends them all. */
+  forcefullyCrashRenderer() { if (this === day.phone || this.cover) return this.dies(); for (const p of day.pages()) if (p !== day.phone && !p.crashed) p.dies(); }
   endsOthers() { for (const w of day.children) if (w.from === this && !w.gone) w.destroy(); }
   dies(own) { this.endsOthers(); this.replaced(own); this.crashed = true; this.trip = null; this.loading = this.pictures = false; this.emit("render-process-gone", {}, { reason: "crashed" }); }
   close() { if (this.gone) return; this.endsOthers(); if (!this.cover && !day.over) day.lost(this, this.words); this.gone = true; if (focused === this) focused = null; }
@@ -234,7 +235,7 @@ class Day {
     seen.asked++; if (this.pressedYes) seen.askedTwice++;
     if (/on a call/.test(text) && this.call) this.call.told = q;
     if (!/typ|saved/i.test(text)) return;
-    const about = /^Cases/.test(text) ? [this.cases].filter(Boolean) : /^The second/.test(text) ? this.pages().filter((p) => p !== this.phone && p !== this.cases) : /^Phone/.test(text) ? [this.phone] : this.pages();
+    const about = /every Cases window/.test(text) ? this.pages().filter((p) => p !== this.phone) : /^Cases/.test(text) ? [this.cases].filter(Boolean) : /^The second/.test(text) ? this.pages().filter((p) => p !== this.phone && p !== this.cases) : /^Phone/.test(text) ? [this.phone] : this.pages();
     about.forEach((p) => p.words.forEach((w) => w.shown.add(q)));
   }
   /** Every page there is lies under a "Closing..." or "Signing out...": the app is asking them or already goes. */
@@ -415,6 +416,12 @@ const WRITTEN = {
     d.r = () => 0.5; await d.open(); if (!d.children.length) d.second(); const two = d.children[0]; d.second(false, two.webContents); const three = d.children.at(-1); if (three === two) throw new Broken("K", "no third window"); d.type(three.webContents);
     two.close(); await pass(3000); d.check(); if (!two.gone || three.gone || !three.webContents.words.length) throw new Broken("K", "closing one closed another");
     three.close(); await pass(1000); if (!d.asking()) throw new Broken("K", "it didn't ask about its own words"); d.press(false); await pass(1000); d.end("Close anyway"); await pass(3000); if (!d.asking()) throw new Broken("K", "quit didn't ask"); d.press(false); await pass(1000); if (three.gone) throw new Broken("K", "Keep didn't keep it"); },
+  "Cases stops answering while a second window has a note: Keep waiting, then Reload": async (d) => {
+    d.r = () => 0.5; await d.open(); if (!d.children.length) d.second(); const two = d.children[0]; two.webContents.guard = false; d.type(two.webContents);
+    d.cases.hung = true; d.cases.emit("unresponsive"); await pass(3000); if (!d.asking()) throw new Broken("K", "nothing was asked");
+    d.press(false); await pass(1000); if (two.webContents.crashed || !two.webContents.words.length) throw new Broken("K", "Keep waiting, and the other window lost its words");
+    d.cmd("bar-reload", null, () => d.shell.press("reload")); await pass(3000); if (!d.asking()) throw new Broken("K", "Reload on a page that isn't answering asked nothing");
+    d.press(true); await pass(3000); d.check(); },
   "a call in the small window, and the app is told to quit": async (d) => {
     d.r = () => 0.5; await d.open(); d.rings(false); d.rings(true); d.win.boxed = true; await pass(1500); d.type(d.phone); d.end("Close anyway"); await pass(3000); if (!d.asking()) throw new Broken("G", "nothing was asked"); d.press(false); await pass(1500); d.check(); if (d.covered(d.phone)) throw new Broken("P", "it is still covered"); },
   "two windows crash while the app is quitting, and it stays": async (d) => {
