@@ -152,6 +152,8 @@ for (const deed of new Set([...deeds.matchAll(/this\.(?!deps|setPanel|isWide|not
   eq(calls.length, OWN[deed] || 0, `${deed} is called past the gate: ${calls.join(" | ")}`);
   eq(new RegExp(`\\n  (?:async )?${deed}\\(`).test(S), false, `${deed} can be called from outside`);
 }
+// "Unsaved" is asked about in one place, for what a person pressed. What the app does by itself for the phone never looks.
+eq([(S.match(/\bunsaved\(/g) || []).length, /unsaved\(|typing:look/.test(M)], [1, false], "unsaved words never hold up the phone's own upkeep");
 for (const side of ["cases", "phone"]) eq(S.includes(`browserLink("${side}", url)`), true, `the ${side} right-click menu asks where a link goes`);
 eq((E.match(/openExternal\(/g) || []).length, 1, "the right-click menu opens a link in one place");
 eq((S.match(/openExternal\(/g) || []).length, 1, "and the window in one place, which refuses a phone page by itself");
