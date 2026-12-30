@@ -1526,6 +1526,46 @@ tests["every Cases window stands on its own"] = async function () {
   await a.stop();
 };
 
+// The sixteenth review: Reload Cases on a page that is not answering ended the shared process, and a second
+// window lost its words with no question. Now one question covers every Cases window, and Keep waiting kills nothing.
+tests["Cases stops answering while another window has a note"] = async function () {
+  const a = await behindCases("hung-reload");
+  const FIRST = `page("https://eskew-os.vercel.app")`;
+  const wc = (id) => (id ? `E.BrowserWindow.fromId(${id}).webContents` : FIRST);
+  const js = (id, code) => a.main(`${wc(id)}.mainFrame.executeJavaScript(${JSON.stringify(code)}, true)`);
+  const ids = async () => (await a.main("E.BrowserWindow.getAllWindows().filter((w) => w !== main_()).map((w) => w.id)")).sort((x, y) => x - y);
+  const words = async () => (await a.bar()).words || "";
+  await js(0, "note.value = ''");
+  const born = await a.in("phone", "born");
+  const had = await ids(); await js(0, "window.mine = window.open('/matters/TEST-4', '_blank'); 1");
+  const two = await until(async () => (await ids()).find((x) => !had.includes(x)), 6000);
+  await until(async () => (await js(two, "document.readyState")) === "complete"); await sleep(400);
+  await js(two, "note.value = ''"); const at = await js(two, "(() => { const r = note.getBoundingClientRect(); return { x: Math.round(r.x + 40), y: Math.round(r.y + 20) }; })()");
+  await a.main(`(() => { const w = ${wc(two)}; w.focus(); for (const type of ["mouseDown", "mouseUp"]) w.sendInputEvent({ type, x: ${at.x}, y: ${at.y}, button: "left", clickCount: 1 }); })()`); await sleep(200);
+  for (const c of "a note") await a.main(`${wc(two)}.sendInputEvent({ type: "char", keyCode: "${c}" })`); await sleep(200);
+  const note = () => js(two, "note.value").catch(() => "gone");
+  const procs = [await a.main(`${wc(0)}.getOSProcessId()`), await a.main(`${wc(two)}.getOSProcessId()`)];
+  info(`the main Cases page and the second window run in ${procs[0] === procs[1] ? "one process" : "two processes"} (${procs})`);
+  // Cases stops answering: a long loop, then a click it never takes, so the app sees it hang.
+  const hangs = async () => {
+    await a.in("cases", "setTimeout(() => { const t = Date.now(); while (Date.now() - t < 40000); }, 50); 1"); await sleep(400);
+    await a.main(`(() => { const w = ${wc(0)}; for (const type of ["mouseDown", "mouseUp"]) w.sendInputEvent({ type, x: 5, y: 5, button: "left", clickCount: 1 }); return 1; })()`);
+    return until(async () => /every Cases window/.test(await words()), 38000);
+  };
+  const asked = await hangs(); const said = await words(), keep = await a.in("bar", "document.querySelector('#no')?.textContent").catch(() => "");
+  const covered = await a.main(`E.BrowserWindow.fromId(${two}).contentView.children.some((v) => v.on_ !== false && v.webContents.getURL().includes("cover.html"))`).catch(() => false);
+  await a.shot("35-cases-not-responding-two-windows");
+  ok("Cases stops answering while a second window has a note: one question names every Cases window", !!asked && /not responding/.test(said) && keep === "Keep waiting" && covered, `"${said}" | ${keep} | covered: ${covered}`);
+  await a.click("bar", "#no"); await sleep(600);
+  const kept = await until(async () => (await note()) === "a note" && (await js(0, "1").catch(() => 0)) === 1, 45000);
+  ok("Keep waiting: nothing is killed, and the second window keeps its words", !!kept && (await ids()).includes(two) && (await a.main(`${wc(0)}.getOSProcessId()`)) === procs[0], `${await note()} | ${await ids()}`);
+  await sleep(1500);
+  const again = await hangs(); await a.click("bar", "#yes");
+  const back = await until(async () => (await js(0, "document.readyState").catch(() => "")) === "complete" && (await a.main(`${wc(0)}.getOSProcessId()`)) !== procs[0], 20000);
+  ok("asked again, Reload: Cases comes back, and the phone is never loaded again", !!again && !!back && (await a.in("phone", "born")) === born, `${again} ${back}`);
+  await a.stop();
+};
+
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(130));
 process.on("exit", () => apps.forEach((a) => a.gone || a.proc?.kill("SIGKILL"))); // never leave an app running
 (async () => {
