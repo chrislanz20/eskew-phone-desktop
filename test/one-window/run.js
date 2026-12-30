@@ -2035,7 +2035,7 @@ tests["the app ends the Cases pages itself: no crash"] = async function () {
   ok("two real crashes within 30 seconds: Cases says that it stopped, and the second window is closed with a word", was.every(Boolean) && once.every((x, i) => x && x !== was[i]) && gap < 29000 && !left && /the page: Cases stopped; the bar: The second Cases window stopped working/.test(words), `${was} | ${once} | ${gap} ms | ${words} | the second window ${left ? "stayed" : "is closed"}`);
 
   // Only measured: a link's window has a process of its own. A picker open in both, Sign out, a file named in each.
-  await sleep(31000); await a.click("bar", '[data-id="reload"]'); await until(async () => (await births())[0], 12000); await a.click("cases", "#second"); await until(async () => (await births()).every(Boolean), 12000);
+  await sleep(31000); await a.click("bar", "#yes"); await sleep(500); await a.click("bar", '[data-id="reload"]'); await until(async () => (await births())[0], 12000); await sleep(500); await a.click("cases", "#second"); await until(async () => (await births()).every(Boolean), 12000);
   const file = path.join(OUT, "a-made-up-file.txt"); fs.writeFileSync(file, "made up"); state.typed.length = 0; const apart = await a.main(`${both}.map((w) => w.getOSProcessId())`), pickers = [];
   for (const i of [0, 1]) { await a.main(`${both}[${i}].mainFrame.executeJavaScript("up.onchange = () => fetch('/typed?picked-window-${i + 1}'); up.click(); 1", true)`); await sleep(2500); pickers.push((await onScreen(a)).length); }
   await a.main(leave); await sleep(1500); for (let i = 0; i < 2; i++) { await onScreen(a, { keys: `${file.replace(/[+^%~(){}[\]]/g, "{$&}")}{ENTER}` }); await sleep(2000); }
