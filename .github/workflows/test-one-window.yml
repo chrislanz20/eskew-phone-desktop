@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 30
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
-      TESTS: "every Cases window stands on its own|a second case window keeps its own warning"
+      TESTS: "Cases stops answering while another window has a note|every Cases window stands on its own"
     steps:
       - name: Keep line endings as they are in the repo
         run: git config --global core.autocrlf false
@@ -29,7 +29,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: 491d098bb535cd83f4b84a34344eab3a7877e970
+          ref: be0e3cfe0f81a7e85c53dde7ee98be1823c02c51
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -44,16 +44,16 @@ jobs:
       - name: The rule taken out
         if: ${{ !cancelled() }}
         shell: bash
-        run: node test/one-window/prove-rules.js shots/rules 37
+        run: node test/one-window/prove-rules.js shots/rules 38
       - name: The code before
         if: ${{ !cancelled() }}
         shell: bash
         run: |
-          git archive c3f6ff58f05e433a8dac40866b5faa0b484d9e8b src assets | tar x
+          git archive 491d098bb535cd83f4b84a34344eab3a7877e970 src assets | tar x
           npm run build:ts && node test/one-window/run.js --out shots/before --only "$TESTS"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: r15-windows
+          name: r16-windows
           path: shots
           retention-days: 7
