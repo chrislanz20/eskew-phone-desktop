@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 30
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
-      TESTS: "Cases stops answering while another window has a note"
+      TESTS: "Cases stops answering while another window has a note|Cases comes back just after Reload is pressed"
     steps:
       - name: Keep line endings as they are in the repo
         run: git config --global core.autocrlf false
@@ -29,7 +29,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: ba25ba8639a61f10acff9ef8187fa4fbb1e2a58e
+          ref: 6e7c25ab62137e2fc71f1ef79d11af4749a796a3
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -44,23 +44,23 @@ jobs:
       - name: The rule taken out
         if: ${{ !cancelled() }}
         shell: bash
-        run: node test/one-window/prove-rules.js shots/rules 38
-      - name: "The code before: goes red on the two new behaviours, and only on those"
+        run: node test/one-window/prove-rules.js shots/rules 38,39
+      - name: "The code before: goes red on the new behaviour, and only on that"
         if: ${{ !cancelled() }}
         shell: bash
         run: |
-          git archive 491d098bb535cd83f4b84a34344eab3a7877e970 src assets | tar x
+          git archive ba25ba8639a61f10acff9ef8187fa4fbb1e2a58e src assets | tar x
           npm run build:ts
           node test/one-window/run.js --out shots/before --only "$TESTS" || echo "red, as it should be: which ones is checked next"
           node -e '
             const red = JSON.parse(require("fs").readFileSync("shots/before/results.json", "utf8")).filter((r) => !r.pass).map((r) => r.name);
-            const want = [/one question names every Cases window/, /^asked again, Reload/];
+            const want = [/^nothing unsaved, Cases comes back while it is asked/];
             const right = red.length === want.length && want.every((w, i) => w.test(red[i]));
-            console.log(right ? "BEFORE  red on exactly the two new behaviours" : "BEFORE  WRONG: red on " + JSON.stringify(red));
+            console.log(right ? "BEFORE  red on exactly the new behaviour" : "BEFORE  WRONG: red on " + JSON.stringify(red));
             process.exit(right ? 0 : 1);'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: r16-windows
+          name: r17-windows
           path: shots
           retention-days: 7
