@@ -116,7 +116,7 @@ class Contents extends EventEmitter {
   /** Everything on the page is gone. */
   replaced(own) { own ||= this.asToday; if (this === day.phone && day.call && !own) throw (day.failed = new Broken("C", "the phone page is loaded again and the call is gone")); const by = this.leftByPage || []; this.leftByPage = null; this.asToday = false; if (!own) day.lost(this, this.words.filter((w) => !by.includes(w))); this.words = []; this.times = this.presses = 0; this.nav++; this.hung = false; this.waiting = []; }
   /** Every Cases window shares one process: ending it ends them all. */
-  forcefullyCrashRenderer() { if (this === day.phone || this.cover) return this.dies(); for (const p of day.pages()) if (p !== day.phone && !p.crashed) p.dies(); }
+  forcefullyCrashRenderer() { if (this === day.phone || this.cover) return this.dies(); if (!this.hung) throw (day.failed = new Broken("R", "every Cases window is restarted, and Cases was answering again")); seen.killed++; for (const p of day.pages()) if (p !== day.phone && !p.crashed) p.dies(); }
   endsOthers() { for (const w of day.children) if (w.from === this && !w.gone) w.destroy(); }
   dies(own) { this.endsOthers(); this.replaced(own); this.crashed = true; this.trip = null; this.loading = this.pictures = false; this.emit("render-process-gone", {}, { reason: "crashed" }); }
   close() { if (this.gone) return; this.endsOthers(); if (!this.cover && !day.over) day.lost(this, this.words); this.gone = true; if (focused === this) focused = null; }
@@ -150,7 +150,7 @@ const { OneShell } = require(path.join(DIST, "one-shell.js"));
 // ---- a day ---------------------------------------------------------------------
 class Broken extends Error { constructor(rule, why) { super(`${rule}: ${why}`); this.rule = rule; } }
 const random = (s) => () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-const seen = { ended: 0, replaced: 0, typed: 0, switched: 0, askedForWhileCovered: 0, keysOnACover: 0, asked: 0, askedTwice: 0, callStoppedIt: 0, wentBack: 0, yesInARow: 0, pressedUnderACover: 0, lifted: 0 };
+const seen = { ended: 0, replaced: 0, typed: 0, switched: 0, askedForWhileCovered: 0, keysOnACover: 0, asked: 0, askedTwice: 0, callStoppedIt: 0, wentBack: 0, yesInARow: 0, pressedUnderACover: 0, lifted: 0, killed: 0, cameBack: 0 };
 const CASES = "https://eskew-os.vercel.app", PHONE = "https://eskewphone.info";
 
 class Day {
@@ -327,6 +327,11 @@ class Day {
         const to = `${CASES}/link-${++this.word}`; this.shell.goingTo(p, to); p.goes(to, false); }),
       openSecond: () => this.wants(() => this.second(false, this.one(this.pages().filter((p) => p !== this.phone && !p.crashed && p.url.startsWith("https:"))))), closeSecond: () => { const up = this.children.filter((w) => !w.gone); if (up.length) this.one(up).close(); },
       hangs: () => { if (typed.hung) return; typed.hung = true; const nav = typed.nav; if (typed !== this.phone) setTimeout(() => typed.hung && nav === typed.nav && typed.emit("unresponsive"), 5000); },
+      hangsAWhile: () => { // Cases stops answering, somebody presses Reload or Yes, and at some moment it comes back
+        const c = this.cases; if (!c || c.gone || c.hung || c.crashed || !c.url.startsWith("https:")) return;
+        const nav = c.nav; c.hung = true; c.emit("unresponsive"); let t = this.r() * 4000;
+        setTimeout(() => { if (this.over || nav !== c.nav || c.gone) return; if (this.asking() && this.r() < 0.5) this.press(true); else this.steps().reload(); }, t);
+        setTimeout(() => this.over || c.gone || nav !== c.nav || this.wake(c), t + this.r() * 4000); },
       wakes: () => this.wake(typed), crash: () => { if (typed !== this.phone) typed.dies(true); },
       crashAll: () => this.pages().forEach((p) => p !== this.phone && p.dies(true)),
       boxOpens: () => { this.win.boxed = true; }, boxCloses: () => { this.win.boxed = false; }, shutsSmall: () => this.shell.lifted?.close(),
@@ -335,7 +340,7 @@ class Day {
       back: () => this.goBack(typed), panel: () => this.shell.press("phone"), barCrash: () => this.shell.ready(),
     };
   }
-  wake(p) { if (!p.hung) return; p.hung = false; p.waiting.splice(0).forEach((f) => f()); p.emit("responsive"); }
+  wake(p) { if (!p.hung) return; if (p === this.cases && this.shell.going?.page?.wc === p && !this.asking()) seen.cameBack++; p.hung = false; p.waiting.splice(0).forEach((f) => f()); p.emit("responsive"); }
   goBack(p) {
     const cover = this.coverOf(p); if (!cover || !this.shell.goBackFrom) return;
     this.shell.goBackFrom(cover); seen.wentBack++;
@@ -422,6 +427,17 @@ const WRITTEN = {
     d.press(false); await pass(1000); if (two.webContents.crashed || !two.webContents.words.length) throw new Broken("K", "Keep waiting, and the other window lost its words");
     d.cmd("bar-reload", null, () => d.shell.press("reload")); await pass(3000); if (!d.asking()) throw new Broken("K", "Reload on a page that isn't answering asked nothing");
     d.press(true); await pass(3000); d.check(); },
+  ...Object.fromEntries([["the bar", false], ["the app's own question", true]].flatMap(([where, own]) => [["nothing unsaved", 0], ["a note in the second window", 2], ["a note in Cases", 1]].map(([what, note]) => [`Cases hangs, Reload from ${where}, it comes back while it is asked, ${what}: a normal Reload`, async (d) => {
+    d.r = () => 0.5; await d.open(); if (!d.children.length) d.second(); const c = d.cases, two = d.children[0].webContents; if (note) d.type(note === 1 ? c : two);
+    c.hung = true; c.emit("unresponsive"); await pass(3000); if (!d.asking()) throw new Broken("R", "the app asked nothing");
+    if (own) d.press(true); else { d.press(false); await pass(1000); d.cmd("bar-reload", null, () => d.shell.press("reload")); }
+    const was = [c.nav, two.nav]; await pass(1300); d.wake(c); await pass(300); d.check(); await pass(700);
+    if (note === 1) { if (c.nav !== was[0] || !/^Cases has something/.test(d.notice?.text)) throw new Broken("R", `its own note, and it asked: ${d.notice?.text}`); d.press(true); await pass(700); } else if (d.asking()) throw new Broken("R", `it asked: ${d.notice?.text}`);
+    await pass(3000); d.check(); if (c.nav !== was[0] + 1 || two.nav !== was[1] || (note === 2 && !two.words.length)) throw new Broken("R", `Cases loaded ${c.nav - was[0]} times, the second window ${two.nav - was[1]}`); }]))),
+  "Cases hangs, comes back while the app's own first look goes on: nothing at all": async (d) => {
+    d.r = () => 0.5; await d.open(); const c = d.cases, nav = c.nav; c.hung = true; c.emit("unresponsive"); await pass(700); d.wake(c); await pass(4000); d.check(); if (c.nav !== nav || d.asking() || d.covered(c)) throw new Broken("R", "something was loaded, asked or left covered"); },
+  "Cases hangs, Reload, Keep waiting after it came back: nothing is loaded": async (d) => {
+    d.r = () => 0.5; await d.open(); const c = d.cases, nav = c.nav; c.hung = true; c.emit("unresponsive"); await pass(3000); d.press(false); await pass(100); d.cmd("bar-reload", null, () => d.shell.press("reload")); await pass(3000); if (!d.asking()) throw new Broken("R", "nothing was asked"); d.wake(c); await pass(500); d.press(false); await pass(4000); d.check(); if (c.nav !== nav) throw new Broken("R", "it was loaded anyway"); },
   "a call in the small window, and the app is told to quit": async (d) => {
     d.r = () => 0.5; await d.open(); d.rings(false); d.rings(true); d.win.boxed = true; await pass(1500); d.type(d.phone); d.end("Close anyway"); await pass(3000); if (!d.asking()) throw new Broken("G", "nothing was asked"); d.press(false); await pass(1500); d.check(); if (d.covered(d.phone)) throw new Broken("P", "it is still covered"); },
   "two windows crash while the app is quitting, and it stays": async (d) => {

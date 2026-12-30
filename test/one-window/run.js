@@ -1570,6 +1570,44 @@ tests["Cases stops answering while another window has a note"] = async function 
   await a.stop();
 };
 
+// The seventeenth review: Reload pressed a second before Cases came back still ended the process of every window.
+tests["Cases comes back just after Reload is pressed"] = async function () {
+  const a = await behindCases("back-in-time");
+  const wc = (id) => (id ? `E.BrowserWindow.fromId(${id}).webContents` : `page("https://eskew-os.vercel.app")`);
+  const js = (id, code) => Promise.race([a.main(`${wc(id)}.mainFrame.executeJavaScript(${JSON.stringify(code)}, true)`).catch(() => ""), sleep(1500).then(() => "")]);
+  const words = async () => (await a.bar()).words || "";
+  await js(0, "note.value = ''; window.mine = window.open('/matters/TEST-4', '_blank'); 1");
+  const two = await until(() => a.main("E.BrowserWindow.getAllWindows().find((w) => w !== main_())?.id"), 6000);
+  await until(async () => (await js(two, "document.readyState")) === "complete"); await sleep(400);
+  const phone = await a.in("phone", "born"), pid = () => a.main(`${wc(0)}.getOSProcessId()`), births = async () => [await js(0, "document.readyState === 'complete' && window.born || ''"), await js(two, "window.born")];
+  const type = async (id, text) => { await a.main(`${wc(id)}.focus(); 1`); await js(id, "note.focus(); 1"); for (const c of text) await a.main(`${wc(id)}.sendInputEvent({ type: "char", keyCode: "${c}" })`); await sleep(300); return (await js(id, "note.value")) === text; };
+  // It hangs, the app asks, Keep waiting, and Reload is pressed 0.9 seconds before it answers again.
+  const story = async (ms) => {
+    const was = await births(), proc = await pid(), end = Date.now() + ms;
+    await js(0, `setTimeout(() => { while (Date.now() < ${end}); }, 50); 1`); await sleep(400);
+    await a.main(`(() => { const w = ${wc(0)}; for (const type of ["mouseDown", "mouseUp"]) w.sendInputEvent({ type, x: 5, y: 5, button: "left", clickCount: 1 }); return 1; })()`);
+    let asked = false; while (Date.now() < end - 1300) { if (/every Cases window/.test(await words())) { asked = true; await a.click("bar", "#no"); } await sleep(100); }
+    await sleep(end - 900 - Date.now()); await a.click("bar", '[data-id="reload"]');
+    const left = end - Date.now(), under = await a.covers(); let said = "";
+    const until_ = end + 6000; while (Date.now() < until_) { said ||= await words(); await sleep(150); }
+    const now = await births();
+    return { set: asked && left > 0 && /Loading/.test(under), said, cases: now[0] === was[0] ? "stayed" : now[0] ? "loaded" : "gone", second: now[1] === was[1] ? "stayed" : "loaded", process: (await pid()) === proc ? "same" : "ended", left };
+  };
+  const right = (r, want) => r.set && Object.entries(want).every(([k, v]) => r[k] === v);
+  let r = await story(40000);
+  ok("nothing unsaved, Cases comes back while it is asked: only that window loads again", right(r, { said: "", cases: "loaded", second: "stayed", process: "same" }), JSON.stringify(r));
+  if (r.second === "stayed") { // else there is nothing left to go on with
+    let typed = await type(two, "a note"); r = await story(21000);
+    ok("a note in the second window: it stays, and nobody asks about it", typed && right(r, { said: "", cases: "loaded", second: "stayed", process: "same" }) && (await js(two, "note.value")) === "a note", JSON.stringify(r));
+    typed = await type(0, "mine"); r = await story(21000); await a.shot("36-cases-came-back-its-own-note");
+    ok("a note in Cases itself: the normal question, about Cases only", typed && right(r, { said: "Cases has something that isn't saved.", cases: "stayed", second: "stayed", process: "same" }), JSON.stringify(r));
+    await a.click("bar", "#no"); await sleep(600);
+    ok("Keep it keeps both notes", (await js(0, "note.value")) === "mine" && (await js(two, "note.value")) === "a note");
+  }
+  ok("the phone page was never loaded again", (await a.in("phone", "born")) === phone);
+  await a.stop();
+};
+
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(130));
 process.on("exit", () => apps.forEach((a) => a.gone || a.proc?.kill("SIGKILL"))); // never leave an app running
 (async () => {

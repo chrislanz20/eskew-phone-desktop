@@ -24,7 +24,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { openInChrome } from "./chrome";
 import { COMMANDS, type Command } from "./commands";
-import { arrived, coverCheckAct, NO_PAGE, opened, settled, shortcutFor, whenSlow, type CasePage } from "./case-rules";
+import { arrived, coverCheckAct, NO_PAGE, opened, settled, shortcutFor, SILENT, whenSlow, type CasePage } from "./case-rules";
 import { type DialRequest } from "./dial-link";
 import { attachContextMenu } from "./edit-menu";
 import { log } from "./logger";
@@ -443,17 +443,36 @@ export class OneShell {
     });
     p.wc.on("responsive", () => {
       p.stuck = false;
-      if (mine && this.going === mine) this.stop();
+      // Its own question goes. Once they pressed Reload on it, it is theirs: see endCasesProcess.
+      if (mine && this.going === mine && (this.ask || p !== this.casesPage)) this.stop();
     });
   }
 
   /** THE way the Cases process is ended: Reload Cases on a page that isn't answering. Every Cases
       window lives in that process and goes with it, so all of them are asked about, in one question,
-      before anything is killed. Keep waiting = nothing is killed. (Quit, restart, update and reset ask
-      the same list in okToEnd, Sign out in okToSignOut, before the pages go.) */
-  private endCasesProcess(): void {
+      before anything is killed. Keep waiting = nothing is killed. It is killed only if the page still
+      isn't answering at that moment: one that came back gets the normal Reload, for that one window.
+      (Quit, restart, update and reset ask the same list in okToEnd, Sign out in okToSignOut, before
+      the pages go.) `pressed`: a person asked for it, not the app. */
+  private async endCasesProcess(pressed: boolean): Promise<void> {
     const p = this.casesPage;
-    if (p) void this.leave(p, "Reload", () => p.wc.forcefullyCrashRenderer(), true);
+    if (!p) return;
+    const ok = await this.go({
+      kind: "leave",
+      page: p,
+      pages: () => this.casePages(),
+      words: "Loading...",
+      ask: async () => {
+        if (!p.stuck) return false; // it came back: nothing will be killed
+        const yes = await this.askInBar("Cases is not responding. Reloading restarts every Cases window, and anything typed there and not saved will be lost.", "Reload", "Keep waiting");
+        pressed = yes === true;
+        return yes;
+      },
+    });
+    if (ok === null) return;
+    if (p.stuck) return ok ? this.replace(p, "Loading...", () => p.wc.forcefullyCrashRenderer()) : undefined;
+    if (ok) this.stop();
+    if (pressed) this.command("bar-reload"); // pressed again, now that it answers
   }
 
   // ---- Covers ---------------------------------------------------------------
@@ -588,7 +607,11 @@ export class OneShell {
         }
         this.unlock();
       },
-      unsaved: (p) => unsaved(p.wc),
+      unsaved: async (p) => {
+        const text = await unsaved(p.wc);
+        if (text !== SILENT) p.stuck = false; // it answers
+        return text;
+      },
       used: (p) => p.used,
       ask: (f) => g.ask(f.typed, f.silent, f.callActive),
       over: () => this.going !== g,
@@ -674,25 +697,25 @@ export class OneShell {
     return this.phonePage.mayGo;
   }
 
-  /** One page is closed or replaced: `act` does it. `process`: act ends the Cases process, and
-      with it every Cases window. */
-  private async leave(p: Page, yes: string, act: () => void, process = false): Promise<void> {
+  /** One page is closed or replaced: `act` does it. */
+  private async leave(p: Page, yes: string, act: () => void): Promise<void> {
     if (p.wc.isDestroyed()) return;
     const where = p === this.casesPage ? "Cases" : p === this.phonePage ? "Phone" : "The second Cases window";
     const g: Going = {
       kind: "leave",
       page: p,
-      pages: () => (process ? this.casePages() : [p]),
+      pages: () => [p],
       words: "Loading...",
       ask: (_typed, silent) =>
-        process
-          ? this.askInBar(`${silent ? "Cases is not responding. " : ""}Reloading restarts every Cases window, and anything typed there and not saved will be lost.`, yes, "Keep waiting")
-          : this.askInBar(silent ? `${where} isn't answering. Something typed there may not be saved.` : `${where} has something that isn't saved.`, yes, "Keep it"),
+        this.askInBar(silent ? `${where} isn't answering. Something typed there may not be saved.` : `${where} has something that isn't saved.`, yes, "Keep it"),
     };
-    if ((await this.go(g)) !== true) return;
+    if ((await this.go(g)) === true) this.replace(p, g.words, act);
+  }
+
+  private replace(p: Page, words: string, act: () => void): void {
     p.mayGo = true;
     p.next = "";
-    this.cover(p, "load", g.words); // until the next page is there
+    this.cover(p, "load", words); // until the next page is there
     this.stop();
     act();
   }
@@ -844,7 +867,7 @@ export class OneShell {
       this.page = NO_PAGE;
       this.showCasesMessage("stopped");
     }, p);
-    this.whenStuck(p, () => this.endCasesProcess());
+    this.whenStuck(p, () => void this.endCasesProcess(false));
   }
 
   /** The rules every case page gets, in the main window or a second one. */
@@ -1068,7 +1091,7 @@ export class OneShell {
   }
 
   private reloadCases(): void {
-    if (this.casesPage?.stuck) return this.endCasesProcess();
+    if (this.casesPage?.stuck) return void this.endCasesProcess(true);
     if (this.casesPage) void this.leave(this.casesPage, "Reload", () => this.loadCases(this.casesUrl));
   }
 
