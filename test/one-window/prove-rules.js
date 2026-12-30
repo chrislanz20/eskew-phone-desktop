@@ -59,6 +59,7 @@ const RULES = [
   ["48 an open box has no page left to answer to", "one-shell.js", /p\.box \|\| \(!this\.windowOf\(p\)\.isEnabled\(\) && \(!p\.question \|\| p\.question\.over\)\)/, "false", "signed out, nothing a case page left open can be pressed", "a case page's question, print window or file picker is open, Sign out: what is pressed in it then reaches no case"],
   ["49 nor one allowed a moment before", "one-shell.js", /p\.box \|\| (?=\(!this\.windowOf)/, "", "signed out, nothing a case page left open can be pressed", "a print window is allowed, then Sign out, then it is drawn: nothing in it prints the case"],
   ["50 a case page's own question goes with Cases", "one-shell.js", /p\.question\?\.close\(\);(?=\s+if \(!boxed\))/, ";", "signed out, nothing a case page left open can be pressed", "a question is allowed, then Sign out, then it is drawn: it never comes up"],
+  ["51 an end the app made itself is no crash", "one-shell.js", /const ours = !!p\?\.ended;/, "const ours = false;", "the app ends the Cases pages itself: no crash", "the same twice within 30 seconds, then one real crash: both are open every time, and nobody says that Cases stopped working"],
   // Last: without the rule the app closes and opens itself, and that copy is nobody's to stop.
   ["18 a crash mended long ago is over", "case-rules.js", /return f\.read \? "later" : "page";/, 'return "later";', "a crashed phone behind Cases", "the phone crashes with the panel closed, four times: back each time, and the app never closes itself"],
 ];

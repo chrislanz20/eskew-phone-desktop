@@ -1959,16 +1959,14 @@ tests["signed out, nothing a case page left open can be pressed"] = async functi
     "its print window": ["setTimeout(() => { print(); fetch('/typed?printed'); }, 50); 1", "{ENTER}"],
     "its file picker": ["up.onchange = () => fetch('/typed?picked-' + up.files[0].name); up.click(); 1", `${file.replace(/[+^%~(){}[\]]/g, "{$&}")}{ENTER}`],
   };
-  let ended = 0; // a page that dies twice in 30 seconds counts as broken: not what is tested here
   const heard = () => state.typed.filter((t) => /^cases:(answered|printed|picked)/.test(t)), wrong = [], cost = [];
   for (const [box, [js_, keys]] of Object.entries(BOXES)) for (const [where, wc] of PLACES) {
-    await sleep(Math.max(0, ended + 31000 - Date.now())); await front(wc); state.typed.length = 0; const born = [await js(FIRST, "born"), await js(SECOND, "born")].join(); await js(wc, js_); const up = await until(async () => (await onScreen(a)).length, 8000); if (!up) wrong.push(`${box}, ${where}: it never came up`); await sleep(600);
+    await front(wc); state.typed.length = 0; const born = [await js(FIRST, "born"), await js(SECOND, "born")].join(); await js(wc, js_); const up = await until(async () => (await onScreen(a)).length, 8000); if (!up) wrong.push(`${box}, ${where}: it never came up`); await sleep(600);
     const pic = `${44 + Object.keys(BOXES).indexOf(box)}-${where === "Cases" ? "main" : "second"}`;
-    ended = Date.now();
     if (where === "Cases") await a.main("leave()");
     else { // pressed by a person: the app asks first, because that page can't answer while its box is open
       a.in("phone", "signOut()").catch(() => {}); const asked = await until(async () => /isn't answering/.test((await a.bar()).words || ""), box === "its file picker" ? 2500 : 6000);
-      if (asked) await a.click("bar", "#yes"); await until(async () => (await a.in("phone", "location.pathname")) === "/login", 6000); ended = Date.now(); }
+      if (asked) await a.click("bar", "#yes"); await until(async () => (await a.in("phone", "location.pathname")) === "/login", 6000); }
     await until(async () => !(await seen()), 6000); await sleep(1500); await a.shot(`${pic}-signed-out`);
     const told = heard().join(), now = await onScreen(a, { keys }); await sleep(2500); const then = await onScreen(a);
     info(`${box}, ${where}: open at Sign out [${up}], after it [${now.join(" + ")}], after a press [${then.join(" + ")}], the page heard [${told}] and then [${heard().join()}]`);
@@ -1983,7 +1981,7 @@ tests["signed out, nothing a case page left open can be pressed"] = async functi
   ok("and at the next sign-in both Cases windows are there and work", cost.length === 0, cost.join(" | "));
 
   // Allowed, and Sign out is heard before Windows has drawn it.
-  await sleep(Math.max(0, ended + 31000 - Date.now())); await front(FIRST); state.typed.length = 0; await a.main(`{ let once = () => { once = () => {}; leave(); }; for (const c of ["cases:asks", "cases:may-box"]) E.ipcMain.once(c, () => once()); } 1`); await a.in("cases", BOXES["its own question"][0]); await sleep(2500);
+  await front(FIRST); state.typed.length = 0; await a.main(`{ let once = () => { once = () => {}; leave(); }; for (const c of ["cases:asks", "cases:may-box"]) E.ipcMain.once(c, () => once()); } 1`); await a.in("cases", BOXES["its own question"][0]); await sleep(2500);
   const late = await onScreen(a, { keys: "{ENTER}" }); await sleep(800);
   ok("a question is allowed, then Sign out, then it is drawn: it never comes up", late.length === 0 && /^(cases:answered-false)?$/.test(heard().join()) && !(await seen()), `${late.join(" + ")}; ${heard().join()}`);
   await a.main(`for (const c of ["cases:asks", "cases:may-box"]) E.ipcMain.listeners(c).slice(1).forEach((f) => E.ipcMain.removeListener(c, f)); 1`); await back();
@@ -2001,6 +1999,39 @@ tests["signed out, nothing a case page left open can be pressed"] = async functi
   ok("nothing is open, Sign out and in again: the same pages, with their words", same && words === "kept,kept", `${same ? "the same pages" : "other pages"}, words: ${words}`);
   state.typed.length = 0; for (const wc of [FIRST, SECOND]) await js(wc, "note.value = ''; 1"); for (const wc of [FIRST, SECOND]) { await front(wc); await js(wc, BOXES["its own question"][0]); await until(async () => (await onScreen(a)).length, 6000); await sleep(400); await onScreen(a, { keys: "{ENTER}" }); await until(() => heard().length > (wc === FIRST ? 0 : 1), 3000); }
   ok("signed in, a question is asked and answered as ever", heard().join() === "cases:answered-true,cases:answered-true", heard().join());
+  await a.stop(); for (const o of others) if (!o.gone) await o.main("main_().showInactive()");
+};
+
+// Review 25: the app ends the Cases pages itself when a file picker is open at Sign out. That is not a crash.
+tests["the app ends the Cases pages itself: no crash"] = async function () {
+  if (!WIN) return info("Windows only: it leaves a real file picker open");
+  const others = apps.filter((x) => !x.gone); for (const o of others) await o.main("main_().hide()");
+  const a = await behindCases("ended-by-us"), WINDOW = `E.BrowserWindow.getAllWindows().find((w) => w !== main_())`; await a.in("cases", "note.value = ''");
+  const both = `[page("https://eskew-os.vercel.app"), ${WINDOW}?.webContents]`;
+  // What is there: the page of each window, by the number it was born with. A page that is gone or a message says "".
+  const births = () => Promise.race([a.main(`Promise.all(${both}.map((w) => w ? w.mainFrame.executeJavaScript("location.protocol === 'https:' && document.readyState === 'complete' && window.born || ''").catch(() => "") : ""))`), sleep(1500).then(() => ["", ""])]);
+  const fresh = async (was) => { const now = await until(async () => { const b = await births(); return b.every((x, i) => x && x !== was[i]) && b; }, 9000); return now || births(); };
+  const open = async () => { if (!(await a.main(`!!${WINDOW}`))) await a.click("cases", "#second"); return until(async () => (await births()).every(Boolean), 12000); };
+  const said = () => a.main(`pages().some((w) => w.getURL().includes("cases-message") && w.getURL().includes("stopped"))`).then(async (page) => `${page ? "the page: Cases stopped" : "no message page"}; the bar: ${(await a.bar()).words || "nothing"}`);
+  const leave = `(() => { const p = page("https://eskewphone.info"); E.ipcMain.emit("eskew:person", { sender: p, senderFrame: p.mainFrame }, null, null); return 1; })()`;
+  const real = () => a.main(`page("https://eskew-os.vercel.app").forcefullyCrashRenderer(); 1`);
+  // A picker is open, Sign out, the picker is shut, in again.
+  const ours = async () => { const was = await births(); await a.main("main_().show(); main_().focus(); 1"); await a.in("cases", "up.click(); 1"); const up = await until(async () => (await onScreen(a)).length, 8000); await a.main(leave); await sleep(700);
+    await onScreen(a, { shut: true }); await sleep(400); await a.in("phone", "eskewDesktop.phonePerson('ana', true)"); const now = await fresh(was); return { up, now, right: !!up && now.every((x, i) => x && x !== was[i]) }; };
+
+  await open(); let from = Date.now(); const first = await ours();
+  ok("a file picker is open, Sign out and in again: both Cases windows open again", first.right, JSON.stringify(first));
+  const wrong = []; const second = await ours(), took = Date.now() - from; if (!second.right) wrong.push(`the second time: ${JSON.stringify(second)}, ${await said()}`);
+  await a.shot("48-signed-out-over-a-picker-twice");
+  let was = await births(); if (second.right) { await real(); const now = await fresh(was); if (!now.every((x, i) => x && x !== was[i])) wrong.push(`then a real crash: ${now}, ${await said()}`); }
+  const all = Date.now() - from; if (took > 29000 || all > 40000) wrong.push(`too slow to prove it: ${took} and ${all} ms`);
+  ok("the same twice within 30 seconds, then one real crash: both are open every time, and nobody says that Cases stopped working", wrong.length === 0, wrong.join(" | ") || `${took} ms, with the crash ${all} ms`);
+
+  // Two real ones within 30 seconds: as ever.
+  await sleep(31000); if ((await births()).some((b) => !b)) { await a.click("bar", '[data-id="reload"]'); await until(async () => (await births())[0], 12000); await open(); }
+  was = await births(); from = Date.now(); await real(); const once = await fresh(was), gap = Date.now() - from; await real(); await until(async () => /stopped/.test(await said()) && !(await a.main(`!!${WINDOW}`)), 9000);
+  const words = await said(), left = await a.main(`!!${WINDOW}`); await a.shot("49-crashed-twice");
+  ok("two real crashes within 30 seconds: Cases says that it stopped, and the second window is closed with a word", was.every(Boolean) && once.every((x, i) => x && x !== was[i]) && gap < 29000 && !left && /the page: Cases stopped; the bar: The second Cases window stopped working/.test(words), `${was} | ${once} | ${gap} ms | ${words} | the second window ${left ? "stayed" : "is closed"}`);
   await a.stop(); for (const o of others) if (!o.gone) await o.main("main_().showInactive()");
 };
 

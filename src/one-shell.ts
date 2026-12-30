@@ -108,6 +108,8 @@ interface Page {
   mend: (() => void) | null;
   /** It stopped answering and hasn't started again. */
   stuck: boolean;
+  /** The app itself is ending it now (endCases): that is not a crash. */
+  ended: boolean;
   /** Its print window was allowed, and it hasn't said that it is over. */
   box: boolean;
   /** Its own question that is on the screen now (pageAsks). `over`: something else had
@@ -249,7 +251,7 @@ export class OneShell {
     for (const p of pages) p.question?.close();
     if (!boxed) return;
     log.warn("[one] Cases leaves the screen with a box of its own open: its pages start again");
-    boxed.wc.forcefullyCrashRenderer();
+    this.endCases(boxed);
   }
 
   private windowOf(p: Page): BrowserWindow {
@@ -449,14 +451,17 @@ export class OneShell {
 
   /** The one repair for a page that dies: it is opened again, and one that dies
       again within 30 seconds gets `again` instead. (The phone page has today's, in
-      main.ts.) No other page is touched for it. */
+      main.ts.) No other page is touched for it. An end the app itself made is not a
+      crash: it is always opened again, and the 30 seconds know nothing of it. */
   private mend(wc: WebContents, name: string, open: () => void, again: () => void, p?: Page): void {
     let last = -Infinity;
     wc.on("render-process-gone", (_e, d) => {
-      log.error(`[one] ${name} page gone: ${d.reason}`);
+      const ours = !!p?.ended;
+      if (p) p.ended = false;
+      log.error(`[one] ${name} page gone: ${ours ? "ended by the app" : d.reason}`);
       if (d.reason === "clean-exit" || this.win.isDestroyed()) return;
-      let act: (() => void) | null = Date.now() - last < 30000 ? again : open;
-      last = Date.now();
+      let act: (() => void) | null = !ours && Date.now() - last < 30000 ? again : open;
+      if (!ours) last = Date.now();
       if (!p) return act();
       this.uncover(p, "load"); // what was on its way is gone too
       p.mend = () => {
@@ -465,6 +470,15 @@ export class OneShell {
       };
       if (!this.locked) this.unlock();
     });
+  }
+
+  /** The ONE place where the app itself ends a case page, and with it every page of that process.
+      (One that is dead already has no process, and won't end again: it gets no mark.) */
+  private endCases(p: Page): void {
+    const pid = p.wc.getOSProcessId();
+    if (!pid) return;
+    for (const x of this.allPages()) if (x.wc.getOSProcessId() === pid) x.ended = true;
+    p.wc.forcefullyCrashRenderer();
   }
 
   /** A case page that stops answering is ended only if the person says so. */
@@ -508,7 +522,7 @@ export class OneShell {
       },
     });
     if (ok === null) return;
-    if (p.stuck) return ok ? this.replace(p, "Loading...", () => p.wc.forcefullyCrashRenderer()) : undefined;
+    if (p.stuck) return ok ? this.replace(p, "Loading...", () => this.endCases(p)) : undefined;
     if (ok) this.stop();
     if (pressed) this.command("bar-reload"); // pressed again, now that it answers
   }
@@ -529,6 +543,7 @@ export class OneShell {
       trip: { go: () => undefined, at: 0 },
       mend: null,
       stuck: false,
+      ended: false,
       box: false,
       question: null,
     };
