@@ -145,7 +145,7 @@ class Window extends EventEmitter {
   constructor(prefs = {}) { super(); Window.all.push(this); this.up = prefs.show !== false; this.contentView = new View(); this.webContents = new Contents(prefs); this.webContents.cover = false; }
   static getFocusedWindow() { return focusedWindow; } static fromWebContents() { return null; }
   isDestroyed() { return !!this.gone; } isMinimized() { return false; } isVisible() { return this.up; } isFocused() { return focusedWindow === this; } isFullScreen() { return false; }
-  isEnabled() { return !this.boxed && day.box_?.on !== this; } getContentBounds() { return { x: 0, y: 0, width: 1400, height: 900 }; } removeMenu() {} // boxed: a file picker or the print box locks it
+  isEnabled() { return !this.boxed && (day.box_?.on !== this || !!day.box_.second); } getContentBounds() { return { x: 0, y: 0, width: 1400, height: 900 }; } removeMenu() {} // boxed: a file picker or the print box locks it
   getContentSize() { return [1400, 900]; } setTitleBarOverlay() {} hide() { this.up = false; if (focusedWindow === this) { focusedWindow = day.win; focused = null; } } showInactive() { this.up = true; } show() { this.up = true; focusedWindow = this; } close() { let no = false; this.emit("close", { preventDefault: () => (no = true) }); if (!no) this.destroy(); }
   loadFile() { return Promise.resolve(); }
   destroy() { if (this.gone) return; this.gone = true; this.webContents.close(); if (focusedWindow === this) focusedWindow = day.win; this.emit("closed"); }
@@ -233,7 +233,7 @@ class Day {
   }
   /** dialog.showMessageBox: on the screen a moment later; the app's own signal takes it away. */
   drawsQuestion(win, o) {
-    const b = this.box_; return new Promise((r) => {
+    const b = this.box_; b.second = !!win.boxed; return new Promise((r) => { // the box that locked the window first is the one that unlocks it
       const up = () => { if (this.box_ !== b || o.signal.aborted) return; b.on = win; seen.boxes++; }; b.press = () => r({ response: 0 });
       o.signal.addEventListener("abort", () => { if (this.box_ === b) this.box_ = null; r({ response: o.cancelId }); }); if (b.late) setTimeout(up, b.late); else up(); });
   }
@@ -562,6 +562,8 @@ const WRITTEN = {
     d.r = () => 0.5; await d.open(); d.opensBox(d.cases, kind, 40); await pass(10); d.shell.showCases("hide"); await pass(100); d.check(); d.boxPress(); await pass(3000); d.check(); }])),
   "a note is typed, a question is open, Sign out and in again: the same page, with the note, and the answer was Cancel": async (d) => {
     d.r = () => 0.5; await d.open(); d.type(d.cases); const was = d.cases.nav, two = d.children[0].webContents.nav; d.opensBox(d.cases, "question"); await pass(300); if (!d.box_?.on) throw new Broken("H", "nothing was asked"); d.shell.showCases("hide"); await pass(3000); d.check(); d.shell.showCases("show"); await pass(3000); d.check(); if (d.box_ || d.cases.nav !== was || d.children[0].webContents.nav !== two || !d.cases.words.length) throw new Broken("K", "the question took the page with it"); },
+  "a file picker is open, the page asks on top of it, Sign out: both reach nothing. The picker closed first: the page stays": async (d) => {
+    for (const closed of [false, true]) { day = d = new Day(1); d.r = () => 0.5; await d.open(); const was = d.cases.nav; d.win.boxed = true; d.opensBox(d.cases, "question"); await pass(300); if (closed) d.win.boxed = false; d.shell.showCases("hide"); if (d.box_ || !!d.cases.crashed === closed) throw new Broken("H", closed ? "loaded again for nothing" : "the picker still has its page"); d.win.boxed = false; await pass(3000); d.shell.showCases("show"); await pass(3000); d.check(); if ((d.cases.nav === was) !== closed) throw new Broken("H", "not the page it should be"); } },
   "a question stays open for minutes: nobody says that the page isn't answering": async (d) => {
     d.r = () => 0.5; await d.open(); for (const p of [d.cases, d.children[0].webContents]) { d.opensBox(p, "question"); await pass(300); d.cases.emit("unresponsive"); d.children[0].webContents.emit("unresponsive"); await pass(60000); if (d.asking()) throw new Broken("Q", "it says so"); d.cases.emit("responsive"); d.boxPress(); await pass(100); d.check(); } },
   "nothing is open on a case page, Sign out: the pages stay as they are": async (d) => {

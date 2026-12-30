@@ -110,7 +110,8 @@ interface Page {
   stuck: boolean;
   /** Its print window was allowed, and it hasn't said that it is over. */
   box: boolean;
-  /** Its own question that is on the screen now (pageAsks). `over`: something else locked the window already. */
+  /** Its own question that is on the screen now (pageAsks). `over`: something else had
+      locked the window already, and the window is unlocked again when that one closes. */
   question: { over: boolean; close(): void } | null;
 }
 
@@ -244,7 +245,7 @@ export class OneShell {
     this.caseMenu = null;
     this.filing = false; // Calls to file, pressed and not heard yet
     const pages = this.allPages().slice(1);
-    const boxed = pages.find((p) => p.box || (p.question ? p.question.over : !this.windowOf(p).isEnabled()));
+    const boxed = pages.find((p) => p.box || (!this.windowOf(p).isEnabled() && (!p.question || p.question.over)));
     for (const p of pages) p.question?.close();
     if (!boxed) return;
     log.warn("[one] Cases leaves the screen with a box of its own open: its pages start again");
