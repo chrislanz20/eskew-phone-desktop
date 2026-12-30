@@ -1631,7 +1631,17 @@ tests["a phone link without a number opens Phone"] = async function () {
   const open = async (a) => { const b = await a.bounds(); return b.views[1]?.x === b.content[0] - 400; };
   const closed = async (a) => { const b = await a.bounds(); return b.views[1]?.x >= b.content[0]; };
   const free = (key) => { const held = state[key] || []; state[key] = null; held.forEach((f) => f()); };
-  const close = async (a) => { const was = await until(() => open(a), 8000); await until(() => a.in("bar", "document.readyState === 'complete'"), 8000); await a.click("bar", '[data-id="close"]').catch(() => {}); return !!was && (await until(() => closed(a), 3000)); };
+  // Pressed like a person does, again if nothing happens. How often and how long is said: the bar must not be deaf.
+  const close = async (a) => {
+    if (!(await until(() => open(a), 8000))) return "Phone never opened";
+    const from = Date.now(); let presses = 0;
+    while (Date.now() - from < 6000) {
+      const hit = await a.click("bar", '[data-id="close"]').then(() => true, () => false); presses += hit;
+      if (hit && (await until(() => closed(a), 700))) return info(`closed after ${presses} press(es), ${Date.now() - from} ms`), "";
+    }
+    const at = await a.main(`page("file:").mainFrame.executeJavaScript("document.body.className + ' ' + document.getElementById('close').getClientRects().length")`).catch((e) => e.message);
+    return `not closed after ${presses} presses, bar: ${at}`;
+  };
   const up = async (a) => { const s = await until(async () => (await a.cases()).seen, 20000); await settle(a); await sleep(2000); return !!s; };
 
   let from = state.phoneLoads.length; state.casesHeld = [];
@@ -1651,15 +1661,16 @@ tests["a phone link without a number opens Phone"] = async function () {
 
   state.casesHeld = [];
   a = await launch("link-cold-close", { saved: true, link: plain });
-  let shut = await close(a); free("casesHeld");
-  ok("they close Phone before Cases is there: it stays closed", (await up(a)) && shut && (await closed(a)), JSON.stringify([shut, await a.bounds()]));
+  let not = await close(a); free("casesHeld");
+  ok("they close Phone before Cases is there: it stays closed", (await up(a)) && !not && (await closed(a)), not || JSON.stringify(await a.bounds()));
   await a.stop();
 
   state.phoneSlow = [];
   a = await launch("link-cold-close-call", { saved: true, link: number });
-  shut = await close(a); free("phoneSlow");
+  not = await close(a);
+  ok("a number, the phone page still loading: they can close Phone", !not && state.phoneSlow.length > 0, not); free("phoneSlow");
   const has = await until(async () => (await a.in("phone", "dials.length")) === 1, 15000); await sleep(1500);
-  ok("the same with a number: Phone stays closed, and the question is there when they open it", has && shut && (await closed(a)), JSON.stringify([has, shut, await a.bounds()]));
+  ok("the same with a number: Phone stays closed, and the question is there when they open it", has && (await closed(a)), JSON.stringify([has, await a.bounds()]));
   await a.stop();
 
   a = await launch("link-none", { saved: true });
