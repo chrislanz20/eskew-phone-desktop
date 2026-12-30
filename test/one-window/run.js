@@ -1550,19 +1550,23 @@ tests["Cases stops answering while another window has a note"] = async function 
   const hangs = async () => {
     await a.in("cases", "setTimeout(() => { const t = Date.now(); while (Date.now() - t < 40000); }, 50); 1"); await sleep(400);
     await a.main(`(() => { const w = ${wc(0)}; for (const type of ["mouseDown", "mouseUp"]) w.sendInputEvent({ type, x: 5, y: 5, button: "left", clickCount: 1 }); return 1; })()`);
-    return until(async () => /every Cases window/.test(await words()), 38000);
+    covered = false; // while they are asked, before the question: no word can be typed in either
+    return until(async () => { covered ||= await a.main(`E.BrowserWindow.fromId(${two}).contentView.children.some((v) => v.on_ !== false && v.webContents.getURL().includes("cover.html"))`); return /every Cases window/.test(await words()); }, 38000);
   };
+  let covered = false;
   const asked = await hangs(); const said = await words(), keep = await a.in("bar", "document.querySelector('#no')?.textContent").catch(() => "");
-  const covered = await a.main(`E.BrowserWindow.fromId(${two}).contentView.children.some((v) => v.on_ !== false && v.webContents.getURL().includes("cover.html"))`).catch(() => false);
   await a.shot("35-cases-not-responding-two-windows");
-  ok("Cases stops answering while a second window has a note: one question names every Cases window", !!asked && /not responding/.test(said) && keep === "Keep waiting" && covered, `"${said}" | ${keep} | covered: ${covered}`);
+  ok("Cases stops answering while a second window has a note: one question names every Cases window, and both were covered while asked", !!asked && /not responding/.test(said) && keep === "Keep waiting" && covered, `"${said}" | ${keep} | covered: ${covered}`);
   await a.click("bar", "#no"); await sleep(600);
   const kept = await until(async () => (await note()) === "a note" && (await js(0, "1").catch(() => 0)) === 1, 45000);
   ok("Keep waiting: nothing is killed, and the second window keeps its words", !!kept && (await ids()).includes(two) && (await a.main(`${wc(0)}.getOSProcessId()`)) === procs[0], `${await note()} | ${await ids()}`);
   await sleep(1500);
-  const again = await hangs(); await a.click("bar", "#yes");
-  const back = await until(async () => (await js(0, "document.readyState").catch(() => "")) === "complete" && (await a.main(`${wc(0)}.getOSProcessId()`)) !== procs[0], 20000);
-  ok("asked again, Reload: Cases comes back, and the phone is never loaded again", !!again && !!back && (await a.in("phone", "born")) === born, `${again} ${back}`);
+  // Asked while a page is down, Electron never answers at all: a second is enough.
+  const births = () => Promise.all([0, two].map((id) => Promise.race([js(id, "document.readyState === 'complete' && window.born || ''").catch(() => ""), sleep(1000).then(() => "")])));
+  const were = await births(), again = await hangs(); await a.click("bar", "#yes");
+  const back = await until(async () => (await births()).every((b, i) => b && b !== were[i]), 20000);
+  ok("asked again, Reload: both Cases windows come back", !!again && were.every(Boolean) && !!back, `${again} | ${were} | ${await births()}`);
+  ok("through all of it the phone page was never loaded again", (await a.in("phone", "born")) === born);
   await a.stop();
 };
 

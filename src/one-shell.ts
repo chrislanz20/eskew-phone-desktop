@@ -686,7 +686,7 @@ export class OneShell {
       words: "Loading...",
       ask: (_typed, silent) =>
         process
-          ? this.askInBar(`${silent ? "Cases is not responding. " : ""}Reloading closes every Cases window, and anything typed there and not saved will be lost.`, yes, "Keep waiting")
+          ? this.askInBar(`${silent ? "Cases is not responding. " : ""}Reloading restarts every Cases window, and anything typed there and not saved will be lost.`, yes, "Keep waiting")
           : this.askInBar(silent ? `${where} isn't answering. Something typed there may not be saved.` : `${where} has something that isn't saved.`, yes, "Keep it"),
     };
     if ((await this.go(g)) !== true) return;
