@@ -739,7 +739,7 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
   win.on("hide", () => {
     updateTrayMenu(getMainWindow());
   });
-  // One window: minimized is not on the screen either, so the tray offers Show.
+  // One window: a minimized window is not visible either, so the tray menu offers Show, not Hide.
   if (one) {
     win.on("minimize", () => updateTrayMenu(getMainWindow()));
     win.on("restore", () => updateTrayMenu(getMainWindow()));
@@ -919,11 +919,6 @@ function askForPhone(today: () => void = showWindow): void {
   if (oneWindow && (!mainWindow || mainWindow.isDestroyed())) mainWindow = createMainWindow();
   if (one) one.command("open-phone");
   else today();
-}
-
-/** For the tray, which hides what is on the screen and shows what is not. */
-function isOnScreen(win: BrowserWindow): boolean {
-  return win.isVisible() && !(one && win.isMinimized());
 }
 
 export function showWindow(): void {
@@ -1152,7 +1147,6 @@ app.whenReady().then(() => {
     },
     onInstallUpdate: () => void applyUpdate(),
     getWindow: getMainWindow,
-    isOnScreen: (win) => isOnScreen(win),
   });
 
   // Wire silent autoupdater (GitHub Releases). First check fires 10s after
@@ -1373,7 +1367,7 @@ app.whenReady().then(() => {
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       mainWindow = createMainWindow();
-    } else if (mainWindow && !mainWindow.isDestroyed() && isOnScreen(mainWindow)) {
+    } else if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
       showWindow(); // the Dock icon, to come back to whatever they had open
     } else {
       askForPhone();

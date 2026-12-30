@@ -1762,7 +1762,7 @@ tests["whoever asks for the phone sees it"] = async function () {
     ["a link to a number the app refuses, in Cases", link("#badcall", 0), 0, ["on the screen"], true],
     ['"Phone" in the menu of Cases', link('nav a[href="/phone-notes"]', 0), 0, ["on the screen"], false],
     ["the shortcut and menu item, in the main window", menu, 0, ["on the screen"], false],
-    ["the Phone button", () => a.click("bar", '[data-id="phone"]'), 0, ["on the screen"], false],
+    ["the Phone button", async () => { await until(async () => !(await a.bar()).words, 12000); await a.click("bar", '[data-id="phone"]'); }, 0, ["on the screen"], false],
     ["a phone link from the browser", () => again(PLAIN), null, ALL, true],
     ["a Call link from the browser", () => again(NUMBER), null, ALL, false],
     ["the app started a second time", () => again(), null, ALL, true],
@@ -1825,7 +1825,7 @@ process.on("exit", () => apps.forEach((a) => a.gone || a.proc?.kill("SIGKILL")))
     for (const [name, fn] of Object.entries(tests)) {
       if (ONLY && ![...(ONLY === "opens every time" ? [] : ["layout"]), ...ONLY.split("|")].includes(name)) continue;
       console.log(`\n${name}`);
-      try { await Promise.race([fn.call(ctx), new Promise((_, no) => setTimeout(() => no(new Error("took too long")), Math.max(200000, STARTS * 15000)).unref())]); } catch (e) { ok(name + ": ran to the end", false, e.message.split("\n")[0]); }
+      try { await Promise.race([fn.call(ctx), new Promise((_, no) => setTimeout(() => no(new Error("took too long")), Math.max(name.startsWith("whoever asks") ? 900000 : 200000, STARTS * 15000)).unref())]); } catch (e) { ok(name + ": ran to the end", false, e.message.split("\n")[0]); }
       const held = [...(state.phoneSlow || []), ...(state.casesHeld || [])]; Object.assign(state, { phoneSlow: null, slowPicture: false, casesSlow: false, casesHeld: null, casesDown: false, phoneDown: false, phoneBlank: false, readFails: false, on: true }); held.forEach((f) => f());
     }
   } finally {

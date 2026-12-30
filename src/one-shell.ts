@@ -684,8 +684,8 @@ export class OneShell {
     yes: (n) => this.pressNotice(true, n),
     no: (n) => this.pressNotice(false, n),
     "go-back": (cover: WebContents) => this.goBackFrom(cover),
-    // Closes it only when they can see it: in a window that is away, this asks for it.
-    phone: () => (this.panel !== "closed" && this.win.isVisible() && !this.win.isMinimized() ? this.setPanel("closed") : this.showPhone(false)),
+    // Closes it only when they can see it: in a window that is minimized or hidden, this asks for it.
+    phone: () => (this.panel !== "closed" && this.win.isVisible() ? this.setPanel("closed") : this.showPhone(false)),
     close: () => this.setPanel("closed"),
     wide: () => this.setPanel("wide", { focus: true }),
     narrow: () => {

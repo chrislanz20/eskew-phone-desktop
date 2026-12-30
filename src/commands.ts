@@ -56,7 +56,6 @@ export type Command = keyof typeof COMMANDS;
 export const NO_GATE: Record<string, string> = {
   // The window and the app itself. The newest one wins: okToEnd (one-shell.ts) asks again.
   "tray onShow": "asks in askForPhone (main.ts), as open-phone",
-  "tray isOnScreen": "not pressed",
   "tray onHide": "the window only; so do its X, minimize and full screen",
   "tray onQuit": "asks through okToEnd",
   "tray onReset": "asks through okToEnd",

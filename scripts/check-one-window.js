@@ -132,7 +132,7 @@ for (const h of heard) {
   if (!NO_GATE[channel]) gated(`the message ${channel}`, body);
 }
 const tray = /createTray\(\{([\s\S]*?)\n  \}\);/.exec(M)[1].split(/\n(?=    \w+:)/).slice(1);
-eq(tray.length, 8, "the tray's items were found");
+eq(tray.length, 7, "the tray's items were found");
 for (const t of tray) { const name = `tray ${t.trim().split(":")[0]}`; if (!NO_GATE[name]) gated(name, t); }
 for (const c of T.match(/click: .*/g)) { assert(/handlers!\.on|showAboutPanel/.test(c), `tray.ts acts by itself: ${c}`); n++; }
 const view = E.slice(E.indexOf("function oneWindowView"), E.indexOf("export function installApplicationMenu")), items = view.match(/\{ (?:label|role).*/g);
