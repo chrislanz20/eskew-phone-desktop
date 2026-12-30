@@ -29,7 +29,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: cd362b7344157c83baf3a3ff9eeb25ba027ec73c
+          ref: 428354c1022fbe85a3d77aa9e096baf927f4645d
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -57,7 +57,7 @@ jobs:
           node test/one-window/run.js --out shots/before --only "$TESTS" || echo "red, as it should be: which ones is checked next"
           node -e '
             const red = JSON.parse(require("fs").readFileSync("shots/before/results.json", "utf8")).filter((r) => !r.pass).map((r) => r.name);
-            const want = [/^the app was closed: Phone is open while/, /^the app was closed and Cases can.t load/, /^they close Phone before/, /^the same with a number/];
+            const want = [/^the app was closed: Phone is open while/, /^the app was closed and Cases can.t load/, /^they close Phone before/, /^the phone has the number now/];
             const right = red.length === want.length && want.every((w, i) => w.test(red[i]));
             console.log(right ? "BEFORE  red on exactly the four new behaviours" : "BEFORE  WRONG: red on " + JSON.stringify(red));
             process.exit(right ? 0 : 1);'
