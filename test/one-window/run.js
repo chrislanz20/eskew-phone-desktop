@@ -1486,6 +1486,46 @@ tests["every way to open a phone link stays in the app"] = async function () {
   await a.stop();
 };
 
+tests["every Cases window stands on its own"] = async function () {
+  const a = await behindCases("own-windows");
+  const FIRST = `page("https://eskew-os.vercel.app")`;
+  const wc = (id) => (id ? `E.BrowserWindow.fromId(${id}).webContents` : FIRST);
+  const js = (id, code) => a.main(`${wc(id)}.mainFrame.executeJavaScript(${JSON.stringify(code)}, true)`);
+  const ids = async () => (await a.main("E.BrowserWindow.getAllWindows().filter((w) => w !== main_()).map((w) => w.id)")).sort((x, y) => x - y);
+  const opens = async (from, how) => { const had = await ids(); await js(from, how); const id = await until(async () => (await ids()).find((x) => !had.includes(x)), 6000); await until(async () => (await js(id, "document.readyState")) === "complete"); await sleep(400); return id; };
+  const types = async (id, text) => {
+    await js(id, "note.value = ''"); const at = await js(id, "(() => { const r = note.getBoundingClientRect(); return { x: Math.round(r.x + 40), y: Math.round(r.y + 20) }; })()");
+    await a.main(`(() => { const w = ${wc(id)}; w.focus(); for (const type of ["mouseDown", "mouseUp"]) w.sendInputEvent({ type, x: ${at.x}, y: ${at.y}, button: "left", clickCount: 1 }); })()`); await sleep(200);
+    for (const c of text) await a.main(`${wc(id)}.sendInputEvent({ type: "char", keyCode: "${c}" })`); await sleep(200); };
+  const note = (id) => js(id, "note.value").catch(() => "gone");
+  const asks = (ms = 4000) => until(async () => /isn't/.test((await a.bar()).words || ""), ms);
+  const closes = (id) => a.main(`E.BrowserWindow.fromId(${id}).close()`);
+  const LINK = "document.querySelector('#second').click()", SCRIPT = "window.mine = window.open('/matters/TEST-4', '_blank'); 1";
+  await js(0, "note.value = ''");
+  // The story as it was found, once for a link and once for a window a script opens.
+  for (const [how, code] of [["a link", LINK], ["a script", SCRIPT]]) {
+    const second = await opens(0, LINK), third = await opens(second, code); info(`opened by ${how}: it ${(await js(third, "!!window.opener")) ? "knows" : "does not know"} its opener`);
+    await types(third, "third note");
+    await closes(second); await until(async () => !(await ids()).includes(second), 5000); await sleep(800);
+    ok(`the second window is closed: a third one opened from it by ${how} stays, with its words`, (await ids()).join() === String(third) && (await note(third)) === "third note", `${await ids()}; ${await note(third)}`);
+    if ((await ids()).includes(third)) {
+      await closes(third); const asked = await asks(); await a.click("bar", "#no"); await sleep(400);
+      ok(`closing that third one asks about its own words, and Keep it keeps it (${how})`, asked && (await note(third)) === "third note", `${asked}; ${await note(third)}`);
+      await closes(third); await asks(); await a.click("bar", "#yes"); await until(async () => !(await ids()).length, 4000);
+    }
+  }
+  // Opened from the main one, by link and by script; the main one loads again and then crashes.
+  const two = await opens(0, LINK), three = await opens(0, SCRIPT), four = await opens(two, LINK);
+  await types(two, "note two"); await types(three, "note three"); await types(four, "note four");
+  const all = async () => [await note(two), await note(three), await note(four)].join();
+  await a.click("bar", '[data-id="reload"]'); await sleep(2500);
+  ok("the main Cases page loads again: every other window stays, with its words", (await all()) === "note two,note three,note four", await all());
+  await types(0, "note one");
+  a.main("E.app.quit()").catch(() => {}); const asked = await asks(9000); await a.shot("34-quit-with-four-notes"); await a.click("bar", "#no"); await sleep(600);
+  ok("quit with a note in each of four windows asks, and Keep it open keeps all four", asked && (await note(0)) === "note one" && (await all()) === "note two,note three,note four", `${asked}; ${await note(0)},${await all()}`);
+  await a.stop();
+};
+
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(130));
 process.on("exit", () => apps.forEach((a) => a.gone || a.proc?.kill("SIGKILL"))); // never leave an app running
 (async () => {

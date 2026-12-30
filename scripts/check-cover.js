@@ -116,8 +116,9 @@ class Contents extends EventEmitter {
   /** Everything on the page is gone. */
   replaced(own) { own ||= this.asToday; if (this === day.phone && day.call && !own) throw (day.failed = new Broken("C", "the phone page is loaded again and the call is gone")); const by = this.leftByPage || []; this.leftByPage = null; this.asToday = false; if (!own) day.lost(this, this.words.filter((w) => !by.includes(w))); this.words = []; this.times = this.presses = 0; this.nav++; this.hung = false; this.waiting = []; }
   forcefullyCrashRenderer() { this.dies(); }
-  dies(own) { this.replaced(own); this.crashed = true; this.trip = null; this.loading = this.pictures = false; this.emit("render-process-gone", {}, { reason: "crashed" }); }
-  close() { if (this.gone) return; if (!this.cover && !day.over) day.lost(this, this.words); this.gone = true; if (focused === this) focused = null; }
+  endsOthers() { for (const w of day.children) if (w.from === this && !w.gone) w.destroy(); }
+  dies(own) { this.endsOthers(); this.replaced(own); this.crashed = true; this.trip = null; this.loading = this.pictures = false; this.emit("render-process-gone", {}, { reason: "crashed" }); }
+  close() { if (this.gone) return; this.endsOthers(); if (!this.cover && !day.over) day.lost(this, this.words); this.gone = true; if (focused === this) focused = null; }
 }
 class View extends EventEmitter {
   constructor(o = {}) { super(); this.children = []; this.b = { x: 0, y: 0, width: 0, height: 0 }; this.on_ = true; if (o.webPreferences) this.webContents = new Contents(o.webPreferences); }
@@ -177,11 +178,12 @@ class Day {
   }
   /** The first case page, without the waiting. */
   arrives() { const c = this.cases; c.trip = null; c.url = CASES + "/a"; c.loading = false; c.emit("did-navigate", {}, c.url); c.stopped(); }
-  second(asked) {
-    if (!this.cases || this.cases.gone || this.children.filter((w) => !w.gone).length > 1) return;
-    if (!asked && this.cases.opens({ url: CASES + "/second" }).action !== "allow") return;
+  /** `from`: the case page it is opened on. Electron ends it with that page, unless told it outlives it. */
+  second(asked, from) {
+    if (!this.cases || this.cases.gone || this.children.filter((w) => !w.gone).length > 2) return;
+    from ||= this.cases; const how = from.opens({ url: CASES + "/second" }); if (!asked && how.action !== "allow") return;
     const w = new Window({}); w.webContents.url = CASES + "/second"; w.webContents.nav = 1; w.webContents.guard = this.r() < 0.6;
-    this.children.push(w); this.cases.emit("did-create-window", w); focusedWindow = w; w.webContents.focus(); w.emit("focus");
+    w.from = how.outlivesOpener ? null : from; this.children.push(w); from.emit("did-create-window", w); focusedWindow = w; w.webContents.focus(); w.emit("focus");
   }
   pages() { return [this.phone, ...(this.cases ? [this.cases] : []), ...this.children.filter((w) => !w.gone).map((w) => w.webContents)].filter((p) => !p.gone); }
   windowOf(p) { if (p === this.phone && this.shell.lifted) return this.shell.lifted; return this.children.find((w) => w.webContents === p) || this.win; }
@@ -322,7 +324,7 @@ class Day {
       link: () => this.wants(() => { // pressed the moment before the cover came down
         const p = this.one([c, child?.webContents].filter(Boolean)); if (!p || p.hung || !p.url.startsWith("https:") || (this.covered(p) && !this.lock())) return;
         const to = `${CASES}/link-${++this.word}`; this.shell.goingTo(p, to); p.goes(to, false); }),
-      openSecond: () => this.wants(() => this.second()), closeSecond: () => child?.close(),
+      openSecond: () => this.wants(() => this.second(false, this.one(this.pages().filter((p) => p !== this.phone && !p.crashed && p.url.startsWith("https:"))))), closeSecond: () => { const up = this.children.filter((w) => !w.gone); if (up.length) this.one(up).close(); },
       hangs: () => { if (typed.hung) return; typed.hung = true; const nav = typed.nav; if (typed !== this.phone) setTimeout(() => typed.hung && nav === typed.nav && typed.emit("unresponsive"), 5000); },
       wakes: () => this.wake(typed), crash: () => { if (typed !== this.phone) typed.dies(true); },
       crashAll: () => this.pages().forEach((p) => p !== this.phone && p.dies(true)),
@@ -409,6 +411,10 @@ const WRITTEN = {
     if (d.shell.going !== g || (await go) !== false) throw new Broken("D", "it took the place of Quit"); },
   "a file picker is open in Cases, a call rings, is answered, and ends": async (d) => {
     d.r = () => 0.5; await d.open(); d.win.boxed = true; d.rings(false); await pass(1500); d.check(); d.rings(true); await pass(1500); d.check(); d.win.boxed = false; await pass(1500); d.check(); d.win.boxed = true; await pass(1500); d.check(); d.call = null; d.shell.onCallActive(false); await pass(1500); d.check(); },
+  "a third window opened from the second, a note in it, and the second is closed": async (d) => {
+    d.r = () => 0.5; await d.open(); if (!d.children.length) d.second(); const two = d.children[0]; d.second(false, two.webContents); const three = d.children.at(-1); if (three === two) throw new Broken("K", "no third window"); d.type(three.webContents);
+    two.close(); await pass(3000); d.check(); if (!two.gone || three.gone || !three.webContents.words.length) throw new Broken("K", "closing one closed another");
+    three.close(); await pass(1000); if (!d.asking()) throw new Broken("K", "it didn't ask about its own words"); d.press(false); await pass(1000); d.end("Close anyway"); await pass(3000); if (!d.asking()) throw new Broken("K", "quit didn't ask"); d.press(false); await pass(1000); if (three.gone) throw new Broken("K", "Keep didn't keep it"); },
   "a call in the small window, and the app is told to quit": async (d) => {
     d.r = () => 0.5; await d.open(); d.rings(false); d.rings(true); d.win.boxed = true; await pass(1500); d.type(d.phone); d.end("Close anyway"); await pass(3000); if (!d.asking()) throw new Broken("G", "nothing was asked"); d.press(false); await pass(1500); d.check(); if (d.covered(d.phone)) throw new Broken("P", "it is still covered"); },
   "two windows crash while the app is quitting, and it stays": async (d) => {

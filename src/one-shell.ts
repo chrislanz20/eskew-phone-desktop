@@ -843,6 +843,7 @@ export class OneShell {
         if (!this.may("new-window")) return { action: "deny" };
         return {
           action: "allow",
+          outlivesOpener: true, // closing one Cases window never closes another
           overrideBrowserWindowOptions: {
             width: 1100,
             height: 800,

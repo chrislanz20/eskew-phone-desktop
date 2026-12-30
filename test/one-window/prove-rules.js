@@ -45,6 +45,7 @@ const RULES = [
   ["34 Calls to file is never kept", "cases-preload.js", /if \(!\(await electron_1\.ipcRenderer\.invoke\("cases:may-file"\)\)\)\s+return;/, "", "everything pressed under a cover goes through one gate", "Calls to file while Cases is too busy to hear it, then Quit: it is not kept for later"],
   ["35 the phone is lifted over a locked window", "one-shell.js", /const stuck = inCall && /, "const stuck = false && ", "a box over the window never keeps a call from being answered", "the file picker is open in Cases, a call rings: a real click answers it, another hangs up"],
   ["36 a right-click asks where a link goes", "one-window.js", /(?<=function browserLink\(from, raw\) \{\s)/, "return raw;", "every way to open a phone link stays in the app", "right-click on a phone link never offers the browser; on any other it does"],
+  ["37 a Cases window outlives the one that opened it", "one-shell.js", /outlivesOpener: true,/, "", "every Cases window stands on its own", "the second window is closed: a third one opened from it by a link stays, with its words"],
   // Last: without the rule the app closes and opens itself, and that copy is nobody's to stop.
   ["18 a crash mended long ago is over", "case-rules.js", /return f\.read \? "later" : "page";/, 'return "later";', "a crashed phone behind Cases", "the phone crashes with the panel closed, four times: back each time, and the app never closes itself"],
 ];
