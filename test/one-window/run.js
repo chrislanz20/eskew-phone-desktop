@@ -43,7 +43,7 @@ class App {
   constructor(name) { this.name = name; this.dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-user-")); }
   args() {
     const rules = `MAP eskewphone.info 127.0.0.1:${server.phonePort},MAP eskew-os.vercel.app 127.0.0.1:${server.casesPort},MAP * ~NOTFOUND`;
-    return [`--user-data-dir=${this.dir}`, `--host-resolver-rules=${rules}`, "--ignore-certificate-errors", "--mute-audio", "--autoplay-policy=no-user-gesture-required", ...(SCALE ? [`--force-device-scale-factor=${SCALE}`] : [])];
+    return [`--user-data-dir=${this.dir}`, `--host-resolver-rules=${rules}`, "--ignore-certificate-errors", "--mute-audio", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required", ...(SCALE ? [`--force-device-scale-factor=${SCALE}`] : [])];
   }
   exe() { return EXE ? [EXE, []] : [require(path.join(ROOT, "node_modules", "electron")), [ROOT]]; }
   async start({ saved = false, link = null } = {}) {
@@ -2044,6 +2044,55 @@ tests["the app ends the Cases pages itself: no crash"] = async function () {
     await a.main(leave); await sleep(1500); await a.shot(`50-two-boxes-${second === print ? "print" : "picker"}-signed-out`); for (let i = 0; i < 2; i++) { await onScreen(a, { keys: `${file.replace(/[+^%~(){}[\]]/g, "{$&}")}{ENTER}` }); await sleep(2000); }
     const heard = state.typed.filter((t) => /picked|printed/.test(t)).join(); await onScreen(a, { shut: true }); await sleep(400); await onScreen(a, { shut: true }); await a.in("phone", "eskewDesktop.phonePerson('ana', true)"); const now = await fresh(had);
     ok(`a file picker in the main window and ${box} in a link's window, Sign out: neither page hears what is pressed, and both open again`, had.every(Boolean) && apart[0] !== apart[1] && up.join() === "1,2" && !heard && now.every((x, i) => x && x !== had[i]), `processes ${apart}; boxes up: ${up}; heard: [${heard}]; ${had} -> ${now}`); }
+  await a.stop(); for (const o of others) if (!o.gone) await o.main("main_().showInactive()");
+};
+
+// Review 26: a voice note was still being recorded after Sign out. When Sign out is done, nothing listens and nothing is heard.
+// The microphone is a made-up one that beeps. A page says "heard" to its site for every quarter second it records.
+tests["signed out, nobody is listening"] = async function () {
+  if (!WIN) return info("Windows only: it opens windows");
+  const others = apps.filter((x) => !x.gone); for (const o of others) await o.main("main_().hide()");
+  const a = await behindCases("listening"), MAIN = `main_().contentView.children.map((v) => v.webContents).find((w) => w.getURL().startsWith("https://eskew-os.vercel.app"))`, SECOND = `E.BrowserWindow.getAllWindows().find((w) => w !== main_()).webContents`;
+  const js = (wc, code) => a.main(`${wc}.mainFrame.executeJavaScript(${JSON.stringify(code)}, true)`), both = [MAIN, SECOND];
+  const typed = (what) => state.typed.filter((t) => t.includes(what)), leave = () => a.main(`(() => { const p = page("https://eskewphone.info"); E.ipcMain.emit("eskew:person", { sender: p, senderFrame: p.mainFrame }, null, null); return 1; })()`);
+  const born = () => Promise.all(both.map((wc) => Promise.race([js(wc, "document.readyState === 'complete' && window.born || ''").catch(() => ""), sleep(1500).then(() => "")])));
+  const back = async () => { await a.in("phone", "eskewDesktop.phonePerson('ana', true)"); await until(async () => (await a.cases()).seen && (await born()).every(Boolean), 15000); await sleep(500); };
+  const records = (wc, who) => js(wc, `navigator.mediaDevices.getUserMedia({ audio: true }).then((s) => { window.mic = s; const r = window.rec = new MediaRecorder(s); r.ondataavailable = (e) => e.data.size && fetch("/typed?heard-${who}"); r.start(250); return "yes"; }, (e) => e.name)`);
+  const stops = (wc) => js(wc, "rec.stop(); mic.getTracks().forEach((t) => t.stop()); 1"), live = (wc) => js(wc, "!!window.mic && mic.getTracks().some((t) => t.readyState === 'live')").catch(() => "gone");
+  await a.in("cases", "note.value = ''"); await a.click("cases", "#second"); await until(async () => (await a.main("E.BrowserWindow.getAllWindows().length")) === 2); await until(async () => (await born()).every(Boolean)); await sleep(500);
+
+  // It recorded earlier, and stopped. Two notes, the second begun before the first one ended.
+  let was = await born(); const said = [await records(MAIN, "main")]; await js(MAIN, "window.old = [rec, mic]; 1"); said.push(await records(MAIN, "main")); await until(() => typed("heard-main").length > 3, 8000);
+  await js(MAIN, "old[0].stop(); old[1].getTracks().forEach((t) => t.stop()); 1"); await stops(MAIN); for (const wc of both) await js(wc, "note.value = 'kept'; 1");
+  await leave(); await sleep(1500); await back(); let now = await born(), words = await Promise.all(both.map((wc) => js(wc, "note.value")));
+  ok("a voice note was recorded and stopped, Sign out and in again: the same pages, with their words", said.join() === "yes,yes" && now.join() === was.join() && words.join() === "kept,kept", `${said} | ${was} -> ${now} | ${words}`);
+
+  // One is still recording, the other window has words.
+  was = await born(); await js(MAIN, "note.value = ''; 1"); await records(MAIN, "main"); await until(() => typed("heard-main").length > 6, 8000); await leave(); await sleep(1500); state.typed.length = 0; await sleep(4000);
+  const one = typed("heard").length, alive = await live(MAIN); await back(); now = await born(); words = await js(SECOND, "note.value");
+  ok("a voice note is being recorded in Cases, Sign out: nothing is recorded any more, and the other window keeps its words", one === 0 && alive !== true && now[0] && now[0] !== was[0] && now[1] === was[1] && words === "kept", `heard ${one} times in 4 seconds after Sign out, a live microphone: ${alive}; ${was} -> ${now}; ${words}`);
+
+  // Both windows record.
+  await js(MAIN, "note.value = ''; window.rec && rec.state !== 'inactive' && rec.stop(); window.mic && mic.getTracks().forEach((t) => t.stop()); 1"); await js(SECOND, "note.value = ''; 1"); was = await born(); state.typed.length = 0; await records(MAIN, "main"); await records(SECOND, "second");
+  const during = await until(() => typed("heard-main").length > 2 && typed("heard-second").length > 2, 8000); await a.shot("51-both-record"); await leave(); await sleep(1500); await a.shot("52-signed-out-nobody-listens"); state.typed.length = 0; await sleep(4000);
+  const two = [typed("heard-main").length, typed("heard-second").length]; await back(); now = await born();
+  ok("both Cases windows are recording, Sign out: neither records any more, and both are there at the next sign-in", !!during && two.join() === "0,0" && now.every((x, i) => x && x !== was[i]), `both recorded before: ${!!during}; heard after Sign out: ${two}; ${was} -> ${now}`);
+  for (const wc of both) await js(wc, "window.rec && rec.state !== 'inactive' && rec.stop(); window.mic && mic.getTracks().forEach((t) => t.stop()); 1"); state.typed.length = 0; const again = await records(MAIN, "main"); await until(() => typed("heard-main").length > 2, 8000);
+  ok("and the next voice note is recorded as ever", again === "yes" && typed("heard-main").length > 2, `${again}, ${typed("heard-main").length}`); await stops(MAIN);
+
+  // What else could go on unseen? Measured.
+  const tries = await js(MAIN, `(async () => { const say = async (n, f) => n + ": " + await Promise.race([f().then(() => "YES", (e) => "no, " + (e.name || e.message || e.code)), new Promise((r) => setTimeout(() => r("no answer"), 3000))]);
+    return [await say("camera", () => navigator.mediaDevices.getUserMedia({ video: true })), await say("screen", () => navigator.mediaDevices.getDisplayMedia({ video: true })), await say("place", () => new Promise((y, n) => navigator.geolocation.getCurrentPosition(y, n))),
+      await say("USB", () => navigator.usb.requestDevice({ filters: [] })), await say("HID", () => navigator.hid.requestDevice({ filters: [] }).then((d) => { if (!d.length) throw "nothing"; })), await say("serial", () => navigator.serial.requestPort()), await say("bluetooth", () => navigator.bluetooth.requestDevice({ acceptAllDevices: true })), await say("MIDI", () => navigator.requestMIDIAccess()), await say("awake", () => navigator.wakeLock.request("screen"))].join("; "); })()`);
+  info(`while signed in, a case page may use: ${tries}`);
+  state.typed.length = 0; const voice = await js(MAIN, `(() => { if (!window.speechSynthesis) return "none"; const u = new SpeechSynthesisUtterance("one two three four five six seven eight nine ten ".repeat(12)); u.onstart = () => fetch("/typed?speaks-start"); u.onboundary = () => fetch("/typed?speaks-word"); u.onerror = (e) => fetch("/typed?speaks-error-" + e.error); speechSynthesis.speak(u); return "asked"; })()`); await sleep(4000);
+  const spoke = [...new Set(typed("speaks"))], aloud = typed("speaks-word").length;
+  const hears = await js(MAIN, `(() => { if (!window.webkitSpeechRecognition) return "none"; const r = new webkitSpeechRecognition(); r.continuous = true; for (const k of ["start", "audiostart", "audioend", "end"]) r["on" + k] = () => fetch("/typed?ear-" + k); r.onerror = (e) => fetch("/typed?ear-error-" + e.error); try { r.start(); return "asked"; } catch (e) { return e.name; } })()`); await sleep(3000); const ear = typed("ear");
+  const film = await js(MAIN, `(async () => { const c = document.createElement("canvas"); c.width = 320; c.height = 180; const g = c.getContext("2d"); let n = 0; setInterval(() => { g.fillStyle = n++ % 2 ? "#771605" : "#0a4"; g.fillRect(0, 0, 320, 180); g.fillStyle = "#fff"; g.font = "24px sans-serif"; g.fillText("a client's video", 60, 95); }, 200); const v = window.film = document.createElement("video"); v.muted = true; v.srcObject = c.captureStream(10); document.body.append(v); await v.play(); if (!v.requestPictureInPicture) return "none"; try { await v.requestPictureInPicture(); return "up"; } catch (e) { return e.name + ": " + e.message; } })()`); await sleep(1500);
+  const up = await onScreen(a); await leave(); await sleep(1500); state.typed.length = 0; await sleep(4000); const after = await onScreen(a); await a.shot("53-signed-out-over-a-popped-out-video");
+  info(`speaking aloud: ${voice} [${spoke}], ${aloud} words before Sign out, ${typed("speaks-word").length} in 4 seconds after it`); info(`listening for speech: ${hears} [${ear}]`); info(`a video in its own small window: ${film}, on the screen [${up.join(" + ")}], after Sign out [${after.join(" + ")}]`);
+  const without = await a.main(`(async () => { const w = new E.BrowserWindow({ show: false, webPreferences: { partition: "without", sandbox: true, disableBlinkFeatures: "ScriptedSpeechRecognition,ScriptedSpeechSynthesis,PictureInPictureAPI,PictureInPicture" } }); await w.loadURL("https://eskew-os.vercel.app/"); const r = await w.webContents.executeJavaScript("['speechSynthesis' in window, 'webkitSpeechRecognition' in window, !!document.pictureInPictureEnabled, 'requestPictureInPicture' in HTMLVideoElement.prototype].join()"); w.destroy(); return r; })()`);
+  info(`a page made without them has speech, recognition, small video allowed, small video: ${without}`);
   await a.stop(); for (const o of others) if (!o.gone) await o.main("main_().showInactive()");
 };
 
