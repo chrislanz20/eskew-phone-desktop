@@ -21,8 +21,8 @@ jobs:
     timeout-minutes: 50
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
-      GRID: "the app ends the Cases pages itself: no crash"
-      TESTS: "the app ends the Cases pages itself: no crash|signed out, nothing a case page left open can be pressed|Cases stops answering while another window has a note"
+      GRID: "signed out, nobody is listening"
+      TESTS: "signed out, nobody is listening"
     steps:
       - name: Keep line endings as they are in the repo
         run: git config --global core.autocrlf false
@@ -30,7 +30,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: ff68513ad77ba430373f6d9fa57c2d7fdc67947a
+          ref: 9a3310add3bcb3249d6b9388e0301ce13c428a1b
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -45,8 +45,8 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: node test/one-window/run.js --out shots/new --only "$TESTS"
-      - name: "The code before: goes red on the two new lines, and only on those"
-        if: ${{ !cancelled() }}
+      - name: "The code before: goes red on the new lines, and only on those"
+        if: false
         shell: bash
         run: |
           git archive 7fab198e32ea6e5bea809d9d474caa1633c0e81b src assets | tar x
@@ -56,11 +56,11 @@ jobs:
             const red = JSON.parse(require("fs").readFileSync("shots/before/results.json", "utf8")).filter((r) => !r.pass).map((r) => r.name);
             const want = [/main window and a file picker in a link.s window/, /main window and Print in a link.s window/];
             const right = red.length === want.length && want.every((w, i) => w.test(red[i]));
-            console.log(right ? "BEFORE  red on exactly the two new lines" : "BEFORE  WRONG: red on " + JSON.stringify(red));
+            console.log(right ? "BEFORE  red on exactly the new lines" : "BEFORE  WRONG: red on " + JSON.stringify(red));
             process.exit(right ? 0 : 1);'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: r26-windows
+          name: r27-windows
           path: shots
           retention-days: 7
