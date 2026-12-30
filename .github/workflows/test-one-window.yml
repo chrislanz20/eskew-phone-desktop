@@ -30,7 +30,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: 4661c53b858efa598faa124ddc275364e95dc150
+          ref: 7fab198e32ea6e5bea809d9d474caa1633c0e81b
       - uses: actions/setup-node@v4
         with:
           node-version: 22
