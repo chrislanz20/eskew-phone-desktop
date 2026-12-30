@@ -366,35 +366,27 @@ function recover(win: BrowserWindow, reason: string): void {
 //
 // eskewphone://open (the case app's sidebar "Phone" item, v1.0.20) carries no
 // number: it only brings the window to the front, from the tray or hidden,
-// exactly like clicking the tray's Show. Before ready (a cold launch) it is
-// held in pendingOpen; the startup window is shown on ready-to-show anyway.
+// exactly like clicking the tray's Show. With Cases in the window it opens the
+// phone panel too. Before ready (a cold launch) either kind is held in pendingLink.
 let appReady = false;
-let pendingDial: DialRequest | null = null;
-let pendingOpen = false;
+let pendingLink: { req: DialRequest | null } | null = null;
 
 function handleDialLink(raw: string, source: string): void {
   const req = parseDialLink(raw);
   // Never log the number or the name — only that a link came in.
-  if (!req) {
-    if (parseOpenLink(raw)) {
-      log.info(`[main] open link received (${source})`);
-      if (!appReady) {
-        pendingOpen = true;
-        return;
-      }
-      bringToFront();
-      one?.command("open-phone");
-      return;
-    }
+  if (!req && !parseOpenLink(raw)) {
     log.warn(`[main] ignored an ${DIAL_SCHEME}: link that is not a valid dial or open link (${source})`);
     return;
   }
-  log.info(`[main] dial link received (${source})`);
+  log.info(`[main] ${req ? "dial" : "open"} link received (${source})`);
   if (!appReady) {
-    pendingDial = req; // the window is created with it once the app is ready
+    // The window is created with it once the app is ready. A number is never lost to a link without one.
+    pendingLink = { req: req ?? pendingLink?.req ?? null };
     return;
   }
-  openDial(req);
+  if (req) return openDial(req);
+  bringToFront();
+  one?.command("open-phone");
 }
 
 function openDial(req: DialRequest): void {
@@ -464,9 +456,12 @@ let callTimer: NodeJS.Timeout | null = null;
 /** Another phone page is on its way in: a number given to this one would go with it. */
 let phoneLeaving = false;
 
-function offerInPanel(req: DialRequest): void {
+/** A phone link, with or without a number: Phone is opened now, once, and stays open while Cases
+    comes up beside it or fails to. Nothing opens it later, so if they close it, it stays closed. */
+function offerInPanel(req: DialRequest | null): void {
   bringToFront();
   one?.setPanel(one.isWide() ? "wide" : "open", { focus: true });
+  if (!req) return;
   void waitingCall.press(req);
   if (callTimer) return;
   callTimer = setInterval(() => {
@@ -489,10 +484,7 @@ async function offerInPlace(req: DialRequest, id: number): Promise<boolean> {
     `if(window.__eskewDialId===${id})return true;window.__eskewDialId=${id};` +
     `window.dispatchEvent(new CustomEvent('eskew:dial',{detail:${JSON.stringify(detail)}}));return true})()`;
   const has = (await page.mainFrame.executeJavaScript(js)) === true;
-  if (has) {
-    log.info("[main] dial link offered in-page");
-    if (one && !one.isPhoneOnScreen()) one.setPanel("open");
-  }
+  if (has) log.info("[main] dial link offered in-page");
   return has;
 }
 
@@ -1117,16 +1109,14 @@ app.whenReady().then(() => {
   }
 
   appReady = true;
-  const firstDial = pendingDial;
-  pendingDial = null;
-  // A cold launch from eskewphone://open needs nothing more: the window
-  // created here shows itself on ready-to-show, as on every launch.
-  if (pendingOpen) log.info("[main] launched by an open link");
-  pendingOpen = false;
+  // With one page, a cold launch from eskewphone://open needs nothing more: the
+  // window created here shows itself on ready-to-show, as on every launch.
+  const first = pendingLink;
+  pendingLink = null;
   setOwner(ownerAtStart(readOwner()));
   oneWindow = owner.win;
-  mainWindow = createMainWindow(firstDial && !oneWindow ? dialPageUrl(APP_URL, firstDial) : APP_URL);
-  if (firstDial && one) offerInPanel(firstDial);
+  mainWindow = createMainWindow(first?.req && !oneWindow ? dialPageUrl(APP_URL, first.req) : APP_URL);
+  if (first && one) offerInPanel(first.req);
   createTray({
     onShow: showWindow,
     onHide: hideWindow,

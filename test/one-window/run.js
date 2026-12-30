@@ -1624,6 +1624,62 @@ tests["a saved note is emptied"] = async function () {
   await a.stop();
 };
 
+// "Open phone app" in Cases in the browser: a phone link without a number. And whoever closes Phone wins.
+tests["a phone link without a number opens Phone"] = async function () {
+  const plain = "eskewphone://open", number = "eskewphone://dial?number=3175550166&name=Robin";
+  state.who = "ana"; state.on = true;
+  const open = async (a) => { const b = await a.bounds(); return b.views[1]?.x === b.content[0] - 400; };
+  const closed = async (a) => { const b = await a.bounds(); return b.views[1]?.x >= b.content[0]; };
+  const free = (key) => { const held = state[key] || []; state[key] = null; held.forEach((f) => f()); };
+  const close = async (a) => { const was = await until(() => open(a), 8000); await until(() => a.in("bar", "document.readyState === 'complete'"), 8000); await a.click("bar", '[data-id="close"]').catch(() => {}); return !!was && (await until(() => closed(a), 3000)); };
+  const up = async (a) => { const s = await until(async () => (await a.cases()).seen, 20000); await settle(a); await sleep(2000); return !!s; };
+
+  let from = state.phoneLoads.length; state.casesHeld = [];
+  let a = await launch("link-cold", { saved: true, link: plain });
+  await until(() => state.casesHeld.length > 0); await sleep(1000);
+  const early = await open(a); free("casesHeld");
+  ok("the app was closed: Phone is open while Cases loads, and still is when Cases is there", (await up(a)) && early && (await open(a)), JSON.stringify([early, await a.bounds()]));
+  ok("no number, nothing asked, and the phone page was loaded once", (await a.in("phone", "dials.length")) === 0 && state.phoneLoads.slice(from).join() === "/", state.phoneLoads.slice(from).join());
+  await a.shot("37-plain-link-cold"); await a.stop();
+
+  state.casesDown = true;
+  a = await launch("link-cold-down", { saved: true, link: plain });
+  const says = await until(() => a.main(`(() => { const w = pages().find((x) => x.getURL().includes("cases-message")); return w ? w.executeJavaScript("document.body.innerText") : ""; })()`), 20000);
+  await sleep(1500);
+  ok("the app was closed and Cases can't load: Phone is open beside the message", /Try again/.test(says) && (await open(a)), JSON.stringify(await a.bounds()));
+  state.casesDown = false; await a.stop();
+
+  state.casesHeld = [];
+  a = await launch("link-cold-close", { saved: true, link: plain });
+  let shut = await close(a); free("casesHeld");
+  ok("they close Phone before Cases is there: it stays closed", (await up(a)) && shut && (await closed(a)), JSON.stringify([shut, await a.bounds()]));
+  await a.stop();
+
+  state.phoneSlow = [];
+  a = await launch("link-cold-close-call", { saved: true, link: number });
+  shut = await close(a); free("phoneSlow");
+  const has = await until(async () => (await a.in("phone", "dials.length")) === 1, 15000); await sleep(1500);
+  ok("the same with a number: Phone stays closed, and the question is there when they open it", has && shut && (await closed(a)), JSON.stringify([has, shut, await a.bounds()]));
+  await a.stop();
+
+  a = await launch("link-none", { saved: true });
+  ok("a normal start: Phone stays closed", (await up(a)) && (await closed(a)), JSON.stringify(await a.bounds()));
+  await a.stop();
+
+  a = await behindCases("link-warm");
+  const click = async () => {
+    if (!WIN) return a.main(`E.app.emit("open-url", { preventDefault() {} }, "${plain}")`);
+    const [exe, first] = a.exe(), p = cp.spawn(exe, [...first, ...a.args(), plain], { stdio: "ignore" });
+    await Promise.race([new Promise((r) => p.on("exit", r)), sleep(15000).then(() => p.kill())]);
+  };
+  const were = await a.shut(); await click();
+  ok("the app is open on Cases: Phone opens, the half-typed note stays", were && !!(await until(() => open(a), 5000)) && (await a.caseKept()), JSON.stringify(await a.bounds()));
+  await a.click("bar", '[data-id="close"]'); await sleep(400);
+  await a.main("main_().hide()"); const hidden = (await a.shut()) && !(await a.main("main_().isVisible()")); await click();
+  ok("the app is hidden: the window comes back with Phone open", hidden && !!(await until(async () => (await a.main("main_().isVisible()")) && (await open(a)), 5000)) && (await a.caseKept()), JSON.stringify(await a.bounds()));
+  await a.stop();
+};
+
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(130));
 process.on("exit", () => apps.forEach((a) => a.gone || a.proc?.kill("SIGKILL"))); // never leave an app running
 (async () => {

@@ -49,6 +49,8 @@ const RULES = [
   ["38 ending the Cases process asks every Cases window", "one-shell.js", /(page: p,\s+pages: \(\) => )this\.casePages\(\)/, "$1[p]", "Cases stops answering while another window has a note", "Cases stops answering while a second window has a note: one question names every Cases window, and both were covered while asked"],
   ["39 the Cases process is ended only while it doesn't answer", "one-shell.js", /if \(p\.stuck\)(?=\s+return ok \?)/, "if (true)", "Cases comes back just after Reload is pressed", "nothing unsaved, Cases comes back while it is asked: only that window loads again"],
   ["40 a box the person emptied is unsaved", "typing-preload.js", /hasWords\(el\) === left/, "hasWords(el) && left", "a saved note is emptied", "a note saved and opened again in the same box, all of it deleted, quit: it asks"],
+  ["41 a link without a number opens Phone too", "main.js", /if \(first && one\)/, "if (first?.req && one)", "a phone link without a number opens Phone", "the app was closed: Phone is open while Cases loads, and still is when Cases is there"],
+  ["42 who closes Phone wins", "main.js", /if \(has\)/, 'if (has && one && !one.isPhoneOnScreen()) one.setPanel("open"); if (has)', "a phone link without a number opens Phone", "the same with a number: Phone stays closed, and the question is there when they open it"],
   // Last: without the rule the app closes and opens itself, and that copy is nobody's to stop.
   ["18 a crash mended long ago is over", "case-rules.js", /return f\.read \? "later" : "page";/, 'return "later";', "a crashed phone behind Cases", "the phone crashes with the panel closed, four times: back each time, and the app never closes itself"],
 ];

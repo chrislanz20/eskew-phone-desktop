@@ -167,6 +167,7 @@ for (const b of S.split("setWindowOpenHandler(").slice(1)) assert(/this\.(comman
 // And no name in the table that nothing asks about: a gate taken out leaves one behind.
 const all = new Set([...asked(M), ...asked(rest), ...asked(E)]), bar = /BAR_BUTTONS = new Set\(\[(.*?)\]/.exec(S)[1];
 for (const name of Object.keys(COMMANDS)) eq(all.has(name) || bar.includes(`"${name}"`), true, `nothing asks the gate about "${name}"`);
+eq(/if \(first && one\) offerInPanel\(first\.req\);/.test(M), true, "a phone link that started the app opens Phone, with or without a number");
 eq(M.split("offerInPanel(").length - 1, 2, "a Call goes through the gate: only the one that opened the app doesn't");
 
 console.log(`check-one-window: ${n} checks passed`);
