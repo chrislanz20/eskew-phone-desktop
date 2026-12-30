@@ -247,11 +247,11 @@ export class OneShell {
     this.caseMenu = null;
     this.filing = false; // Calls to file, pressed and not heard yet
     const pages = this.allPages().slice(1);
-    const boxed = pages.find((p) => p.box || (!this.windowOf(p).isEnabled() && (!p.question || p.question.over)));
+    const boxed = pages.filter((p) => p.box || (!this.windowOf(p).isEnabled() && (!p.question || p.question.over)));
     for (const p of pages) p.question?.close();
-    if (!boxed) return;
+    if (!boxed.length) return;
     log.warn("[one] Cases leaves the screen with a box of its own open: its pages start again");
-    this.endCases(boxed);
+    for (const p of boxed) if (!p.ended) this.endCases(p);
   }
 
   private windowOf(p: Page): BrowserWindow {
