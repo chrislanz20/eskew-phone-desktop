@@ -1857,7 +1857,7 @@ tests["signed out, nothing a case page does reaches the person"] = async functio
   // Signed in, all of it works as ever.
   await a.front(); await a.in("cases", "window.mine = window.open('/matters/TEST-4', '_blank'); 1");
   const front = await until(() => a.main("(() => { const w = E.BrowserWindow.getFocusedWindow(); return !!w && w !== main_() && w.isVisible() && w.webContents.isFocused(); })()"), 5000);
-  const looks = await until(() => a.main(`E.BrowserWindow.getAllWindows().find((w) => w !== main_()).webContents.mainFrame.executeJavaScript("document.visibilityState === 'visible' && innerWidth > 900 && location.pathname")`), 5000);
+  const looks = await until(() => a.main(`E.BrowserWindow.getAllWindows().find((w) => w !== main_()).webContents.mainFrame.executeJavaScript("location.protocol === 'https:' && document.visibilityState === 'visible' && innerWidth > 900 && location.pathname")`), 5000);
   await a.shot("41-signed-in-a-second-window");
   ok("signed in, a second window comes up in front, with the keyboard", !!front && looks === "/matters/TEST-4", `${front} ${looks}`);
   await a.stop();
