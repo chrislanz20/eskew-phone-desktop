@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 45
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
-      TESTS: "Cases stops answering while another window has a note|Cases comes back just after Reload is pressed|a saved note is emptied"
+      TESTS: "a phone link without a number opens Phone|a Call link starts the app|a Call waits for the phone|every way to open a phone link stays in the app"
     steps:
       - name: Keep line endings as they are in the repo
         run: git config --global core.autocrlf false
@@ -29,7 +29,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: 357e0a28e7dae1f014b47831e0cecd3c9cff390f
+          ref: a2b00edd7146ef5f8962c2f0fb8d155d2b12d190
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -38,8 +38,8 @@ jobs:
         shell: pwsh
         continue-on-error: true
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
-      - name: The page check, in Chrome
-        run: node scripts/check-typing.js
+      - name: The source and link checks
+        run: node scripts/check-one-window.js && node scripts/check-dial-link.js
       - name: New code
         if: ${{ !cancelled() }}
         shell: bash
@@ -47,23 +47,23 @@ jobs:
       - name: The rule taken out
         if: ${{ !cancelled() }}
         shell: bash
-        run: node test/one-window/prove-rules.js shots/rules 38,39,40
-      - name: "The code before: goes red on the two new behaviours, and only on those"
+        run: node test/one-window/prove-rules.js shots/rules 7,41,42
+      - name: "The code before: goes red on the four new behaviours, and only on those"
         if: ${{ !cancelled() }}
         shell: bash
         run: |
-          git archive ba25ba8639a61f10acff9ef8187fa4fbb1e2a58e src assets | tar x
+          git archive 357e0a28e7dae1f014b47831e0cecd3c9cff390f src assets | tar x
           npm run build:ts
           node test/one-window/run.js --out shots/before --only "$TESTS" || echo "red, as it should be: which ones is checked next"
           node -e '
             const red = JSON.parse(require("fs").readFileSync("shots/before/results.json", "utf8")).filter((r) => !r.pass).map((r) => r.name);
-            const want = [/^nothing unsaved, Cases comes back while it is asked/, /^a note saved and opened again in the same box/];
+            const want = [/^the app was closed: Phone is open while/, /^the app was closed and Cases can.t load/, /^they close Phone before/, /^the same with a number/];
             const right = red.length === want.length && want.every((w, i) => w.test(red[i]));
-            console.log(right ? "BEFORE  red on exactly the two new behaviours" : "BEFORE  WRONG: red on " + JSON.stringify(red));
+            console.log(right ? "BEFORE  red on exactly the four new behaviours" : "BEFORE  WRONG: red on " + JSON.stringify(red));
             process.exit(right ? 0 : 1);'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: r20-windows
+          name: r21-windows
           path: shots
           retention-days: 7
