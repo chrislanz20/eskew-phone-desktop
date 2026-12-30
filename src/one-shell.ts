@@ -240,8 +240,8 @@ export class OneShell {
   /** Cases leaves the screen: what a case page left open on it goes too. Its right-click menu and its own
       question are closed (the question with Cancel), and the page stays as it was.
       Its print window or a file picker can't be closed from here, and what is pressed in it goes to the
-      page: so the page goes instead, and with it every Cases window (they share one process). They open
-      again by themselves, unseen, as after a crash. (Sign out asked about anything typed first.) */
+      page: so the page goes instead, and with it every Cases window of its process (one that a page's
+      script opened; a link's has its own). They open again by themselves, unseen, as after a crash. (Sign out asked about anything typed first.) */
   private clearScreen(): void {
     this.caseMenu?.closePopup();
     this.caseMenu = null;

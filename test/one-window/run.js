@@ -2007,19 +2007,20 @@ tests["the app ends the Cases pages itself: no crash"] = async function () {
   if (!WIN) return info("Windows only: it leaves a real file picker open");
   const others = apps.filter((x) => !x.gone); for (const o of others) await o.main("main_().hide()");
   const a = await behindCases("ended-by-us"), WINDOW = `E.BrowserWindow.getAllWindows().find((w) => w !== main_())`; await a.in("cases", "note.value = ''");
-  const both = `[page("https://eskew-os.vercel.app"), ${WINDOW}?.webContents]`;
+  const MAIN = `main_().contentView.children.map((v) => v.webContents).find((w) => w.getURL().startsWith("https://eskew-os.vercel.app"))`, both = `[${MAIN}, ${WINDOW}?.webContents]`;
   // What is there: the page of each window, by the number it was born with. A page that is gone or a message says "".
   const births = () => Promise.race([a.main(`Promise.all(${both}.map((w) => w ? w.mainFrame.executeJavaScript("location.protocol === 'https:' && document.readyState === 'complete' && window.born || ''").catch(() => "") : ""))`), sleep(1500).then(() => ["", ""])]);
   const fresh = async (was) => { const now = await until(async () => { const b = await births(); return b.every((x, i) => x && x !== was[i]) && b; }, 9000); return now || births(); };
-  const open = async () => { if (!(await a.main(`!!${WINDOW}`))) await a.click("cases", "#second"); return until(async () => (await births()).every(Boolean), 12000); };
+  const open = async () => { if (!(await a.main(`!!${WINDOW}`))) await a.in("cases", "window.mine = window.open('/matters/TEST-9', '_blank'); 1"); // by script: it shares the main one's process. A link's has its own.
+    return until(async () => (await births()).every(Boolean), 12000); };
   const said = () => a.main(`pages().some((w) => w.getURL().includes("cases-message") && w.getURL().includes("stopped"))`).then(async (page) => `${page ? "the page: Cases stopped" : "no message page"}; the bar: ${(await a.bar()).words || "nothing"}`);
   const leave = `(() => { const p = page("https://eskewphone.info"); E.ipcMain.emit("eskew:person", { sender: p, senderFrame: p.mainFrame }, null, null); return 1; })()`;
-  const real = () => a.main(`page("https://eskew-os.vercel.app").forcefullyCrashRenderer(); 1`);
+  const real = () => a.main(`${MAIN}.forcefullyCrashRenderer(); 1`);
   // A picker is open, Sign out, the picker is shut, in again.
   const ours = async () => { const was = await births(); await a.main("main_().show(); main_().focus(); 1"); await a.in("cases", "up.click(); 1"); const up = await until(async () => (await onScreen(a)).length, 8000); await a.main(leave); await sleep(700);
     await onScreen(a, { shut: true }); await sleep(400); await a.in("phone", "eskewDesktop.phonePerson('ana', true)"); const now = await fresh(was); return { up, now, right: !!up && now.every((x, i) => x && x !== was[i]) }; };
 
-  await open(); let from = Date.now(); const first = await ours();
+  await open(); const pids = await a.main(`${both}.map((w) => w.getOSProcessId())`); if (pids[0] !== pids[1]) throw new Error(`the two windows don't share a process: ${pids}`); let from = Date.now(); const first = await ours();
   ok("a file picker is open, Sign out and in again: both Cases windows open again", first.right, JSON.stringify(first));
   const wrong = []; const second = await ours(), took = Date.now() - from; if (!second.right) wrong.push(`the second time: ${JSON.stringify(second)}, ${await said()}`);
   await a.shot("48-signed-out-over-a-picker-twice");
@@ -2032,6 +2033,13 @@ tests["the app ends the Cases pages itself: no crash"] = async function () {
   was = await births(); from = Date.now(); await real(); const once = await fresh(was), gap = Date.now() - from; await real(); await until(async () => /stopped/.test(await said()) && !(await a.main(`!!${WINDOW}`)), 9000);
   const words = await said(), left = await a.main(`!!${WINDOW}`); await a.shot("49-crashed-twice");
   ok("two real crashes within 30 seconds: Cases says that it stopped, and the second window is closed with a word", was.every(Boolean) && once.every((x, i) => x && x !== was[i]) && gap < 29000 && !left && /the page: Cases stopped; the bar: The second Cases window stopped working/.test(words), `${was} | ${once} | ${gap} ms | ${words} | the second window ${left ? "stayed" : "is closed"}`);
+
+  // Only measured: a link's window has a process of its own. A picker open in both, Sign out, a file named in each.
+  await sleep(31000); await a.click("bar", '[data-id="reload"]'); await until(async () => (await births())[0], 12000); await a.click("cases", "#second"); await until(async () => (await births()).every(Boolean), 12000);
+  const file = path.join(OUT, "a-made-up-file.txt"); fs.writeFileSync(file, "made up"); state.typed.length = 0; const apart = await a.main(`${both}.map((w) => w.getOSProcessId())`), pickers = [];
+  for (const i of [0, 1]) { await a.main(`${both}[${i}].mainFrame.executeJavaScript("up.onchange = () => fetch('/typed?picked-window-${i + 1}'); up.click(); 1", true)`); await sleep(2500); pickers.push((await onScreen(a)).length); }
+  await a.main(leave); await sleep(1500); for (let i = 0; i < 2; i++) { await onScreen(a, { keys: `${file.replace(/[+^%~(){}[\]]/g, "{$&}")}{ENTER}` }); await sleep(2000); }
+  info(`a picker in the main window and in a link's window (processes ${apart}; boxes up: ${pickers}), Sign out, a file named in each: the pages heard [${state.typed.filter((t) => /picked/.test(t)).join()}]`); await onScreen(a, { shut: true });
   await a.stop(); for (const o of others) if (!o.gone) await o.main("main_().showInactive()");
 };
 

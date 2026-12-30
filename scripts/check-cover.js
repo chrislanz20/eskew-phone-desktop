@@ -128,9 +128,9 @@ class Contents extends EventEmitter {
   stopped() { this.emit("did-stop-loading"); }
   /** Everything on the page is gone. */
   replaced(own) { own ||= this.asToday; if (this === day.phone && day.call && !own) throw (day.failed = new Broken("C", "the phone page is loaded again and the call is gone")); const by = this.leftByPage || []; this.leftByPage = null; this.asToday = false; if (!own) day.lost(this, this.words.filter((w) => !by.includes(w))); this.words = []; this.times = this.presses = 0; this.nav++; this.hung = false; this.waiting = []; }
-  /** Every Cases window shares one process: ending it ends them all. */
-  forcefullyCrashRenderer() { if (this === day.phone || this.cover) return this.dies(); if (!this.hung && (day.shell.casesShown || !day.locksOne())) throw (day.failed = new Broken("R", "every Cases window is restarted, and Cases was answering again")); seen.killed++; for (const p of day.pages()) if (p !== day.phone && !p.crashed) p.dies(false, true); }
-  getOSProcessId() { return this.gone || this.crashed ? 0 : this === day.phone ? 1 : this.cover ? 2 : 3; }
+  /** A Cases window that a script opened shares the process: ending it ends them all. A link's has its own (`apart`). */
+  forcefullyCrashRenderer() { if (this === day.phone || this.cover) return this.dies(); if (!this.hung && (day.shell.casesShown || !day.locksOne())) throw (day.failed = new Broken("R", "every Cases window is restarted, and Cases was answering again")); seen.killed++; for (const p of day.pages()) if (p !== day.phone && !p.crashed && p.apart === this.apart) p.dies(false, true); }
+  getOSProcessId() { return this.gone || this.crashed ? 0 : this === day.phone ? 1 : this.cover ? 2 : this.apart ? 4 : 3; }
   endsOthers() { for (const w of day.children) if (w.from === this && !w.gone) w.destroy(); }
   dies(own, ours) { if (!ours) { if (T.now - this.realAt < 30000) day.doubled = true; this.realAt = T.now; } this.endsOthers(); day.boxLoses(this); this.replaced(own); this.crashed = true; this.trip = null; this.loading = this.pictures = false; this.emit("render-process-gone", {}, { reason: "crashed" }); }
   close() { if (this.gone) return; this.endsOthers(); day?.boxLoses(this); if (!this.cover && !day.over) day.lost(this, this.words); this.gone = true; if (focused === this) focused = null; }
@@ -582,6 +582,9 @@ const WRITTEN = {
   "a second window is dead when the app ends the others: that end is not its own, and its next real crash counts": async (d) => {
     d.r = () => 0.5; await d.open(); const two = d.children[0]; d.neverArrives = true; two.webContents.dies(true); await pass(500); d.neverArrives = false; d.opensBox(d.cases, "picker"); await pass(100); d.shell.showCases("hide"); d.box_ = null; await pass(100); d.shell.showCases("show");
     void two.webContents.reload(); await pass(6000); d.check(); if (two.gone || two.webContents.crashed) throw new Broken("E", "it is not open"); two.webContents.dies(true); await pass(1000); if (!two.gone) throw new Broken("E", "two real crashes, and nobody counted"); },
+  "a second window has a process of its own: ending the main one leaves it alone, and its own two crashes count": async (d) => {
+    d.r = () => 0.5; await d.open(); const two = d.children[0], wc = two.webContents, was = wc.nav; wc.apart = true; d.opensBox(d.cases, "picker"); await pass(100); d.shell.showCases("hide"); d.box_ = null; await pass(100); d.shell.showCases("show"); await pass(3000);
+    if (wc.nav !== was || two.gone) throw new Broken("E", "it was ended too"); wc.dies(true); await pass(6000); d.check(); if (two.gone || wc.crashed) throw new Broken("E", "one crash, and it is not open again"); wc.dies(true); await pass(1000); if (!two.gone) throw new Broken("E", "two real crashes, and nobody counted"); },
   "nothing is open on a case page, Sign out: the pages stay as they are": async (d) => {
     d.r = () => 0.5; await d.open(); const was = [d.cases.nav, d.children[0].webContents.nav].join(); d.opensBox(d.cases, "question"); await pass(100); d.boxPress(); await pass(100); d.shell.showCases("hide"); await pass(3000); d.shell.showCases("show"); await pass(3000); d.check(); if ([d.cases.nav, d.children[0].webContents.nav].join() !== was) throw new Broken("R", "they were loaded again for nothing"); },
   "Calls to file, Cases is too busy to hear it, Sign out, signed in again, and only then it wakes": async (d) => {
