@@ -1816,6 +1816,53 @@ tests["whoever asks for the phone sees it"] = async function () {
   await a.stop();
 };
 
+// Review 23: the case pages keep running while somebody is signed out. Nothing they do then may reach the person.
+tests["signed out, nothing a case page does reaches the person"] = async function () {
+  const a = await behindCases("unseen"), dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-unseen-"));
+  await a.in("cases", "note.value = ''");
+  // Looked at every 5 ms: the most Cases windows on the screen at once, a box that locks the window, what left for the browser.
+  await a.main(`(() => { globalThis.U = { on: false, most: 0, locked: 0, out: [], popups: 0 }; E.app.setPath("downloads", ${JSON.stringify(dir)});
+    E.shell.openExternal = async (u) => { U.out.push(u); };
+    setInterval(() => { if (!U.on) return; U.most = Math.max(U.most, E.BrowserWindow.getAllWindows().filter((w) => w !== main_() && w.isVisible()).length); if (!main_().isEnabled()) U.locked++; }, 5); return 1; })()`);
+  const watch = () => a.main("Object.assign(U, { on: true, most: 0, locked: 0 }); U.out.length = 0; 1");
+  const saw = () => a.main("JSON.stringify({ windows: E.BrowserWindow.getAllWindows().length - 1, most: U.most, locked: U.locked, out: U.out })").then(JSON.parse);
+  const login = () => until(async () => (await a.in("phone", "location.pathname")) === "/login", 6000);
+  const out = async (js) => { await a.in("cases", js); a.in("phone", "signOut()").catch(() => {}); await login(); await until(async () => !(await a.cases()).seen, 4000); await watch(); await sleep(5500); };
+  const back = async () => { await a.main("U.on = false; 1"); await a.in("phone", "signIn('ana')").catch(() => {}); const is = await until(async () => (await a.cases()).seen, 12000); await sleep(500); return is; };
+
+  await out("setTimeout(() => { window.mine = window.open('/matters/TEST-4', '_blank'); }, 4000); 1");
+  let u = await saw(); await a.shot("39-signed-out-a-late-window");
+  ok("Sign out, and then a case page opens a window: it never comes up", u.most === 0 && u.windows === 0, JSON.stringify(u));
+  await back(); for (let i = 0; i < 3; i++) await a.main("E.BrowserWindow.getAllWindows().filter((w) => w !== main_()).forEach((w) => w.destroy()); 1");
+
+  await out(`setTimeout(() => { window.open("https://example.com/late", "_blank"); location.href = "https://example.com/late-too"; }, 4000);
+    setTimeout(() => { const l = document.createElement("a"); l.href = "/slow.csv"; l.download = ""; document.body.append(l); l.click(); l.remove(); }, 4200);
+    setTimeout(() => { window.focus(); window.said = String(confirm("Delete this?")); alert("Saved"); print(); }, 4400); 1`);
+  await sleep(1500); state.slowFiles.splice(0).forEach((f) => f()); await sleep(800);
+  u = await saw(); const files = fs.readdirSync(dir).length, words = (await a.bar()).words || ""; await a.shot("40-signed-out-late-boxes");
+  ok("Sign out, and then a case page follows links, saves a file, asks, warns and prints: nobody sees any of it", !u.locked && !u.out.length && !u.most && !files && !words, `${JSON.stringify(u)}, files: ${files}, the bar: ${words}`);
+  if (u.locked) for (let i = 0; i < 3; i++) await shutBox(a);
+  await back();
+
+  // Allowed while Cases is shown; Sign out is heard before Electron has made it.
+  await a.main(`(() => { const c = page("https://eskew-os.vercel.app"), p = page("https://eskewphone.info"); Object.assign(U, { most: 0 });
+    c.once("-will-add-new-contents", () => { U.on = true; E.ipcMain.emit("eskew:person", { sender: p, senderFrame: p.mainFrame }, null, null); }); return 1; })()`);
+  await a.in("cases", "window.mine = window.open('/matters/TEST-4', '_blank'); 1"); await sleep(2000);
+  u = await saw(); const unseen = !(await a.cases()).seen;
+  await a.main("U.on = false; 1"); await a.in("phone", "eskewDesktop.phonePerson('ana', true)");
+  const came = await until(() => a.main("E.BrowserWindow.getAllWindows().filter((w) => w !== main_() && w.isVisible()).length === 1"), 5000);
+  ok("a window is allowed, then Sign out, then it is made: unseen, and there again at the next sign-in", unseen && u.windows === 1 && u.most === 0 && !!came, `${unseen} ${JSON.stringify(u)} ${came}`);
+  await a.main("E.BrowserWindow.getAllWindows().filter((w) => w !== main_()).forEach((w) => w.destroy()); 1");
+
+  // Signed in, all of it works as ever.
+  await a.front(); await a.in("cases", "window.mine = window.open('/matters/TEST-4', '_blank'); 1");
+  const front = await until(() => a.main("(() => { const w = E.BrowserWindow.getFocusedWindow(); return !!w && w !== main_() && w.isVisible() && w.webContents.isFocused(); })()"), 5000);
+  const looks = await until(() => a.main(`E.BrowserWindow.getAllWindows().find((w) => w !== main_()).webContents.mainFrame.executeJavaScript("document.visibilityState === 'visible' && innerWidth > 900 && location.pathname")`), 5000);
+  await a.shot("41-signed-in-a-second-window");
+  ok("signed in, a second window comes up in front, with the keyboard", !!front && looks === "/matters/TEST-4", `${front} ${looks}`);
+  await a.stop();
+};
+
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(130));
 process.on("exit", () => apps.forEach((a) => a.gone || a.proc?.kill("SIGKILL"))); // never leave an app running
 (async () => {

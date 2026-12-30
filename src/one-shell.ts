@@ -23,7 +23,7 @@ import {
 import * as fs from "fs";
 import * as path from "path";
 import { openInChrome } from "./chrome";
-import { COMMANDS, type Command } from "./commands";
+import { COMMANDS, FROM_CASES, type Command } from "./commands";
 import { arrived, coverCheckAct, NO_PAGE, opened, settled, shortcutFor, SILENT, whenSlow, type CasePage } from "./case-rules";
 import { type DialRequest } from "./dial-link";
 import { attachContextMenu } from "./edit-menu";
@@ -208,6 +208,7 @@ export class OneShell {
     this.turn++;
     this.cases?.setVisible(shown);
     for (const w of this.caseWindows.keys()) if (!w.isDestroyed()) shown ? w.showInactive() : w.hide();
+    for (const p of this.allPages().slice(1)) p.wc.setAudioMuted(!shown);
     if (shown) {
       // Somebody is in the middle of something on the phone: it stays on screen.
       if (this.phoneUsed) this.panel = "open";
@@ -440,7 +441,7 @@ export class OneShell {
     p.wc.on("unresponsive", () => {
       log.warn("[one] a case page is not answering");
       p.stuck = true;
-      if (!this.casesShown || this.going) return;
+      if (this.going || !this.may("case-stuck")) return;
       end();
       mine = this.going;
     });
@@ -647,9 +648,14 @@ export class OneShell {
 
   // ---- The gate --------------------------------------------------------------
 
-  /** The one place that says whether what a person pressed may happen now (commands.ts).
+  /** The one place that says whether what a person pressed, or a case page does, may happen
+      now (commands.ts).
       false = dropped: nothing keeps it for later. */
   may(name: Command): boolean {
+    if (!this.casesShown && FROM_CASES.has(name)) {
+      log.info(`[one] ${name} while Cases isn't shown: dropped`);
+      return false;
+    }
     const how = COMMANDS[name];
     if (how === "drop-quit" && this.going?.kind === "out") return true;
     const covered = this.locked || (how === "drop-page" && !!this.casesPage?.why.size);
@@ -672,8 +678,8 @@ export class OneShell {
     zoom: (step: number | null) => this.zoom(step),
     "tray-reload": () => this.reloadPhone(false),
     retry: () => this.deps.retryPhone(),
-    "bar-back": () => this.casesShown && this.casesPage && this.step(this.casesPage, -1),
-    "bar-forward": () => this.casesShown && this.casesPage && this.step(this.casesPage, 1),
+    "bar-back": () => this.casesPage && this.step(this.casesPage, -1),
+    "bar-forward": () => this.casesPage && this.step(this.casesPage, 1),
     "bar-reload": () => this.reloadCases(),
     chrome: () => openInChrome(this.casesUrl),
     "calls-to-file": () => this.callsToFile(),
@@ -692,7 +698,9 @@ export class OneShell {
       this.setPanel("open");
       this.lastFocused = "cases";
     },
-    "phone-item": (from: WebContents | null) => this.phoneItem(from),
+    "phone-item": () => this.phoneItem(null),
+    "case-phone-item": (from: WebContents) => this.phoneItem(from),
+    "case-tell": ([text, yes, forMs]: [string, string?, number?]) => this.tell(text, yes, undefined, forMs),
     "open-phone": () => this.showPhone(),
   };
 
@@ -877,7 +885,7 @@ export class OneShell {
   /** The rules every case page gets, in the main window or a second one. */
   private applyCaseRules(p: Page, owner: BrowserWindow): void {
     const wc = p.wc;
-    attachContextMenu(owner, wc, (name) => this.may(name), (url) => browserLink("cases", url));
+    attachContextMenu(owner, wc, (name) => this.may("case-menu") && this.may(name), (url) => browserLink("cases", url));
     wc.setUserAgent(`${wc.getUserAgent()} EskewPhoneDesktop/${app.getVersion()}`);
 
     wc.setWindowOpenHandler(({ url }) => {
@@ -897,6 +905,7 @@ export class OneShell {
             title: "Cases",
             autoHideMenuBar: true,
             backgroundColor: PAPER,
+            show: false, // it is made a moment later: did-create-window shows it
             webPreferences: this.casesPrefs(),
           },
         };
@@ -935,6 +944,7 @@ export class OneShell {
     });
 
     wc.on("did-create-window", (child) => {
+      if (!this.allPages().includes(p)) return child.destroy(); // the pages went meanwhile, and it with them
       const its = this.pageIn(child, child);
       this.caseWindows.set(child, its);
       const g = this.going;
@@ -956,10 +966,13 @@ export class OneShell {
       });
       this.mend(its.wc, "second case", () => its.wc.reload(), () => {
         close();
-        this.tell("The second Cases window stopped working, so it was closed. Open it again.", "OK", undefined, 60000);
+        this.command("case-tell", ["The second Cases window stopped working, so it was closed. Open it again.", "OK", 60000]);
       }, its);
       this.whenStuck(its, () => void this.leave(its, "Close it", close));
       this.applyCaseRules(its, child);
+      // Allowed while Cases was shown. If it isn't any more, it waits with the others (showCases).
+      if (this.casesShown) child.show();
+      else its.wc.setAudioMuted(true);
     });
   }
 
@@ -1021,7 +1034,7 @@ export class OneShell {
     }
     if (what === "stop") {
       this.stayOnPage();
-      this.tell("That page is taking too long, so this one stays open. Try it again.");
+      this.command("case-tell", ["That page is taking too long, so this one stays open. Try it again."]);
     }
   }
 
@@ -1199,7 +1212,7 @@ export class OneShell {
   }
 
   downloaded(file: string | null, turn: number): void {
-    if (!this.casesShown || turn !== this.turn || this.win.isDestroyed()) return;
+    if (turn !== this.turn || this.win.isDestroyed()) return; // it began while Cases was shown
     if (!file) return this.tell("That file didn't finish saving. Try it again.");
     this.tell(`Saved ${path.basename(file)} to Downloads.`, "Show it", () => shell.showItemInFolder(file));
     if (this.win.isFocused() || !Notification.isSupported()) return;
@@ -1274,7 +1287,7 @@ export class OneShell {
   }
 
   noPhoneItem(): void {
-    this.tell("Sign in to Cases first, then press Calls to file.");
+    this.command("case-tell", ["Sign in to Cases first, then press Calls to file."]);
   }
 
   private push(): void {
@@ -1296,7 +1309,7 @@ export class OneShell {
       cases: this.casesShown,
       panelW: layout(w, 0, "open").phone.width,
       phone: this.phoneStatus,
-      loading: this.casesLoading,
+      loading: this.casesShown && this.casesLoading,
       canBack: !!h?.canGoBack() && !this.showingMessage,
       canForward: !!h?.canGoForward() && !this.showingMessage,
       notice: n ? { n: n.n, text: n.text, yes: n.yes, no: n.no, tone: n.tone } : null,
@@ -1331,10 +1344,6 @@ export class OneShell {
     return !!this.lifted;
   }
 
-  get casesOnScreen(): boolean {
-    return this.casesShown;
-  }
-
   get callActive(): boolean {
     return this.deps.isCallActive();
   }
@@ -1366,7 +1375,7 @@ function configureCasesSession(ses: Session, shellNow: OneShell): void {
   // or live. Electron grants everything when no handler is set, so this is what
   // keeps the rest off.
   const allowed = (permission: string, media: readonly string[] | undefined): boolean => {
-    if (!current?.casesOnScreen) return false; // signed out: no pop-ups with client names
+    if (!current?.may("case-permission")) return false; // signed out: no pop-ups with client names
     if (permission === "media") return !!media && media.length > 0 && media.every((m) => m === "audio") && !current?.callActive;
     return ["notifications", "clipboard-sanitized-write", "fullscreen"].includes(permission);
   };
@@ -1386,7 +1395,8 @@ function configureCasesSession(ses: Session, shellNow: OneShell): void {
 
   // Straight to Downloads, like Chrome: a "save as" box would lock the window,
   // and a call could be ringing behind it.
-  ses.on("will-download", (_e, item, wc) => {
+  ses.on("will-download", (e, item, wc) => {
+    if (!current?.may("case-download")) return e.preventDefault();
     const dir = app.getPath("downloads");
     const file = path.join(dir, freeName(item.getFilename(), (n) => fs.existsSync(path.join(dir, n))));
     item.setSavePath(file);

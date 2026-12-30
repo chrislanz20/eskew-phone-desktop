@@ -115,12 +115,12 @@ for (const s of [src, main]) assert(!/nodeIntegration: true|contextIsolation: fa
 
 // ONE GATE: every way to press something asks it, by a name in the table (commands.ts).
 // scripts/check-cover.js presses every name under every cover; this finds a way around it.
-const { COMMANDS, NO_GATE } = require("../dist/commands.js");
+const { COMMANDS, NO_GATE, FROM_CASES } = require("../dist/commands.js");
 const read = (f) => fs.readFileSync(path.join(__dirname, "../src", f), "utf8").replace(/^\s*\/\/.*$/gm, "");
-const asked = (body) => [...body.matchAll(/\b(?:one|this)\??\.(?:command|may)\("([^"]+)"|\b(?:press|may)\("([^"]+)"/g)].map((m) => m[1] || m[2]);
+const asked = (body) => [...body.matchAll(/\b(?:one|this|current)\??\.(?:command|may)\("([^"]+)"|\b(?:press|may)\("([^"]+)"/g)].map((m) => m[1] || m[2]);
 const gated = (what, body) => {
   const names = asked(body);
-  assert(names.length || /one\.(press|callLink|mayFile)\(/.test(body), `${what} acts without asking the gate`);
+  assert(names.length || /one\.(press|callLink|mayFile|noPhoneItem)\(/.test(body), `${what} acts without asking the gate`);
   for (const name of names) assert(name in COMMANDS, `${what}: "${name}" is not in the table`);
   n++;
 };
@@ -147,7 +147,7 @@ const OWN = { // calls between the deeds themselves, and what is not a press
   reloadCases: 1, reloadPhone: 1, step: 1, // Reload, Back and Forward on whichever has the keyboard
   goBackFrom: 1, // a cover that crashed
 };
-for (const deed of new Set([...deeds.matchAll(/this\.(?!deps|setPanel|isWide|notice)(\w+)\(/g)].map((m) => m[1]))) {
+for (const deed of new Set([...deeds.matchAll(/this\.(?!deps|setPanel|isWide|notice|tell)(\w+)\(/g)].map((m) => m[1]))) {
   const calls = rest.split("\n").filter((l) => l.includes(`this.${deed}(`) && !/this\.may\("/.test(l));
   eq(calls.length, OWN[deed] || 0, `${deed} is called past the gate: ${calls.join(" | ")}`);
   eq(new RegExp(`\\n  (?:async )?${deed}\\(`).test(S), false, `${deed} can be called from outside`);
@@ -167,6 +167,30 @@ for (const b of S.split("setWindowOpenHandler(").slice(1)) assert(/this\.(comman
 // And no name in the table that nothing asks about: a gate taken out leaves one behind.
 const all = new Set([...asked(M), ...asked(rest), ...asked(E)]), bar = /BAR_BUTTONS = new Set\(\[(.*?)\]/.exec(S)[1];
 for (const name of Object.keys(COMMANDS)) eq(all.has(name) || bar.includes(`"${name}"`), true, `nothing asks the gate about "${name}"`);
+// SIGNED OUT, NOTHING FROM A CASE PAGE REACHES THE PERSON: one rule, in may(), for every name in FROM_CASES.
+for (const name of FROM_CASES) eq(name in COMMANDS, true, `"${name}" is not in the table`);
+for (const name of Object.keys(COMMANDS)) if (/^case-/.test(name) && name !== "case-page") eq(FROM_CASES.has(name), true, `"${name}" comes from a case page`);
+eq(/  may\(name: Command\): boolean \{\s+if \(!this\.casesShown && FROM_CASES\.has\(name\)\) \{/.test(S), true, "the gate looks at it first");
+// Everything the app hears from a case page's own events: which can put something in front of the person, and the
+// name each asks by. A new one has to be put here too.
+const HEARD = {
+  "did-start-loading": "", "did-stop-loading": "", "did-navigate": "", "did-navigate-in-page": "", "did-fail-load": "", "did-start-navigation": "", // the bar, which shows no case then, and the page's own cover
+  "input-event": "", "before-input-event": "", focus: "", responsive: "", // take the keyboard or a question away
+  "render-process-gone": "case-tell", unresponsive: "case-stuck", "will-navigate": "case-link", "will-redirect": "case-link", "will-prevent-unload": "leave-page",
+  "did-create-window": "case-tell",
+};
+const part = (a, b) => S.slice(S.indexOf(a), S.indexOf(b, S.indexOf(a))), rules = part("  private setUpCases(", "  private followFromCases(");
+const ears = [rules, part("  private pageIn(", "  /** From this moment"), part("  private mend(", "  /** THE way the Cases process")].join("\n");
+eq([...new Set([...ears.matchAll(/\bwc\.on\("([^"]+)"/g)].map((m) => m[1]))].sort(), Object.keys(HEARD).sort(), "what is heard from a case page");
+for (const name of new Set(Object.values(HEARD).filter(Boolean))) eq(ears.includes(`("${name}"`) && FROM_CASES.has(name), true, `${name} is asked there`);
+eq([/this\.tell\(/.test(rules + part("  private async tooSlow(", "  private stayOnPage(")), /this\.tell\(/.test(part("  noPhoneItem(", "  private push("))], [false, false], "a notice from Cases past the gate");
+eq(rest.split("this.tell(").length - 1, 4, "a link already asked about, a call that came in, and a download that began while Cases was shown (two)");
+eq(/show: false,/.test(rules) && /if \(this\.casesShown\) child\.show\(\);/.test(rules), true, "a late window is only shown while Cases is");
+eq(/if \(items\.length === 0 \|\| !may\("menu"\)\) return;\s+Menu\.buildFromTemplate\(items\)\.popup/.test(E), true, "the right-click menu asks before it comes up");
+eq(S.includes('(name) => this.may("case-menu") && this.may(name)'), true, "and on a case page it asks as Cases");
+eq(/on\("will-download", \(e, item, wc\) => \{\s+if \(!current\?\.may\("case-download"\)\) return e\.preventDefault/.test(S), true, "a download asks first");
+eq(/!ipcRenderer\.sendSync\("cases:may-box"\)/.test(read("cases-preload.ts")), true, "a page's own box asks first");
+
 // ONE WAY TO THE PHONE: a person who asks for it goes through showPhone, which brings the window along.
 // Every other place that opens the panel is on this list, with why it is no person asking.
 const opens = S.split("\n").filter((l) => /setPanel\((?!"closed"\)|next)/.test(l)).map((l) => l.trim());

@@ -1314,13 +1314,16 @@ app.whenReady().then(() => {
     else if (one?.isCover(e.sender) && id === "go-back") one.command("go-back", e.sender);
   });
   ipcMain.on("cases:phone-item", (e) => {
-    if (one?.isCasePage(e.sender)) one.command("phone-item", e.sender);
+    if (one?.isCasePage(e.sender)) one.command("case-phone-item", e.sender);
   });
   ipcMain.on("cases:call-link", (e, url: unknown) => {
     if (one?.isCasePage(e.sender) && typeof url === "string") one.callLink(url);
   });
   ipcMain.on("cases:going-to", (e, url: unknown) => {
     if (one && typeof url === "string") one.goingTo(e.sender, url);
+  });
+  ipcMain.on("cases:may-box", (e) => {
+    e.returnValue = !one || one.may("case-box");
   });
   // The page may have been too busy to hear the press until now: it asks whether it still counts.
   ipcMain.handle("cases:may-file", (e) => !!one?.isCasePage(e.sender) && one.mayFile());

@@ -1,4 +1,4 @@
-import { ipcRenderer } from "electron";
+import { ipcRenderer, webFrame } from "electron";
 
 // The case site gets NOTHING from this file: no functions, no names on its
 // window. It only notices the person pressing "Phone" in the case site's own
@@ -55,3 +55,14 @@ ipcRenderer.on("cases:calls-to-file", async () => {
     letThrough = false;
   }
 });
+
+// The page's own alert, question and print window are boxes over the app's window. A page
+// that waits unseen for somebody who signed out may not open one: the app says so.
+const BOX = "eskew:box";
+window.addEventListener(BOX, (e) => {
+  if (!ipcRenderer.sendSync("cases:may-box")) e.preventDefault();
+});
+void webFrame.executeJavaScript(`for (const name of ["alert", "confirm", "print"]) {
+  const own = window[name];
+  window[name] = (...a) => (window.dispatchEvent(new Event("${BOX}", { cancelable: true })) ? own.apply(window, a) : name === "confirm" ? false : undefined);
+}`);

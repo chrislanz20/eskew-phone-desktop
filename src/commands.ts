@@ -47,10 +47,28 @@ export const COMMANDS = {
   wide: "works",
   narrow: "works",
   "phone-item": "works",
+  "case-phone-item": "works", // "Phone" in Cases' own menu
   "open-phone": "works",
+  // They put something on the screen, and nothing on a page moves for them.
+  menu: "works", // the right-click menu itself
+  "case-menu": "works", // the same on a case page, and all that is pressed in it
+  "case-tell": "works", // a notice from Cases in the bar
+  "case-box": "works", // a page's own alert, question or print window
+  "case-stuck": "works", // a case page stopped answering, and the app asks about it
+  "case-download": "works",
+  "case-permission": "works", // pop-ups, the microphone, full screen
 } as const;
 
 export type Command = keyof typeof COMMANDS;
+
+/** What starts from a case page, or is only about one. While Cases isn't shown (somebody
+    signed out, and the pages wait for them unseen) all of it is dropped, covered or not:
+    nothing a case page does reaches the person. A page moving from one case to another is
+    not here: nobody sees that. */
+export const FROM_CASES: ReadonlySet<Command> = new Set<Command>([
+  "new-window", "case-link", "leave-page", "close-second", "case-phone-item", "case-menu", "case-tell", "case-box", "case-stuck",
+  "case-download", "case-permission", "bar-back", "bar-forward", "bar-reload", "chrome", "calls-to-file",
+]);
 
 /** What doesn't ask the gate, and why that is right. Nothing else may. */
 export const NO_GATE: Record<string, string> = {
@@ -73,5 +91,4 @@ export const NO_GATE: Record<string, string> = {
   "eskew:stay-signed-in": "the answer to Sign out, given on the phone page",
   "shell:ready": "the bar has loaded",
   "cases:going-to": "remembered for the page's own question",
-  "cases:no-phone-item": "a notice",
 };

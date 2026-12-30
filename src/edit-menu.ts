@@ -258,7 +258,8 @@ export function attachContextMenu(
       );
     }
 
-    if (items.length === 0) return;
+    // Looked at last: reading the page took a moment, and they may have signed out meanwhile.
+    if (items.length === 0 || !may("menu")) return;
 
     Menu.buildFromTemplate(items).popup({ window: win });
   });

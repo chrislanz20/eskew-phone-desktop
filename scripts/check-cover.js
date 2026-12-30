@@ -16,6 +16,9 @@
 //   C  a live call is never dropped by a page that loads again
 //   M  a page that crashed is mended once nothing is about to end, every window of them
 //   D  what a person presses while all is covered does nothing, then or later
+//   H  while Cases isn't shown (signed out), nothing a case page does reaches the person: no window
+//      (asked for then, or a moment before), no notice or question, no link, no download, no box, no
+//      sound; what was open comes back with the next sign-in, late windows too
 //   S  somebody who only ever says yes gets there
 // Fourteen days are written out: the orders the ninth to the twelfth reviews found. Then every
 // command in src/commands.ts is pressed under every cover there is.
@@ -55,6 +58,7 @@ class Contents extends EventEmitter {
     this.navigationHistory = { canGoBack: () => false, canGoForward: () => false };
     this.mainFrame = { get url() { return this.of.url; }, of: this, executeJavaScript: (js) => (/window\.open/.test(js) ? this.mainScript(js) : new Promise((r) => this.whenAwake(() => r(false)))) };
   }
+  setAudioMuted(on) { this.muted = on; }
   isDestroyed() { return !!this.gone; } isCrashed() { return !!this.crashed; } isFocused() { return focused === this; }
   isLoadingMainFrame() { return this.loading; }
   getURL() { return this.url; } getUserAgent() { return "test"; } setUserAgent() {} setWindowOpenHandler(f) { this.opens = f; } insertCSS() { return Promise.resolve(); }
@@ -126,15 +130,15 @@ class View extends EventEmitter {
   addChildView(v, i = this.children.length) { this.children = this.children.filter((x) => x !== v); this.children.splice(i, 0, v); }
   removeChildView(v) { this.children = this.children.filter((x) => x !== v); }
   setBounds(b) { this.b = b; this.emit("bounds-changed"); } getBounds() { return this.b; }
-  setVisible(on) { this.on_ = on; } setBackgroundColor() {}
+  setVisible(on) { this.on_ = on; if (!on && focused === this.webContents) focused = null; } setBackgroundColor() {}
 }
 class Window extends EventEmitter {
   static all = [];
-  constructor(prefs = {}) { super(); Window.all.push(this); this.contentView = new View(); this.webContents = new Contents(prefs); this.webContents.cover = false; }
+  constructor(prefs = {}) { super(); Window.all.push(this); this.up = prefs.show !== false; this.contentView = new View(); this.webContents = new Contents(prefs); this.webContents.cover = false; }
   static getFocusedWindow() { return focusedWindow; } static fromWebContents() { return null; }
-  isDestroyed() { return !!this.gone; } isMinimized() { return false; } isVisible() { return true; } isFocused() { return focusedWindow === this; } isFullScreen() { return false; }
+  isDestroyed() { return !!this.gone; } isMinimized() { return false; } isVisible() { return this.up; } isFocused() { return focusedWindow === this; } isFullScreen() { return false; }
   isEnabled() { return !this.boxed; } getContentBounds() { return { x: 0, y: 0, width: 1400, height: 900 }; } removeMenu() {} // boxed: a file picker or the print box locks it
-  getContentSize() { return [1400, 900]; } setTitleBarOverlay() {} hide() {} showInactive() {} close() { let no = false; this.emit("close", { preventDefault: () => (no = true) }); if (!no) this.destroy(); }
+  getContentSize() { return [1400, 900]; } setTitleBarOverlay() {} hide() { this.up = false; if (focusedWindow === this) { focusedWindow = day.win; focused = null; } } showInactive() { this.up = true; } show() { this.up = true; focusedWindow = this; } close() { let no = false; this.emit("close", { preventDefault: () => (no = true) }); if (!no) this.destroy(); }
   loadFile() { return Promise.resolve(); }
   destroy() { if (this.gone) return; this.gone = true; this.webContents.close(); if (focusedWindow === this) focusedWindow = day.win; this.emit("closed"); }
 }
@@ -150,7 +154,7 @@ const { OneShell } = require(path.join(DIST, "one-shell.js"));
 // ---- a day ---------------------------------------------------------------------
 class Broken extends Error { constructor(rule, why) { super(`${rule}: ${why}`); this.rule = rule; } }
 const random = (s) => () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-const seen = { ended: 0, replaced: 0, typed: 0, switched: 0, askedForWhileCovered: 0, keysOnACover: 0, asked: 0, askedTwice: 0, callStoppedIt: 0, wentBack: 0, yesInARow: 0, pressedUnderACover: 0, lifted: 0, killed: 0, cameBack: 0 };
+const seen = { ended: 0, replaced: 0, typed: 0, switched: 0, askedForWhileCovered: 0, keysOnACover: 0, asked: 0, askedTwice: 0, callStoppedIt: 0, wentBack: 0, yesInARow: 0, pressedUnderACover: 0, lifted: 0, killed: 0, cameBack: 0, unseenSteps: 0, windowsWhileUnseen: 0 };
 const CASES = "https://eskew-os.vercel.app", PHONE = "https://eskewphone.info";
 
 class Day {
@@ -180,11 +184,25 @@ class Day {
   /** The first case page, without the waiting. */
   arrives() { const c = this.cases; c.trip = null; c.url = CASES + "/a"; c.loading = false; c.emit("did-navigate", {}, c.url); c.stopped(); }
   /** `from`: the case page it is opened on. Electron ends it with that page, unless told it outlives it. */
-  second(asked, from) {
-    if (!this.cases || this.cases.gone || this.children.filter((w) => !w.gone).length > 2) return;
-    from ||= this.cases; const how = from.opens({ url: CASES + "/second" }); if (!asked && how.action !== "allow") return;
-    const w = new Window({}); w.webContents.url = CASES + "/second"; w.webContents.nav = 1; w.webContents.guard = this.r() < 0.6;
-    w.from = how.outlivesOpener ? null : from; this.children.push(w); from.emit("did-create-window", w); focusedWindow = w; w.webContents.focus(); w.emit("focus");
+  second(asked, from) { from ||= this.cases; const how = this.asksForWindow(from, asked); if (how) this.windowComes(from, how); }
+  asksForWindow(from, asked) {
+    if (!this.cases || this.cases.gone || from.hung || this.children.filter((w) => !w.gone).length > 2) return; // a page that hangs asks for nothing
+    const how = from.opens({ url: CASES + "/second" }); if (asked || how.action === "allow") return how;
+  }
+  /** Electron makes the window after the page's process has answered: a moment later than it was allowed. */
+  windowComes(from, how) {
+    const w = new Window(how.overrideBrowserWindowOptions); w.webContents.url = CASES + "/second"; w.webContents.nav = 1; w.webContents.guard = this.r() < 0.6;
+    if (this.away(from)) seen.windowsWhileUnseen++;
+    w.from = how.outlivesOpener ? null : from; this.children.push(w); from.emit("did-create-window", w); if (w.gone || !w.up) return; focusedWindow = w; w.webContents.focus(); w.emit("focus");
+  }
+  /** Signed out: the case pages are still there, and nobody sees them. */
+  away(p) { return p !== this.phone && !this.shell.casesShown; }
+  hidden() {
+    if (this.shell.casesShown) { if (this.children.some((w) => !w.gone && !w.up)) throw new Broken("H", "a Cases window never came back"); return; }
+    if (this.cases) seen.unseenSteps++;
+    if (this.children.some((w) => !w.gone && w.up)) throw new Broken("H", "a Cases window is on the screen, and nobody is signed in");
+    if (this.pages().some((p) => this.away(p) && !p.muted)) throw new Broken("H", "a case page can still be heard");
+    if (/Cases|That page|That number|^Saved/.test(this.notice?.text || "")) throw new Broken("H", `signed out, and the bar says: ${this.notice.text}`);
   }
   pages() { return [this.phone, ...(this.cases ? [this.cases] : []), ...this.children.filter((w) => !w.gone).map((w) => w.webContents)].filter((p) => !p.gone); }
   windowOf(p) { if (p === this.phone && this.shell.lifted) return this.shell.lifted; return this.children.find((w) => w.webContents === p) || this.win; }
@@ -194,17 +212,18 @@ class Day {
     const b = own < 0 ? { x: 0, y: 0, width: 1400, height: 900 } : all[own].b;
     return all.some((v, i) => i > own && v.on_ && v.webContents.cover && v.b.x <= b.x && v.b.y <= b.y && v.b.x + v.b.width >= b.x + b.width && v.b.y + v.b.height >= b.y + b.height);
   }
-  coverOf(p) { return this.windowOf(p).contentView.children.find((v) => v.on_ && v.webContents.cover && (this.windowOf(p) !== this.win || v.b.x === (p === this.phone ? this.shell.phone : this.casesView).b.x))?.webContents; }
+  coverOf(p) { const all = this.windowOf(p).contentView.children, own = all.findIndex((v) => v.webContents === p); return all.find((v, i) => i > own && v.on_ && v.webContents.cover && (this.windowOf(p) !== this.win || v.b.x === (p === this.phone ? this.shell.phone : this.casesView).b.x))?.webContents; }
 
   /** Click on it, then type a word: what gets there, gets there. */
   type(p) {
+    if (this.away(p)) return;
     const w = this.windowOf(p); focusedWindow = w;
     if (!this.covered(p)) p.focus(); // a click on a cover never reaches it
     this.key(p);
   }
   /** Keys go where the keyboard is; the page may have taken it for itself. */
   key(p) {
-    if (focused !== p || p.gone || p.crashed || !p.url.startsWith("https:")) { seen.keysOnACover++; return; }
+    if (this.away(p) || focused !== p || p.gone || p.crashed || !p.url.startsWith("https:")) { seen.keysOnACover++; return; }
     let no = false; p.emit("before-input-event", { preventDefault: () => (no = true) }, {}); if (no) { seen.keysOnACover++; return; }
     p.emit("input-event", {}, { type: "keyDown" });
     seen.typed++;
@@ -213,7 +232,7 @@ class Day {
   }
   /** A switch pressed with the mouse: nothing is typed, only the page itself knows. */
   flip(p) {
-    if (!p.guard || this.covered(p) || p.gone || p.crashed || p.hung || !p.url.startsWith("https:")) return;
+    if (this.away(p) || !p.guard || this.covered(p) || p.gone || p.crashed || p.hung || !p.url.startsWith("https:")) return;
     focusedWindow = this.windowOf(p); p.focus(); p.emit("input-event", {}, { type: "mouseDown" });
     seen.switched++; p.presses++; p.words.push({ id: `switch ${++this.word}`, press: true, shown: new Set() });
   }
@@ -309,14 +328,15 @@ class Day {
     const typed = this.one(this.pages()), child = this.children.find((w) => !w.gone), c = this.cases?.gone ? null : this.cases;
     return {
       type: () => this.type(typed), typeAgain: () => focused && this.pages().includes(focused) && this.key(focused),
-      grab: () => { typed.focus(); this.key(typed); }, // a page that takes the keyboard for itself
+      grab: () => { if (this.away(typed)) return; typed.focus(); this.key(typed); }, // a page that takes the keyboard for itself
       flip: () => this.flip(typed), flipAgain: () => this.flip(this.phone),
       casesOn: () => this.wants(() => { this.wantsCases = true; this.shell.showCases("show"); }),
       casesOff: () => { if (this.pages().some((p) => p !== this.phone && p.words.length)) return; this.wantsCases = false; this.shell.showCases("none"); this.found(); },
       save: () => { if (!typed.hung) typed.words = []; },
       quit: () => this.end("Close anyway", () => new Promise((r) => setTimeout(r, this.one([0, 700, 3000])))),
       restart: () => this.end("Restart now"), reset: () => this.end("Reset now", () => new Promise((r) => setTimeout(r, 400))),
-      signOut: () => { const go = this.pressSignOut(); void go.then((ok) => { if (!ok || this.over) return; try { this.pages().slice(1).forEach((p) => this.lost(p, p.words)); } catch { return; } this.shell.showCases("hide"); this.pages().slice(1).forEach((p) => (p.words = [])); this.shell.signOutOver(); if (this.wantsCases !== false) this.shell.showCases("show"); }); },
+      signOut: () => { const go = this.pressSignOut(); void go.then((ok) => { if (!ok || this.over) return; try { this.pages().slice(1).forEach((p) => this.lost(p, p.words)); } catch { return; } this.shell.showCases("hide"); this.pages().slice(1).forEach((p) => (p.words = [])); this.shell.signOutOver(); if (this.wantsCases !== false && this.r() < 0.6) this.shell.showCases("show"); }); },
+      openLate: () => { const from = this.one(this.pages().filter((p) => p !== this.phone && !p.crashed && p.url.startsWith("https:"))), how = from && this.asksForWindow(from); if (how) setTimeout(() => this.over || from.gone || from.hung || this.windowComes(from, how), this.one([5, 300, 3000])); },
       reload: () => { focusedWindow = this.win; this.pressedUnder("the bar's Reload", () => this.shell.press("reload")); },
       trayReload: () => this.pressedUnder("the tray's Reload", () => this.trayReload()),
       callsToFile: () => this.pressedUnder("Calls to file", () => this.shell.press("calls-to-file")),
@@ -355,11 +375,12 @@ class Day {
     if (away === should || (away && this.untold)) this.awry = 0;
     else if (T.now - (this.awry ||= T.now) > 1000) throw new Broken("L", should ? "a call, the window is locked, and nobody can press Answer or End" : "the phone page never came back");
     if (away) seen.lifted++;
-    this.lock(); this.found();
+    this.lock(); this.found(); this.hidden();
     const down = !this.over && !this.shell.locked && !this.asking() && this.pages().find((p) => p !== this.phone && p.crashed && !p.trip);
     if (down) { if (this.down !== down) { this.down = down; this.downAt = T.now; } else if (T.now - this.downAt > 1000) throw new Broken("M", `${this.name(down)} crashed and stays that way`); } else this.down = null;
     if (!this.locked && !this.shell.locked && !this.over && !this.asking() && this.wantsCases && !this.cases) { if (this.owed ? T.now - this.owed > 1000 : ((this.owed = T.now), false)) throw new Broken("O", "Cases was turned on and never came"); } else this.owed = 0;
     for (const p of this.pages()) {
+      if (this.away(p)) continue; // unseen: whatever covers it stays as it is
       const c = this.coverOf(p);
       if (c && p.coverLoads !== undefined && !p.wasCovered && c.loads === p.coverLoads) throw new Broken("B", "a cover came up without its page");
       p.wasCovered = !!c; if (c) p.coverLoads = c.loads;
@@ -368,12 +389,12 @@ class Day {
   async step(name, ms) { if (process.env.SAY) console.log(T.now - 1e9, name, ms, this.pages().map((p) => `${this.name(p)}${this.covered(p) ? " covered" : ""} ${p.words.map((w) => w.id + (w.shown.size ? "+" : ""))}`).join(" | ")); this.trail.push(name); this.steps()[name](); await quiet(); this.check(); await pass(ms); this.check(); }
   async live() {
     await this.open((this.wantsCases = this.r() < 0.75) === false);
-    const OFTEN = ["type", "type", "typeAgain", "typeAgain", "flip", "quit", "restart", "reset", "ring", "answer", "hangUp", "reload", "openCase", "closeSecond", "yes", "yes", "yes", "openSecond"];
+    const OFTEN = ["type", "type", "typeAgain", "typeAgain", "flip", "quit", "restart", "reset", "ring", "answer", "hangUp", "reload", "openCase", "closeSecond", "yes", "yes", "yes", "openSecond", "openLate", "signOut"];
     for (let i = 0; i < STEPS && !this.over; i++) await this.step(this.one([...Object.keys(this.steps()), ...OFTEN, ...OFTEN]), this.one([0, 5, 30, 55, 80, 300, 1000, 1600, 6000, 26000]));
     if (this.over) return;
     // Nobody touches anything but Yes: the app must close.
     this.steps().hangUp(); this.pages().forEach((p) => this.wake(p)); if (this.asking()) this.press(false);
-    await pass(30000); this.trail.push("quits for good"); this.end("Close anyway");
+    await pass(30000); if (this.asking()) { this.press(false); await pass(1); } /* one of before that only came now */ this.trail.push("quits for good"); this.end("Close anyway");
     for (let i = 0; i < 6 && !this.over; i++) { await pass(5000); this.check(); this.press(true); }
     await pass(5000); this.check();
     if (!this.over) throw new Broken("S", "yes, every time, and the app is still there");
@@ -440,6 +461,25 @@ const WRITTEN = {
     d.r = () => 0.5; await d.open(); const c = d.cases, nav = c.nav; c.hung = true; c.emit("unresponsive"); await pass(3000); d.press(false); await pass(100); d.cmd("bar-reload", null, () => d.shell.press("reload")); await pass(3000); if (!d.asking()) throw new Broken("R", "nothing was asked"); d.wake(c); await pass(500); d.press(false); await pass(4000); d.check(); if (c.nav !== nav) throw new Broken("R", "it was loaded anyway"); },
   "a call in the small window, and the app is told to quit": async (d) => {
     d.r = () => 0.5; await d.open(); d.rings(false); d.rings(true); d.win.boxed = true; await pass(1500); d.type(d.phone); d.end("Close anyway"); await pass(3000); if (!d.asking()) throw new Broken("G", "nothing was asked"); d.press(false); await pass(1500); d.check(); if (d.covered(d.phone)) throw new Broken("P", "it is still covered"); },
+  "signed out, and only then a case page asks for a window, a link, a call": async (d) => {
+    d.r = () => 0.5; await d.open(); const n = d.children.length, all = [d.cases, ...d.children.map((w) => w.webContents)]; d.shell.showCases("hide"); await pass(500);
+    const was = [d.outside, d.dials, d.shell.panel].join();
+    for (const p of all) {
+      d.second(false, p);
+      for (const url of ["https://example.com/", "tel:3175550100", "tel:911", PHONE + "/calls"]) { p.opens({ url }); p.goes(url, false); p.emit("will-redirect", { isMainFrame: true, url, preventDefault() {} }); d.shell.callLink(url); }
+      p.emit("unresponsive"); p.emit("responsive");
+    }
+    d.shell.noPhoneItem(); await pass(500); d.check();
+    if (d.children.length !== n) throw new Broken("H", "a window was opened"); if ([d.outside, d.dials, d.shell.panel].join() !== was) throw new Broken("H", "a link was followed");
+    d.shell.showCases("show"); await pass(500); d.check(); d.second(false, d.cases); if (d.children.length !== n + 1) throw new Broken("H", "signed in again, and no window opens"); },
+  "a window is allowed, then Sign out, then it is made: it waits for the next sign-in": async (d) => {
+    d.r = () => 0.5; await d.open(); const n = d.children.length, how = d.asksForWindow(d.cases); d.shell.showCases("hide"); await pass(10); d.windowComes(d.cases, how); d.check(); await pass(3000); d.check();
+    const w = d.children.at(-1); if (d.children.length !== n + 1 || w.gone) throw new Broken("H", "it was thrown away"); d.shell.showCases("show"); await pass(100); d.check(); if (!w.up || w.webContents.muted) throw new Broken("H", "it never came back"); },
+  "a window is allowed, then Cases is taken away, then it is made: it goes too": async (d) => {
+    d.r = () => 0.5; await d.open(); const from = d.cases, how = d.asksForWindow(from); d.shell.showCases("none"); d.windowComes(from, how); await pass(100); d.check(); if (d.children.some((w) => !w.gone)) throw new Broken("H", "it is kept for somebody else"); },
+  "a second window crashes twice, a case page never loads, nobody is signed in": async (d) => {
+    d.r = () => 0.5; await d.open(); const two = d.children[0].webContents; d.shell.showCases("hide"); two.dies(true); await pass(5000); d.check(); two.dies(true); await pass(1000); d.check();
+    d.neverArrives = true; d.cases.goes(CASES + "/slow", false); await pass(60000); d.check(); },
   "two windows crash while the app is quitting, and it stays": async (d) => {
     d.r = () => 0.5; await d.open(); d.second(); d.second(); d.type(d.phone); d.cases.hung = true; d.end("Close anyway"); await pass(300);
     d.children.forEach((w) => w.webContents.dies(true)); await pass(3000); d.wake(d.cases); d.press(false); await pass(100); d.check(); await pass(9000); },
@@ -451,9 +491,9 @@ const COVERS = {
   "Quit, with Cases turned on meanwhile": async (d) => { d.shell.showCases("none"); d.cases = null; d.phone.hung = true; d.end("Close anyway"); await pass(400); d.shell.showCases("show"); },
   "Quit, with a crashed page waiting for its repair": async (d) => { d.second(); d.cases.hung = true; d.end("Close anyway"); await pass(400); d.children[0].webContents.dies(true); await pass(10); },
 };
-const ABOUT = (d, name) => ({ zoom: 0.5, "open-case": CASES + "/other", "case-link": "https://example.com/", "phone-link": "https://example.com/", dial: { number: "3175550100" }, "go-back": d.coverOf(d.cases || d.phone), "phone-item": null })[name];
+const ABOUT = (d, name) => ({ zoom: 0.5, "open-case": CASES + "/other", "case-link": "https://example.com/", "phone-link": "https://example.com/", dial: { number: "3175550100" }, "go-back": d.coverOf(d.cases || d.phone), "phone-item": null, "case-phone-item": d.cases, "case-tell": ["made up"] })[name];
 async function table(run) {
-  let COMMANDS; try { ({ COMMANDS } = require(path.join(DIST, "commands.js"))); } catch { return console.log("BROKEN no table of commands"), 1; }
+  let COMMANDS, FROM_CASES; try { ({ COMMANDS, FROM_CASES = new Set() } = require(path.join(DIST, "commands.js"))); } catch { return console.log("BROKEN no table of commands"), 1; }
   let bad = 0, n = 0;
   for (const [under, cover] of Object.entries(COVERS)) for (const [name, how] of Object.entries(COMMANDS)) {
     n++;
@@ -461,7 +501,7 @@ async function table(run) {
       d.r = () => 0.5; await d.open(); d.shell.setPanel("open"); await cover(d); focusedWindow = d.win; d.phone.focus();
       if (!d.shell.locked) throw new Broken("D", "nothing is covered: this proves nothing");
       const g = d.shell.going, may = d.shell.may(name);
-      if (may !== (how === "works" || (how === "drop-quit" && under === "Sign out"))) throw new Broken("D", `the gate says ${may}`);
+      if (may !== (!(FROM_CASES.has(name) && !d.shell.casesShown) && (how === "works" || (how === "drop-quit" && under === "Sign out")))) throw new Broken("D", `the gate says ${may}`);
       if (!may) {
         d.pressedUnder(name, () => d.shell.command(name, ABOUT(d, name))); if (d.failed) throw d.failed;
         const kept = [d.dials, d.outside, d.cases?.clicks, d.shell.panel].join(); // nor when the covers come off
@@ -473,6 +513,11 @@ async function table(run) {
       d.over = true;
     });
     if (!ok) bad++;
+  }
+  // And with nothing covered, signed out: what comes from a case page is dropped, the rest works.
+  for (const name of Object.keys(COMMANDS)) {
+    n++;
+    if (!(await run(`${name}, signed out`, 1, async (d) => { d.r = () => 0.5; await d.open(); d.shell.showCases("hide"); await pass(100); if (d.shell.may(name) === FROM_CASES.has(name)) throw new Broken("H", `the gate says ${!FROM_CASES.has(name)}`); d.over = true; }))) bad++;
   }
   console.log(`${bad ? "BROKEN" : "ok    "} every command under every cover: ${n} presses, ${bad} wrong`);
   return bad;
