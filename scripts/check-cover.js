@@ -19,7 +19,7 @@
 //   D  what a person presses while all is covered does nothing, then or later
 //   H  while Cases isn't shown (signed out), nothing a case page does reaches the person: no window
 //      (asked for then, or a moment before), no notice or question, no link, no download, no box, no
-//      sound; what was open comes back with the next sign-in, late windows too. Nor what it left on
+//      sound, and no page records; what was open comes back with the next sign-in, late windows too. Nor what it left on
 //      the screen: its right-click menu is closed and a press in it does nothing, and its own question,
 //      Print and file picker are nobody's to answer
 //   S  somebody who only ever says yes gets there
@@ -62,6 +62,9 @@ class Contents extends EventEmitter {
     this.mainFrame = { get url() { return this.of.url; }, of: this, executeJavaScript: (js) => (/window\.open/.test(js) ? this.mainScript(js) : new Promise((r) => this.whenAwake(() => r(false)))) };
   }
   setAudioMuted(on) { this.muted = on; }
+  /** A voice note. The app gives the microphone (one-shell.ts), and the page says when it let go of it (cases-preload.ts). */
+  records(itself = true) { if (this === day.phone || this.gone || this.crashed || this.hung || !this.url.startsWith("https:") || (day.shell.may && !day.shell.may("case-permission"))) return; seen.recorded++; this.listening = true; day.shell.micGiven?.(this, itself); }
+  stopsRecording() { if (!this.listening || this.hung) return; this.listening = false; day.shell.micOver?.(this); }
   /** Every Cases window shares one process: a question or Print open in one of them holds them all up. */
   get hung() { return this.stuck || (!this.cover && !!day?.holds(this)); } set hung(on) { this.stuck = on; }
   executeJavaScript() { return new Promise((r) => this.whenAwake(() => r(`the words on ${day.name(this)}`))); } // edit-menu.ts reads what is under the mouse
@@ -115,7 +118,8 @@ class Contents extends EventEmitter {
       setTimeout(() => {
         if (this.trip !== mine || this.gone) return;
         if (how < 0.2) { this.loading = false; this.trip = null; this.emit("did-fail-load", {}, -3, "", url, true); return this.stopped(); } // it was a download
-        if (how < 0.27) { this.replaced(); this.url = "chrome-error://x"; this.crashed = false; this.loading = false; this.trip = null; this.emit("did-fail-load", {}, -105, "", url, true); return this.stopped(); }
+        if (how < 0.27) { const mark = this.listening || this.marked; this.replaced(); this.marked = mark; this.url = "chrome-error://x"; // the error page can't say that it let go of the microphone: it is still taken for recording
+          this.crashed = false; this.loading = false; this.trip = null; this.emit("did-fail-load", {}, -105, "", url, true); return this.stopped(); }
         this.replaced(); this.url = url; this.crashed = false; this.trip = null; this.loading = this.pictures = true; this.emit("did-navigate", {}, url);
         this.emit("dom-ready");
         setTimeout(() => { if (this.trip || this.gone) return; this.loading = this.pictures = false; (this.whenLoaded || []).splice(0).forEach((f) => f()); this.stopped(); }, day.r() < 0.4 ? 20000 : 50);
@@ -127,9 +131,9 @@ class Contents extends EventEmitter {
   stop() { if (this.trip) { this.trip = null; this.loading = false; this.emit("did-fail-load", {}, -3, "", this.to, true); } this.stopped(); }
   stopped() { this.emit("did-stop-loading"); }
   /** Everything on the page is gone. */
-  replaced(own) { own ||= this.asToday; if (this === day.phone && day.call && !own) throw (day.failed = new Broken("C", "the phone page is loaded again and the call is gone")); const by = this.leftByPage || []; this.leftByPage = null; this.asToday = false; if (!own) day.lost(this, this.words.filter((w) => !by.includes(w))); this.words = []; this.times = this.presses = 0; this.nav++; this.hung = false; this.waiting = []; }
+  replaced(own) { own ||= this.asToday; if (this === day.phone && day.call && !own) throw (day.failed = new Broken("C", "the phone page is loaded again and the call is gone")); const by = this.leftByPage || []; this.leftByPage = null; this.asToday = false; if (!own) day.lost(this, this.words.filter((w) => !by.includes(w))); this.words = []; if (this.listening && !day.shell.casesShown) seen.cutOff++; this.listening = this.marked = false; this.times = this.presses = 0; this.nav++; this.hung = false; this.waiting = []; }
   /** A Cases window that a script opened shares the process: ending it ends them all. A link's has its own (`apart`). */
-  forcefullyCrashRenderer() { if (this === day.phone || this.cover) return this.dies(); if (!this.hung && (day.shell.casesShown || !day.locksOne())) throw (day.failed = new Broken("R", "every Cases window is restarted, and Cases was answering again")); seen.killed++; for (const p of day.pages()) if (p !== day.phone && !p.crashed && p.apart === this.apart) p.dies(false, true); }
+  forcefullyCrashRenderer() { if (this === day.phone || this.cover) return this.dies(); if (!this.hung && (day.shell.casesShown || !(day.locksOne() || day.pages().some((p) => (p.listening || p.marked) && p.apart === this.apart)))) throw (day.failed = new Broken("R", "every Cases window is restarted, and Cases was answering again")); seen.killed++; for (const p of day.pages()) if (p !== day.phone && !p.crashed && p.apart === this.apart) p.dies(false, true); }
   getOSProcessId() { return this.gone || this.crashed ? 0 : this === day.phone ? 1 : this.cover ? 2 : this.apart ? 4 : 3; }
   endsOthers() { for (const w of day.children) if (w.from === this && !w.gone) w.destroy(); }
   dies(own, ours) { if (!ours) { if (T.now - this.realAt < 30000) day.doubled = true; this.realAt = T.now; } this.endsOthers(); day.boxLoses(this); this.replaced(own); this.crashed = true; this.trip = null; this.loading = this.pictures = false; this.emit("render-process-gone", {}, { reason: "crashed" }); }
@@ -152,7 +156,7 @@ class Window extends EventEmitter {
   loadFile() { return Promise.resolve(); }
   destroy() { if (this.gone) return; this.gone = true; this.webContents.close(); if (focusedWindow === this) focusedWindow = day.win; this.emit("closed"); }
 }
-const nothing = { setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {}, setPreloads() {}, webRequest: { onBeforeRequest() {} }, on() {} };
+const nothing = { setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {}, setPreloads() {}, webRequest: { onBeforeRequest() {}, onHeadersReceived() {} }, on() {} };
 const electron = {
   app: { getVersion: () => "1", getPath: () => "/", isPackaged: false, on() {}, getName: () => "x", setPath() {} }, BrowserWindow: Window, WebContentsView: View, Notification: class { static isSupported() { return false; } },
   nativeTheme: { shouldUseHighContrastColors: true }, systemPreferences: { getAnimationSettings: () => ({ shouldRenderRichAnimation: false }) }, session: { fromPartition: () => nothing }, shell: { openExternal: () => { day.outside = (day.outside || 0) + 1; return Promise.resolve(); } }, Menu: { buildFromTemplate: (items) => ({ items, popup() { if (day.menu) day.menu.up = false; day.menu = Object.assign(this, { up: true, of: day.clickedOn }); }, closePopup() { this.up = false; } }) },
@@ -165,7 +169,7 @@ const { OneShell } = require(path.join(DIST, "one-shell.js"));
 // ---- a day ---------------------------------------------------------------------
 class Broken extends Error { constructor(rule, why) { super(`${rule}: ${why}`); this.rule = rule; } }
 const random = (s) => () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-const seen = { ended: 0, replaced: 0, typed: 0, switched: 0, askedForWhileCovered: 0, keysOnACover: 0, asked: 0, askedTwice: 0, callStoppedIt: 0, wentBack: 0, yesInARow: 0, pressedUnderACover: 0, lifted: 0, killed: 0, cameBack: 0, unseenSteps: 0, windowsWhileUnseen: 0, windowsFromAFrozenPage: 0, menus: 0, picked: 0, pickedUnseen: 0, boxes: 0, boxesCutOff: 0, answered: 0 };
+const seen = { ended: 0, replaced: 0, typed: 0, switched: 0, askedForWhileCovered: 0, keysOnACover: 0, asked: 0, askedTwice: 0, callStoppedIt: 0, wentBack: 0, yesInARow: 0, pressedUnderACover: 0, lifted: 0, killed: 0, cameBack: 0, unseenSteps: 0, windowsWhileUnseen: 0, windowsFromAFrozenPage: 0, menus: 0, picked: 0, pickedUnseen: 0, boxes: 0, boxesCutOff: 0, answered: 0, recorded: 0, cutOff: 0 };
 const CASES = "https://eskew-os.vercel.app", PHONE = "https://eskewphone.info";
 
 class Day {
@@ -224,7 +228,7 @@ class Day {
   /** A page's own question or Print asks the app first; Print in the PDF viewer and a file picker don't. It is up `late` ms later. */
   opensBox(p, kind, late = 0) {
     if (!p || p === this.phone || p.gone || p.crashed || p.hung || this.box_ || !p.url.startsWith("https:")) return;
-    if (/^(viewer|picker)$/.test(kind) && this.away(p)) return; // those take a click on the page
+    if (/^(viewer|picker)$/.test(kind) && (this.away(p) || this.covered(p))) return; // those take a click on the page
     if (kind === "question" && this.shell.pageAsks) { // the app draws it, and answers the page itself
       const b = (this.box_ = { p, kind, nav: p.nav, on: null, late }), wakes = () => this.pages().forEach((x) => x !== this.phone && !x.hung && x.waiting.splice(0).forEach((f) => f()));
       return this.shell.pageAsks(p, true, "Delete it?", (yes) => { if (this.box_ === b) this.box_ = null; seen.answered++; if (yes && this.away(p)) this.failed = new Broken("H", "the question of somebody who signed out was answered with OK"); wakes(); });
@@ -258,6 +262,7 @@ class Day {
     if (this.cases) seen.unseenSteps++;
     if (this.children.some((w) => !w.gone && w.up)) throw new Broken("H", "a Cases window is on the screen, and nobody is signed in");
     if (this.pages().some((p) => this.away(p) && !p.muted)) throw new Broken("H", "a case page can still be heard");
+    const ear = this.pages().find((p) => this.away(p) && p.listening); if (ear) throw new Broken("H", `signed out, and ${this.name(ear)} is still recording`);
     if (this.menu?.up && this.away(this.menu.of)) throw new Broken("H", "the right-click menu of a case page is still up");
     if (this.box_?.on && !this.box_.dead) throw new Broken("H", `the ${this.box_.kind} of a case page is still open, and the page still listens to it`);
     if (/Cases|That page|That number|^Saved/.test(this.notice?.text || "")) throw new Broken("H", `signed out, and the bar says: ${this.notice.text}`);
@@ -415,7 +420,7 @@ class Day {
       crashAll: () => this.pages().forEach((p) => p !== this.phone && p.dies(true)),
       boxOpens: () => { this.win.boxed = true; }, boxCloses: () => { this.win.boxed = false; },
       rightClick: () => this.rightClick(typed, this.one([{}, { linkURL: "https://example.com/x" }, { selectionText: "some words" }, { isEditable: true, misspelledWord: "teh", dictionarySuggestions: ["the"] }])), pick: () => this.pick(),
-      opensBox: () => this.opensBox(typed, this.one(["question", "print", "viewer", "picker"]), this.one([0, 0, 5, 40])), boxPress: () => this.boxPress(), shutsSmall: () => this.shell.lifted?.close(),
+      opensBox: () => this.opensBox(typed, this.one(["question", "print", "viewer", "picker"]), this.one([0, 0, 5, 40])), boxPress: () => this.boxPress(), records: () => typed.records(), stopsRecording: () => typed.stopsRecording(), shutsSmall: () => this.shell.lifted?.close(),
       ring: () => this.rings(false), answer: () => this.rings(true), hangUp: () => { this.call = null; this.untold = false; this.shell.onCallActive(false); },
       yes: () => this.press(true), no: () => this.press(false),
       back: () => this.goBack(typed), panel: () => this.shell.press("phone"), barCrash: () => this.shell.ready(),
@@ -590,6 +595,13 @@ const WRITTEN = {
     if (plain && (plain.nav !== was[+(plain === wc)] || !plain.words.length)) throw new Broken("K", "the plain page isn't as it was"); if (d.cases.crashed || two.gone || wc.crashed) throw new Broken("M", "they are not both open again"); if (plain) plain.words = [];
     const real = async (p) => { const all = apart ? [p] : [d.cases, wc]; all.forEach((x) => x.dies(true)); await pass(6000); d.check(); if (all.some((x) => x.crashed || x.gone) || !d.cases.url.startsWith(CASES)) throw new Broken("E", "one real crash, and it is not open again"); all.forEach((x) => x.dies(true)); await pass(6000); };
     await real(wc); if (!two.gone) throw new Broken("E", "the second window: two real crashes, and nobody counted"); if (apart) await real(d.cases); if (d.cases.url.startsWith(CASES)) throw new Broken("E", "the main window: two real crashes, and nobody counted"); }])),
+  // A voice note at Sign out: which of the two pages records right then. That one is ended; the other, or one that recorded before, keeps its words.
+  ...Object.fromEntries([["is", "is", true], ["is", "was", true], ["was", "is", true], ["is", "is", false], ["was", "was", false]].map(([one, other, apart]) => [`Sign out: the main window ${one} recording and the second ${other}, ${apart ? "two processes" : "one process"}`, async (d) => {
+    d.r = () => 0.5; await d.open(); const all = [d.cases, d.children[0].webContents], how = [one, other], was = all.map((p) => p.nav); if (apart) all[1].apart = true;
+    all.forEach((p, i) => { p.records(); p.stopsRecording(); if (how[i] === "is") p.records(); else d.type(p); }); await pass(100); d.shell.showCases("hide"); await pass(6000); d.check(); d.shell.showCases("show"); await pass(6000); d.check();
+    all.forEach((p, i) => { if (p.crashed || p.gone) throw new Broken("M", `${d.name(p)} is not open again`); if (how[i] === "was" && (p.nav !== was[i] || !p.words.length)) throw new Broken("K", `${d.name(p)} isn't as it was`); if (how[i] === "is" && p.nav === was[i]) throw new Broken("H", `${d.name(p)} still has its recording`); }); }])),
+  "a frame inside a case page got the microphone, and the page itself let go of its own: Sign out ends it": async (d) => {
+    d.r = () => 0.5; await d.open(); d.cases.records(false); d.cases.records(); d.cases.stopsRecording(); d.cases.listening = true; d.shell.showCases("hide"); await pass(3000); d.check(); },
   "nothing is open on a case page, Sign out: the pages stay as they are": async (d) => {
     d.r = () => 0.5; await d.open(); const was = [d.cases.nav, d.children[0].webContents.nav].join(); d.opensBox(d.cases, "question"); await pass(100); d.boxPress(); await pass(100); d.shell.showCases("hide"); await pass(3000); d.shell.showCases("show"); await pass(3000); d.check(); if ([d.cases.nav, d.children[0].webContents.nav].join() !== was) throw new Broken("R", "they were loaded again for nothing"); },
   "Calls to file, Cases is too busy to hear it, Sign out, signed in again, and only then it wakes": async (d) => {

@@ -59,13 +59,14 @@ ipcRenderer.on("cases:calls-to-file", async () => {
 // The page's own alert and question are drawn by the app, which can take them away at Sign out
 // (one-shell.ts pageAsks). Its print window is still the browser's: a page that waits unseen for
 // somebody who signed out may not open one, and the app is told when it is closed.
-const ALERT = "eskew:alert", ASK = "eskew:ask", BOX = "eskew:box", OVER = "eskew:box-over";
+const ALERT = "eskew:alert", ASK = "eskew:ask", BOX = "eskew:box", OVER = "eskew:box-over", MIC_OVER = "eskew:mic-over";
 for (const name of [ALERT, ASK]) {
   window.addEventListener(name, (e) => {
     if (!ipcRenderer.sendSync("cases:asks", name === ASK, String((e as CustomEvent).detail))) e.preventDefault();
   });
 }
 window.addEventListener(OVER, () => ipcRenderer.send("cases:box-over"));
+window.addEventListener(MIC_OVER, () => ipcRenderer.sendSync("cases:mic-over"));
 window.addEventListener(BOX, (e) => {
   if (!ipcRenderer.sendSync("cases:may-box")) e.preventDefault();
 });
@@ -78,4 +79,17 @@ void webFrame.executeJavaScript(`{
     if (!says("${BOX}", [])) return;
     try { print.call(window); } finally { says("${OVER}", []); }
   };
+  // The app knows when it gives this page the microphone. The page says when all of it is let go: every
+  // track it got, and every copy of one, was stopped. Until then the app takes it for recording.
+  const held = new WeakSet(), Track = MediaStreamTrack.prototype, stop = Track.stop, get = MediaDevices.prototype.getUserMedia;
+  let open = 0;
+  const over = () => { if (!--open) says("${MIC_OVER}", []); };
+  const hold = (got) => { for (const t of got.getTracks ? got.getTracks() : [got]) { held.add(t); open++; } return got; };
+  MediaDevices.prototype.getUserMedia = async function (...a) {
+    open++;
+    try { return hold(await get.apply(this, a)); } finally { over(); }
+  };
+  Track.stop = function () { stop.call(this); if (held.delete(this)) over(); };
+  for (const of of [Track, MediaStream.prototype]) { const clone = of.clone; of.clone = function () { return hold(clone.call(this)); }; }
+  for (const old of ["getUserMedia", "webkitGetUserMedia"]) if (old in Navigator.prototype) Navigator.prototype[old] = function (what, yes, no) { this.mediaDevices.getUserMedia(what).then(yes, no); };
 }`);

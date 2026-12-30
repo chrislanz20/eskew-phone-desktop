@@ -92,4 +92,5 @@ export const NO_GATE: Record<string, string> = {
   "shell:ready": "the bar has loaded",
   "cases:going-to": "remembered for the page's own question",
   "cases:box-over": "its own print window is closed",
+  "cases:mic-over": "it let go of the microphone",
 };

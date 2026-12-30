@@ -112,6 +112,10 @@ interface Page {
   ended: boolean;
   /** Its print window was allowed, and it hasn't said that it is over. */
   box: boolean;
+  /** It was given the microphone and hasn't said that it let go of it. "frame": a frame inside it was, and
+      that one can't say so (cases-preload.ts is only on the page itself). Nor can the browser's error page after
+      a load that failed: it stays marked until the next page. Once too often, never once too few. */
+  mic: "" | "page" | "frame";
   /** Its own question that is on the screen now (pageAsks). `over`: something else had
       locked the window already, and the window is unlocked again when that one closes. */
   question: { over: boolean; close(): void } | null;
@@ -241,16 +245,17 @@ export class OneShell {
       question are closed (the question with Cancel), and the page stays as it was.
       Its print window or a file picker can't be closed from here, and what is pressed in it goes to the
       page: so the page goes instead, and with it every Cases window of its process (one that a page's
-      script opened; a link's has its own). They open again by themselves, unseen, as after a crash. (Sign out asked about anything typed first.) */
+      script opened; a link's has its own). They open again by themselves, unseen, as after a crash. (Sign out asked about anything typed first.)
+      A page that is recording a voice note goes the same way: nobody is there to stop it. */
   private clearScreen(): void {
     this.caseMenu?.closePopup();
     this.caseMenu = null;
     this.filing = false; // Calls to file, pressed and not heard yet
     const pages = this.allPages().slice(1);
-    const boxed = pages.filter((p) => p.box || (!this.windowOf(p).isEnabled() && (!p.question || p.question.over)));
+    const boxed = pages.filter((p) => p.mic || p.box || (!this.windowOf(p).isEnabled() && (!p.question || p.question.over)));
     for (const p of pages) p.question?.close();
     if (!boxed.length) return;
-    log.warn("[one] Cases leaves the screen with a box of its own open: its pages start again");
+    log.warn("[one] Cases leaves the screen with a box of its own open, or recording: that page starts again");
     for (const p of boxed) if (!p.ended) this.endCases(p);
   }
 
@@ -293,6 +298,9 @@ export class OneShell {
       preload: path.join(__dirname, "cases-preload.js"),
       plugins: true, // the PDF viewer inside document previews
       spellcheck: true,
+      // Listening for speech never asks for the microphone (configureCasesSession), and speaking aloud isn't the page's
+      // own sound, which is what Sign out mutes. The case site uses neither.
+      disableBlinkFeatures: "ScriptedSpeechRecognition,ScriptedSpeechSynthesis,DocumentPictureInPictureAPI",
       disableDialogs: true, // a page's alert and question are the app's own: pageAsks
     };
   }
@@ -545,6 +553,7 @@ export class OneShell {
       stuck: false,
       ended: false,
       box: false,
+      mic: "",
       question: null,
     };
     const fit = (): void => p.cover?.setBounds(p.area());
@@ -571,6 +580,7 @@ export class OneShell {
     };
     const fresh = (): void => {
       p.stuck = p.box = false;
+      p.mic = "";
       p.question?.close();
     };
     p.wc.on("render-process-gone", fresh);
@@ -1380,6 +1390,17 @@ export class OneShell {
     if (p) p.box = false;
   }
 
+  /** A case page gets the microphone now. */
+  micGiven(to: WebContents | null, itself: boolean): void {
+    const p = this.allPages().find((x) => x.wc === to);
+    if (p) p.mic = itself && p.mic !== "frame" ? "page" : "frame";
+  }
+
+  micOver(from: WebContents): void {
+    const p = this.allPages().find((x) => x.wc === from);
+    if (p?.mic === "page") p.mic = "";
+  }
+
   callLink(url: string): void {
     if (/^(eskewphone|tel):/i.test(url)) this.command("case-link", url);
   }
@@ -1485,14 +1506,21 @@ function configureCasesSession(ses: Session, shellNow: OneShell): void {
     // all, for whoever signs in next.
     return ["clipboard-sanitized-write", "fullscreen"].includes(permission);
   };
-  ses.setPermissionRequestHandler((_wc, permission, callback, details) => {
+  ses.setPermissionRequestHandler((wc, permission, callback, details) => {
     const media = "mediaTypes" in details ? details.mediaTypes : undefined;
-    callback(isCasesUrl(details.requestingUrl) && allowed(permission, media));
+    const yes = isCasesUrl(details.requestingUrl) && allowed(permission, media);
+    if (yes && permission === "media") current?.micGiven(wc, details.isMainFrame);
+    callback(yes);
   });
   ses.setPermissionCheckHandler((_wc, permission, origin, details) =>
     isCasesUrl(origin) && allowed(permission, details.mediaType ? [details.mediaType] : undefined)
   );
   ses.setDevicePermissionHandler(() => false);
+  // A video in a small window of its own would stay on the screen after Sign out: no case page, and no frame in it, may open one.
+  ses.webRequest.onHeadersReceived({ urls: [`${CASES_ORIGIN}/*`], types: ["mainFrame"] }, ({ responseHeaders: all = {} }, cb) => {
+    const name = Object.keys(all).find((k) => k.toLowerCase() === "permissions-policy") ?? "Permissions-Policy";
+    cb({ responseHeaders: { ...all, [name]: [...(all[name] ?? []), "picture-in-picture=()"] } });
+  });
 
   // One ringer: the phone site can never load inside a case page.
   ses.webRequest.onBeforeRequest({ urls: [`${PHONE_ORIGIN}/*`] }, (d, cb) =>

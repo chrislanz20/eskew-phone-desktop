@@ -1331,6 +1331,11 @@ app.whenReady().then(() => {
     e.returnValue = !!one?.mayBox(e.sender);
   });
   ipcMain.on("cases:box-over", (e) => one?.boxOver(e.sender));
+  // The page waits for this one, so that it can't overtake the next time it asks for the microphone.
+  ipcMain.on("cases:mic-over", (e) => {
+    one?.micOver(e.sender);
+    e.returnValue = true;
+  });
   // The page may have been too busy to hear the press until now: it asks whether it still counts.
   ipcMain.handle("cases:may-file", (e) => !!one?.isCasePage(e.sender) && one.mayFile());
   ipcMain.on("cases:no-phone-item", (e) => {

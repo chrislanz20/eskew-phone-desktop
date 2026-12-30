@@ -145,7 +145,7 @@ eq([E, S, M, T].map((x) => x.split(".popup(").length - 1).join(), "1,0,0,0", "on
 // Cases leaves the screen: what a case page left open on it goes too, before anybody else can press it.
 eq(/this\.casesShown = shown;\s+if \(was && !shown\) this\.clearScreen\(\);/.test(S), true, "in the same breath as Cases goes");
 eq(/clearScreen\(\): void \{\s+this\.caseMenu\?\.closePopup\(\);\s+this\.caseMenu = null;\s+this\.filing = false;/.test(S), true, "the menu is closed, and a press still on its way is off");
-eq(/filter\(\(p\) => p\.box \|\| \(!this\.windowOf\(p\)\.isEnabled\(\) && \(!p\.question \|\| p\.question\.over\)\)\);\s+for \(const p of pages\) p\.question\?\.close\(\);[\s\S]{0,200}for \(const p of boxed\) if \(!p\.ended\) this\.endCases\(p\);/.test(S), true, "its question is closed; a print window or file picker that is open, or allowed a moment ago, has no page left to answer to");
+eq(/filter\(\(p\) => p\.mic \|\| p\.box \|\| \(!this\.windowOf\(p\)\.isEnabled\(\) && \(!p\.question \|\| p\.question\.over\)\)\);\s+for \(const p of pages\) p\.question\?\.close\(\);[\s\S]{0,200}for \(const p of boxed\) if \(!p\.ended\) this\.endCases\(p\);/.test(S), true, "its question is closed; a print window or file picker that is open, or allowed a moment ago, has no page left to answer to");
 // An end the app itself made is not a crash: one place makes it, one place asks whose it was. (The bar's own is no case page.)
 eq([S.split("forcefullyCrashRenderer(").length - 1, /bar\.on\("unresponsive", \(\) => bar\.forcefullyCrashRenderer\(\)\)/.test(S), M.includes("forcefullyCrashRenderer("), S.split("this.endCases(").length - 1, S.split(".ended = ").length - 1], [2, true, false, 2, 2], "one place ends a case page: Sign out over a box, and Reload on a page that hangs");
 eq(/getOSProcessId\(\);\s+if \(!pid\) return;\s+for \(const x of this\.allPages\(\)\) if \(x\.wc\.getOSProcessId\(\) === pid\) x\.ended = true;\s+p\.wc\.forcefullyCrashRenderer\(\);/.test(S), true, "every page of that process is marked first, and only those");
@@ -222,4 +222,29 @@ eq(/private showPhone\(keys = true\): void \{\s+this\.deps\.bringToFront\(\);\s+
 eq(/if \(first && one\) offerInPanel\(first\.req\);/.test(M), true, "a phone link that started the app opens Phone, with or without a number");
 eq(M.split("offerInPanel(").length - 1, 2, "a Call goes through the gate: only the one that opened the app doesn't");
 
-console.log(`check-one-window: ${n} checks passed`);
+eq([/disableBlinkFeatures: "ScriptedSpeechRecognition,ScriptedSpeechSynthesis,DocumentPictureInPictureAPI"/.test(S), /onHeadersReceived\(\{ urls: \[`\$\{CASES_ORIGIN\}\/\*`\], types: \["mainFrame"\] \}[\s\S]{0,300}"picture-in-picture=\(\)"/.test(S), S.split("webPreferences: this.casesPrefs()").length], [true, true, 3], "no case page listens for speech, speaks aloud, or puts a video in a window of its own");
+// The microphone at Sign out: a page that has it is ended. The app marks it, and the page takes the mark off when every track is stopped.
+eq(/if \(yes && permission === "media"\) current\?\.micGiven\(wc, details\.isMainFrame\);\s+callback\(yes\);/.test(S), true, "marked before the page has it");
+eq(/if \(p\?\.mic === "page"\) p\.mic = "";/.test(S) && /p\.stuck = p\.box = false;\s+p\.mic = "";/.test(S), true, "only the page itself takes it off, or another page in its place");
+eq(/window\.addEventListener\(MIC_OVER, \(\) => ipcRenderer\.sendSync\("cases:mic-over"\)\);/.test(read("cases-preload.ts")), true, "the page waits until the app has heard it");
+(async () => {
+  // The page's own half, played on stand-ins of the browser's parts.
+  let code = "", over = 0, no = null; const heard = {};
+  class CustomEvent { constructor(type) { this.type = type; } }
+  const win = { addEventListener: (k, f) => (heard[k] = f), dispatchEvent: (e) => { heard[e.type]?.(e); return true; }, print() {} };
+  class MediaStreamTrack { constructor() { this.readyState = "live"; } stop() { this.readyState = "ended"; } clone() { return new MediaStreamTrack(); } }
+  class MediaStream { constructor(t) { this.t = t; } getTracks() { return this.t; } clone() { return new MediaStream(this.t.map(() => new MediaStreamTrack())); } }
+  class MediaDevices { async getUserMedia() { if (no) throw no; return new MediaStream([new MediaStreamTrack()]); } }
+  class Navigator { get mediaDevices() { return devices; } webkitGetUserMedia() { throw new Error("goes past the count"); } } const devices = new MediaDevices(), nav = new Navigator();
+  const vm = require("vm"), room = { window: win, CustomEvent, MediaStreamTrack, MediaStream, MediaDevices, Navigator, WeakSet, String };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../dist/cases-preload.js"), "utf8"), { window: win, CustomEvent, exports: {}, require: () => ({ ipcRenderer: { on() {}, send() {}, sendSync: (c) => { if (c === "cases:mic-over") over++; return true; } }, webFrame: { executeJavaScript: (js) => (code = js) } }) });
+  vm.runInNewContext(code, room);
+  const one = await devices.getUserMedia({ audio: true }); eq(over, 0, "recording: it says nothing");
+  const [t] = one.getTracks(); t.stop(); t.stop(); eq(over, 1, "stopped: once, however often it is stopped");
+  const a = await devices.getUserMedia({}), b = await devices.getUserMedia({}); a.getTracks()[0].stop(); eq(over, 1, "two notes, one stopped"); b.getTracks()[0].stop(); eq(over, 2, "and the other");
+  const c = await devices.getUserMedia({}), copy = c.clone(), copy2 = c.getTracks()[0].clone(); c.getTracks()[0].stop(); copy.getTracks()[0].stop(); eq(over, 2, "a copy is still open"); copy2.stop(); eq(over, 3, "the last copy is stopped");
+  const e = await devices.getUserMedia({}); no = new Error("denied"); await devices.getUserMedia({}).catch((x) => eq(x, no, "a refusal is the browser's own")); eq(over, 3, "refused while another records"); no = null;
+  const asks = devices.getUserMedia({}); e.getTracks()[0].stop(); eq(over, 3, "stopped while the next one is on its way"); (await asks).getTracks()[0].stop(); eq(over, 4);
+  const old = await new Promise((y, x) => nav.webkitGetUserMedia({}, y, x)); eq(over, 4, "the old way counts too"); old.getTracks()[0].stop(); eq(over, 5);
+  console.log(`check-one-window: ${n} checks passed`);
+})().catch((e) => { console.error(e); process.exit(1); });
