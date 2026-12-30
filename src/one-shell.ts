@@ -51,6 +51,7 @@ const ASSETS = path.join(__dirname, "..", "assets");
 const CASES_MESSAGE = path.join(ASSETS, "cases-message.html");
 const COVER = path.join(ASSETS, "cover.html");
 export const TYPING_PRELOAD = path.join(__dirname, "typing-preload.js");
+export const PHONE_PRELOAD = path.join(__dirname, "phone-preload.js");
 const RETRY_LINK = "eskewapp://retry";
 const PAPER = "#f6f6f6"; // the case site's own page colour
 const LOAD_TIMEOUT_MS = 25000;
@@ -74,6 +75,8 @@ export interface ShellDeps {
   /** "Try again" on the phone's "can't connect" page. */
   retryPhone(): void;
   showWindow(): void;
+  /** showWindow, and on the Mac take the focus from another program. */
+  bringToFront(): void;
   installUpdate(): void;
   /** A question in a box of its own, for when the bar can't be seen. */
   askInBox(text: string, yes: string, no: string): Promise<boolean>;
@@ -681,7 +684,8 @@ export class OneShell {
     yes: (n) => this.pressNotice(true, n),
     no: (n) => this.pressNotice(false, n),
     "go-back": (cover: WebContents) => this.goBackFrom(cover),
-    phone: () => this.setPanel(this.panel === "closed" ? "open" : "closed"),
+    // Closes it only when they can see it: in a window that is away, this asks for it.
+    phone: () => (this.panel !== "closed" && this.win.isVisible() && !this.win.isMinimized() ? this.setPanel("closed") : this.showPhone(false)),
     close: () => this.setPanel("closed"),
     wide: () => this.setPanel("wide", { focus: true }),
     narrow: () => {
@@ -689,7 +693,7 @@ export class OneShell {
       this.lastFocused = "cases";
     },
     "phone-item": (from: WebContents | null) => this.phoneItem(from),
-    "open-phone": () => this.setPanel(this.isWide() ? "wide" : "open", { focus: true }),
+    "open-phone": () => this.showPhone(),
   };
 
   /** The person said yes to leaving the phone page: its own warning needn't ask again. */
@@ -969,7 +973,7 @@ export class OneShell {
         this.command("open-phone");
         return;
       case "cannot-dial":
-        this.setPanel(this.isWide() ? "wide" : "open", { focus: true });
+        this.command("open-phone");
         this.tell("That number can't be called from a link. Type it in Phone.");
         return;
       case "browser":
@@ -1085,9 +1089,13 @@ export class OneShell {
     else void this.leave(this.phonePage, "Reload", go);
   }
 
-  private showPhone(): void {
-    this.deps.showWindow();
-    this.setPanel(this.isWide() ? "wide" : "open");
+  /** THE way a person who asks for the phone gets to see it, from anywhere: the window is
+      restored, shown and brought to the front, as in today's app, with the panel open.
+      Nothing else opens the panel for a person. What nobody asked for (a ring, a load, a
+      sign-in that ended) never comes here. `keys`: the keyboard goes to the phone too. */
+  private showPhone(keys = true): void {
+    this.deps.bringToFront();
+    this.setPanel(this.isWide() ? "wide" : "open", { focus: keys });
   }
 
   private reloadCases(): void {
@@ -1248,10 +1256,10 @@ export class OneShell {
   }
 
   /** "Phone" in the case site's own menu, or "Show or Hide Phone" (null): opens it, pressed
-      again closes it. Pressed in a second case window, it brings the phone. */
+      again closes it. Pressed in any other window, it brings the phone. */
   private phoneItem(from: WebContents | null): void {
     const w = BrowserWindow.getFocusedWindow();
-    if (from ? from !== this.cases?.webContents : w && w !== this.win) return this.showPhone();
+    if (from ? from !== this.cases?.webContents : w && w !== this.win) return this.command("open-phone");
     this.press("phone");
   }
 

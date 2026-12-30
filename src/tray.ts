@@ -10,6 +10,7 @@ interface TrayHandlers {
   onReset: () => void;
   onInstallUpdate: () => void;
   getWindow: () => BrowserWindow | null;
+  isOnScreen: (win: BrowserWindow) => boolean;
 }
 
 let tray: Tray | null = null;
@@ -100,7 +101,7 @@ export function createTray(h: TrayHandlers): Tray {
 
 export function updateTrayMenu(win: BrowserWindow | null): void {
   if (!tray || !handlers) return;
-  const visible = !!win && !win.isDestroyed() && win.isVisible();
+  const visible = !!win && !win.isDestroyed() && handlers.isOnScreen(win);
   const items: Electron.MenuItemConstructorOptions[] = [];
   // A downloaded update waiting to install — give it a prominent one-click apply
   // at the very top, since a tray app rarely gets a true quit on its own.
@@ -144,7 +145,7 @@ export function updateTrayMenu(win: BrowserWindow | null): void {
 function toggleWindow(): void {
   if (!handlers) return;
   const win = handlers.getWindow();
-  if (!win || win.isDestroyed() || !win.isVisible()) {
+  if (!win || win.isDestroyed() || !handlers.isOnScreen(win)) {
     handlers.onShow();
   } else {
     handlers.onHide();

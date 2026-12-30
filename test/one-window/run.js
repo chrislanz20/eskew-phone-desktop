@@ -1698,6 +1698,124 @@ tests["a phone link without a number opens Phone"] = async function () {
   await a.stop();
 };
 
+// Every way a person can ask for the phone, wherever they are and wherever the main window is: they end up looking at it.
+tests["whoever asks for the phone sees it"] = async function () {
+  const PLAIN = "eskewphone://open", NUMBER = "eskewphone://dial?number=3175550166&name=Robin", CASES = `page("https://eskew-os.vercel.app")`;
+  const a = await behindCases("asks");
+  // The app's own notifications, tray icon and tray menu, as the app makes them.
+  await a.main(`(() => { const N = E.Notification.prototype, show = N.show; globalThis.notes = {}; N.show = function () { notes[this.title] = this; return show.call(this); };
+    const T = E.Tray.prototype, tip = T.setToolTip; T.setToolTip = function (t) { globalThis.icon = this; return tip.call(this, t); }; const t = req("./tray.js"); t.setTrayUnread(1); t.setTrayUnread(0);
+    const make = E.Menu.buildFromTemplate; E.Menu.buildFromTemplate = (l) => { const m = make.call(E.Menu, l); if (l.some((i) => /^Reset/.test(i.label || ""))) globalThis.trayMenu = m; return m; }; t.updateTrayMenu(main_()); return !!(icon && trayMenu); })()`);
+  state.phoneDown = true; a.main(`page("https://eskewphone.info").reload()`).catch(() => {});
+  await until(() => a.main("Object.keys(notes).some((t) => /reach/.test(t))"), 10000); state.phoneDown = false;
+  await until(async () => (await a.bar()).phone === "ok" && (await a.born()), 25000);
+  await a.in("phone", `eskewDesktop.incomingCall({ from: "+13175550100", callerName: "Pat Sample", bringToFront: false }); eskewDesktop.callEnded(); window.text1 = new Notification("New message from Robin", { body: "Made up" }); 1`); await sleep(500);
+
+  // Two more Cases windows: one from a link, one a page opened by itself.
+  const ids = () => a.main("E.BrowserWindow.getAllWindows().filter((w) => w !== main_()).map((w) => w.id)");
+  await a.click("cases", "#second"); await until(async () => (await ids()).length === 1);
+  const second = (await ids())[0];
+  await a.in("cases", "window.open('/matters/TEST-4', '_blank', 'width=600,height=500'); 1"); await until(async () => (await ids()).length === 2);
+  const popup = (await ids()).find((i) => i !== second), wc = (id) => (id ? `E.BrowserWindow.fromId(${id}).webContents` : CASES);
+  for (const id of [second, popup]) await until(() => a.main(`${wc(id)}.mainFrame.executeJavaScript("document.readyState === 'complete' && !!window.born")`));
+  await a.main(`E.BrowserWindow.fromId(${second}).setContentSize(1150, 700)`); await sleep(700);
+
+  const press = async (id, sel) => {
+    const at = await a.main(`${wc(id)}.mainFrame.executeJavaScript(${JSON.stringify(`(() => { const e = document.querySelector('${sel}'); e.scrollIntoView({ block: "nearest" }); const r = e.getClientRects()[0]; return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`)})`);
+    await a.main(`(() => { for (const type of ["mouseDown", "mouseUp"]) ${wc(id)}.sendInputEvent({ type, x: ${at.x}, y: ${at.y}, button: "left", clickCount: 1 }); return 1; })()`);
+  };
+  const again = async (...link) => {
+    if (!WIN) return a.main(link.length ? `E.app.emit("open-url", { preventDefault() {} }, "${link[0]}")` : `E.app.emit("second-instance", {}, [])`);
+    const [exe, first] = a.exe(), p = cp.spawn(exe, [...first, ...a.args(), ...link], { stdio: "ignore" });
+    await Promise.race([new Promise((r) => p.on("exit", r)), sleep(15000).then(() => p.kill())]);
+  };
+  const menu = () => a.main(`E.Menu.getApplicationMenu().items.find((i) => i.label === "&View").submenu.items.find((i) => i.label === "Show or Hide Phone").click()`);
+  const note = (title) => () => a.main(`Object.entries(notes).find(([t]) => t.includes(${JSON.stringify(title)}))[1].emit("click")`);
+  const look = () => a.main(`(() => { const w = main_(), b = w.contentView.children.filter((v) => !v.webContents.getURL().includes("cover.html"))[1].getBounds(); return { visible: w.isVisible(), minimized: w.isMinimized(), phone: b.x === w.getContentSize()[0] - 400, front: w.isFocused() }; })()`);
+
+  // The main window as it has to be, Phone closed or left open in it, and the person in the window they click in.
+  const place = async (where, from, open) => {
+    await a.main(`(() => { const w = main_(); if (w.isMinimized()) w.restore(); w.show(); w.focus(); return 1; })()`); await sleep(350);
+    await a.in("phone", "document.getElementById('confirm').style.display = 'none'");
+    await a.in("bar", 'window.shell.press("close")'); await until(async () => !(await look()).phone, 3000); await sleep(250);
+    if (open) { await a.in("bar", 'window.shell.press("phone")'); await until(async () => (await look()).phone, 3000); await sleep(250); }
+    if (where === "minimized") await a.main("main_().minimize()");
+    if (where === "in the tray") await a.main("main_().close()"); // its X
+    if (from) await a.main(`(() => { E.app.focus({ steal: true }); E.BrowserWindow.fromId(${from}).focus(); return 1; })()`);
+    await sleep(400);
+    const l = await look();
+    return where === "minimized" ? l.minimized : where === "in the tray" ? !l.visible : l.visible && !l.minimized;
+  };
+  const AWAY = ["minimized", "in the tray"], ALL = ["on the screen", ...AWAY];
+  // name, how, the window clicked in (0 = main, null = outside the app), where the main window can be then, and with Phone left open in it too
+  const link = (sel, id) => () => press(id, sel);
+  const GRID = [
+    ...[[second, "a second Cases window"], [popup, "a Cases popup"]].flatMap(([id, at]) => [
+      [`"Open phone app" in ${at}`, link("#openphone", id), id, ALL, true],
+      [`a Call link in ${at}`, link("#call", id), id, ALL, false],
+      [`a link to a number the app refuses, in ${at}`, link("#badcall", id), id, ALL, false],
+    ]),
+    ['"Phone" in the menu of a second Cases window', link('nav a[href="/phone-notes"]', second), second, ALL, true],
+    ["the shortcut and menu item, in a second Cases window", menu, second, ALL, true],
+    ['"Open phone app" in Cases', link("#openphone", 0), 0, ["on the screen"], true],
+    ["a Call link in Cases", link("#call", 0), 0, ["on the screen"], true],
+    ["a link to a number the app refuses, in Cases", link("#badcall", 0), 0, ["on the screen"], true],
+    ['"Phone" in the menu of Cases', link('nav a[href="/phone-notes"]', 0), 0, ["on the screen"], false],
+    ["the shortcut and menu item, in the main window", menu, 0, ["on the screen"], false],
+    ["the Phone button", () => a.click("bar", '[data-id="phone"]'), 0, ["on the screen"], false],
+    ["a phone link from the browser", () => again(PLAIN), null, ALL, true],
+    ["a Call link from the browser", () => again(NUMBER), null, ALL, false],
+    ["the app started a second time", () => again(), null, ALL, true],
+    ["the tray icon", () => a.main('icon.emit("click")'), null, AWAY, true],
+    ["Show in the tray menu", () => a.main('trayMenu.items.find((i) => i.label.startsWith("Show")).click()'), null, AWAY, true],
+    ["the notification of a call", note("Incoming call"), null, ALL, true],
+    ["the notification that the phone can't connect", note("reach the server"), null, ALL, true],
+    ["the notification of a text", () => a.in("phone", 'text1.dispatchEvent(new Event("click")); 1'), null, ALL, true],
+    ["the Dock icon (Mac)", () => a.main('E.app.emit("activate", {}, true)'), null, AWAY, true],
+  ];
+  let cells = 0;
+  for (const [name, how, from, wheres, openToo] of GRID) {
+    const wrong = [];
+    for (const where of wheres) for (const open of openToo ? [false, true] : [false]) {
+      cells++;
+      const set = await place(where, from, open).catch((e) => e.message), dials = await a.in("phone", "dials.length");
+      const said = await Promise.resolve(how()).then(() => "", (e) => e.message.slice(0, 80));
+      const right = (l) => l.visible && !l.minimized && l.phone && (from === null || l.front);
+      await until(async () => right(await look()), 3000); await sleep(350); // and it stays so
+      const l = await look(), asked = (await until(async () => (await a.in("phone", "dials.length")) > dials, /a Call link/.test(name) ? 4000 : 1)) || false;
+      if (set !== true || !right(l) || asked !== /a Call link/.test(name)) wrong.push(`${where}, Phone ${open ? "open" : "closed"}: ${set === true ? JSON.stringify({ ...l, asked }) : "not set up: " + set} ${said}`);
+      if (name.startsWith('"Open phone app" in a second') && where === "in the tray" && !open) await a.shot("38-asked-in-a-second-window");
+    }
+    ok(`${name}: they see the phone, from ${wheres.join(", ")}`, wrong.length === 0, wrong.join(" | "));
+  }
+  info(`${cells} squares in the grid`);
+
+  // On the screen, these four hide or close, or bring back what was there, as before.
+  await place("on the screen", 0, true); await a.click("bar", '[data-id="close"]'); await sleep(400);
+  await a.main('E.app.emit("activate", {}, true)'); await sleep(500);
+  ok("the Dock icon with the window there: Phone stays closed", !(await look()).phone && (await look()).visible);
+  await place("on the screen", 0, true); await menu(); await sleep(500);
+  ok("the shortcut with Phone in sight closes it", !(await look()).phone);
+  await place("on the screen", null, true); await a.main('icon.emit("click")'); await sleep(400);
+  const gone = !(await look()).visible;
+  await place("on the screen", null, true); await a.main('trayMenu.items.find((i) => i.label.startsWith("Hide")).click()'); await sleep(400);
+  ok("the tray icon, and Hide in its menu, still hide a window that is there", gone && !(await look()).visible);
+
+  // Nobody asked: the window stays where it is, or does what today's app does for a ring.
+  const still = [];
+  for (const where of AWAY) {
+    await place(where, second, false); const born = await a.in("phone", "born");
+    await a.in("phone", "ring(false)"); await sleep(800); const quiet = await look(); await a.in("phone", "document.getElementById('end').click()");
+    a.main(`page("https://eskewphone.info").reload()`).catch(() => {}); await until(async () => (await a.born()) && (await a.born()) !== born, 8000); await sleep(1000); const loaded = await look();
+    for (const [what, l] of Object.entries({ "a ring set not to come to the front": quiet, "a load that ends": loaded })) if (l.front || (where === "minimized" ? !l.minimized : l.visible)) still.push(`${where}, ${what}: ${JSON.stringify(l)}`);
+    await place(where, second, false); await a.in("phone", "ring(true)"); await until(async () => (await look()).visible && !(await look()).minimized, 3000); const rung = await look(); await a.in("phone", "document.getElementById('end').click()");
+    if (!rung.visible || rung.minimized) still.push(`${where}, a ring: ${JSON.stringify(rung)}`);
+  }
+  ok("a quiet ring and a load leave the window where it is; a ring brings it, as today", still.length === 0, still.join(" | "));
+  ok("no words were lost on the way", await a.caseKept());
+  await a.stop();
+};
+
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(130));
 process.on("exit", () => apps.forEach((a) => a.gone || a.proc?.kill("SIGKILL"))); // never leave an app running
 (async () => {

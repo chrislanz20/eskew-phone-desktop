@@ -21,7 +21,7 @@ import {
 } from "./recovery";
 import { log } from "./logger";
 import { handleIncomingCall } from "./incoming-call";
-import { OneShell, TYPING_PRELOAD, WINDOW_BUTTONS } from "./one-shell";
+import { OneShell, PHONE_PRELOAD, TYPING_PRELOAD, WINDOW_BUTTONS } from "./one-shell";
 import { CallWaiting, caseView, isPerson, NOBODY, ownerAtStart, ownerGone, ownerHears, ownerWiped, personLeft, phoneLook, type Owner } from "./case-rules";
 import { clearCaseLogin, readOwner, sameOnDisk, saveOwner } from "./one-switch";
 import { attachContextMenu, installApplicationMenu } from "./edit-menu";
@@ -385,8 +385,7 @@ function handleDialLink(raw: string, source: string): void {
     return;
   }
   if (req) return openDial(req);
-  bringToFront();
-  one?.command("open-phone");
+  askForPhone(bringToFront);
 }
 
 function openDial(req: DialRequest): void {
@@ -459,8 +458,7 @@ let phoneLeaving = false;
 /** A phone link, with or without a number: Phone is opened now, once, and stays open while Cases
     comes up beside it or fails to. Nothing opens it later, so if they close it, it stays closed. */
 function offerInPanel(req: DialRequest | null): void {
-  bringToFront();
-  one?.setPanel(one.isWide() ? "wide" : "open", { focus: true });
+  one?.command("open-phone");
   if (!req) return;
   void waitingCall.press(req);
   if (callTimer) return;
@@ -526,7 +524,7 @@ if (!SINGLE_INSTANCE) {
       handleDialLink(link, "second-instance");
       return;
     }
-    showWindow();
+    askForPhone();
   });
 }
 
@@ -576,6 +574,7 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
         dial: offerInPanel,
         retryPhone: () => loadAppUrl(win),
         showWindow,
+        bringToFront,
         installUpdate: () => void applyUpdate(),
         askInBox,
       })
@@ -588,7 +587,7 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
   // browser SDK needs these on every load and we don't want a prompt to break
   // a ringing call.
   const ses = page.session;
-  ses.setPreloads(one ? [TYPING_PRELOAD] : []);
+  ses.setPreloads(one ? [TYPING_PRELOAD, PHONE_PRELOAD] : []);
   ses.setPermissionRequestHandler((_wc, permission, callback, details) => {
     const url = details?.requestingUrl ?? "";
     const allowedHosts = ["eskewphone.info"];
@@ -740,6 +739,11 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
   win.on("hide", () => {
     updateTrayMenu(getMainWindow());
   });
+  // One window: minimized is not on the screen either, so the tray offers Show.
+  if (one) {
+    win.on("minimize", () => updateTrayMenu(getMainWindow()));
+    win.on("restore", () => updateTrayMenu(getMainWindow()));
+  }
 
   // Stop any incoming-call taskbar flash the moment the user looks at the app.
   win.on("focus", () => {
@@ -776,10 +780,12 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
         url: validatedURL,
       });
       try {
-        new Notification({
+        const n = new Notification({
           title: "Eskew Phone — can't reach the server",
           body: "We're retrying automatically. Click the window to try now.",
-        }).show();
+        });
+        if (one) n.on("click", () => askForPhone());
+        n.show();
       } catch {
         /* ignore — notifications may not be granted yet */
       }
@@ -905,6 +911,19 @@ export function getMainWindow(): BrowserWindow | null {
 function bringToFront(): void {
   showWindow();
   if (process.platform === "darwin") app.focus({ steal: true });
+}
+
+/** A person asks for the phone from outside the window. One window: OneShell.showPhone,
+    the only way there. Else `today`: the phone is all there is in the window. */
+function askForPhone(today: () => void = showWindow): void {
+  if (oneWindow && (!mainWindow || mainWindow.isDestroyed())) mainWindow = createMainWindow();
+  if (one) one.command("open-phone");
+  else today();
+}
+
+/** For the tray, which hides what is on the screen and shows what is not. */
+function isOnScreen(win: BrowserWindow): boolean {
+  return win.isVisible() && !(one && win.isMinimized());
 }
 
 export function showWindow(): void {
@@ -1118,7 +1137,7 @@ app.whenReady().then(() => {
   mainWindow = createMainWindow(first?.req && !oneWindow ? dialPageUrl(APP_URL, first.req) : APP_URL);
   if (first && one) offerInPanel(first.req);
   createTray({
-    onShow: showWindow,
+    onShow: () => askForPhone(),
     onHide: hideWindow,
     onQuit: quitApp,
     onReload: () => {
@@ -1133,6 +1152,7 @@ app.whenReady().then(() => {
     },
     onInstallUpdate: () => void applyUpdate(),
     getWindow: getMainWindow,
+    isOnScreen: (win) => isOnScreen(win),
   });
 
   // Wire silent autoupdater (GitHub Releases). First check fires 10s after
@@ -1227,7 +1247,7 @@ app.whenReady().then(() => {
       handleIncomingCall(win, info, {
         notificationSupported: Notification.isSupported(),
         createNotification: (options) => new Notification(options),
-        showWindow,
+        showWindow: () => askForPhone(),
       });
     }
   );
@@ -1287,6 +1307,10 @@ app.whenReady().then(() => {
   ipcMain.handle("eskew:before-sign-out", (event) => (one && fromPhone(event) ? one.may("sign-out") && one.okToSignOut() : true));
   ipcMain.on("eskew:stay-signed-in", (event) => {
     if (fromPhone(event)) one?.signOutOver();
+  });
+  // One window: a text or an alert the phone page put up was clicked. The page opens it; this shows the page.
+  ipcMain.on("eskew:notification-click", (event) => {
+    if (one && fromPhone(event)) one.command("open-phone");
   });
   ipcMain.on("shell:ready", (e) => {
     if (one && e.sender === one.win.webContents) one.ready();
@@ -1349,8 +1373,10 @@ app.whenReady().then(() => {
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       mainWindow = createMainWindow();
+    } else if (mainWindow && !mainWindow.isDestroyed() && isOnScreen(mainWindow)) {
+      showWindow(); // the Dock icon, to come back to whatever they had open
     } else {
-      showWindow();
+      askForPhone();
     }
   });
 });

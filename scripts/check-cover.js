@@ -160,7 +160,7 @@ class Day {
   async open(off) {
     this.win = focusedWindow = new Window({});
     this.shell = new OneShell(this.win, {
-      isCallActive: () => this.call !== null, retryPhone: () => { this.phone.reload(); }, callNow: () => (this.call ? this.call.moves : null), closing: () => this.approved, dial: () => { this.dials = (this.dials || 0) + 1; }, showWindow() {}, installUpdate: () => this.end("Restart now"),
+      isCallActive: () => this.call !== null, retryPhone: () => { this.phone.reload(); }, callNow: () => (this.call ? this.call.moves : null), closing: () => this.approved, dial: () => { this.dials = (this.dials || 0) + 1; }, showWindow() {}, bringToFront() {}, installUpdate: () => this.end("Restart now"),
       stay: () => { this.approved = false; this.leaving = null; },
       used: () => { if (this.approved && !this.goingDown) { this.approved = false; this.leaving = null; } },
       askInBox: (text) => new Promise((r) => { this.box = r; this.asks(text, "box"); }),
