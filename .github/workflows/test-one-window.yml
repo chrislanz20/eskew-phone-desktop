@@ -18,10 +18,10 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
-      TESTS: "Cases stops answering while another window has a note|Cases comes back just after Reload is pressed"
+      TESTS: "Cases stops answering while another window has a note|Cases comes back just after Reload is pressed|a saved note is emptied"
     steps:
       - name: Keep line endings as they are in the repo
         run: git config --global core.autocrlf false
@@ -29,7 +29,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: 6e7c25ab62137e2fc71f1ef79d11af4749a796a3
+          ref: c694d73914ff2b53892c431f3669b2b20e1dbf4a
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -38,14 +38,17 @@ jobs:
         shell: pwsh
         continue-on-error: true
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: The page check, in Chrome
+        run: node scripts/check-typing.js
       - name: New code
+        if: ${{ !cancelled() }}
         shell: bash
         run: node test/one-window/run.js --out shots/new --only "$TESTS"
       - name: The rule taken out
         if: ${{ !cancelled() }}
         shell: bash
-        run: node test/one-window/prove-rules.js shots/rules 38,39
-      - name: "The code before: goes red on the new behaviour, and only on that"
+        run: node test/one-window/prove-rules.js shots/rules 38,39,40,41
+      - name: "The code before: goes red on the two new behaviours, and only on those"
         if: ${{ !cancelled() }}
         shell: bash
         run: |
@@ -54,13 +57,13 @@ jobs:
           node test/one-window/run.js --out shots/before --only "$TESTS" || echo "red, as it should be: which ones is checked next"
           node -e '
             const red = JSON.parse(require("fs").readFileSync("shots/before/results.json", "utf8")).filter((r) => !r.pass).map((r) => r.name);
-            const want = [/^nothing unsaved, Cases comes back while it is asked/];
+            const want = [/^nothing unsaved, Cases comes back while it is asked/, /^typed and erased, the page brings a saved note/];
             const right = red.length === want.length && want.every((w, i) => w.test(red[i]));
-            console.log(right ? "BEFORE  red on exactly the new behaviour" : "BEFORE  WRONG: red on " + JSON.stringify(red));
+            console.log(right ? "BEFORE  red on exactly the two new behaviours" : "BEFORE  WRONG: red on " + JSON.stringify(red));
             process.exit(right ? 0 : 1);'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: r17-windows
+          name: r19-windows
           path: shots
           retention-days: 7
