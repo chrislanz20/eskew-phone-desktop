@@ -21,8 +21,8 @@ jobs:
     timeout-minutes: 70
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
-      GRID: "whoever asks for the phone sees it"
-      TESTS: "whoever asks for the phone sees it|a phone link without a number opens Phone|a Call link starts the app|every way to open a phone link stays in the app|everything pressed under a cover goes through one gate|a box over the window never keeps a call from being answered|switch off is today's app|phone item, wide, calls to file|a ring never takes the keyboard|ring with bring-to-front off|one ringer, and dialing only in the phone|a second copy, and Call links from outside|a second case window keeps its own warning"
+      GRID: "signed out, nothing a case page does reaches the person"
+      TESTS: "signed out, nothing a case page does reaches the person|every Cases window stands on its own|a second case window keeps its own warning|Cases stops answering while another window has a note|a download is only for who started it|every notice of a saved file goes at Sign out|a box over the window never keeps a call from being answered|everything pressed under a cover goes through one gate|what is pressed while all is covered is dropped|every way to open a phone link stays in the app|whoever asks for the phone sees it|phone item, wide, calls to file|the top bar crashes idle|switch off is today's app"
     steps:
       - name: Keep line endings as they are in the repo
         run: git config --global core.autocrlf false
@@ -30,7 +30,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: 6e0f80f4c9ab771c884ea8585737a98cfc898e28
+          ref: 9ab9cec544c3dd11b66f72611eaa33bd5ef5e411
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -48,23 +48,23 @@ jobs:
       - name: The rule taken out
         if: ${{ !cancelled() }}
         shell: bash
-        run: node test/one-window/prove-rules.js shots/rules 41,42,43
-      - name: "The code before: goes red on every way that was missing, and only on those"
+        run: node test/one-window/prove-rules.js shots/rules 20,44,45
+      - name: "The code before: goes red on the three new lines, and only on those"
         if: ${{ !cancelled() }}
         shell: bash
         run: |
-          git archive 428354c1022fbe85a3d77aa9e096baf927f4645d src assets | tar x
+          git archive 6e0f80f4c9ab771c884ea8585737a98cfc898e28 src assets | tar x
           npm run build:ts
           node test/one-window/run.js --out shots/before --only "$GRID" || echo "red, as it should be: which ones is checked next"
           node -e '
             const red = JSON.parse(require("fs").readFileSync("shots/before/results.json", "utf8")).filter((r) => !r.pass).map((r) => r.name);
-            const want = [/^"Open phone app" in a second/, /^a link to a number the app refuses, in a second/, /^"Open phone app" in a Cases popup/, /^a link to a number the app refuses, in a Cases popup/, /^the app started a second time/, /^the tray icon: they/, /^Show in the tray menu/, /^the notification of a call/, /^the notification that the phone can.t/, /^the notification of a text/, /^the Dock icon \(Mac\)/];
+            const want = [/^Sign out, and then a case page opens a window/, /^Sign out, and then a case page follows links/, /^a window is allowed, then Sign out, then it is made/];
             const right = red.length === want.length && want.every((w, i) => w.test(red[i]));
-            console.log(right ? "BEFORE  red on exactly the ways that were missing" : "BEFORE  WRONG: red on " + JSON.stringify(red));
+            console.log(right ? "BEFORE  red on exactly the three new lines" : "BEFORE  WRONG: red on " + JSON.stringify(red));
             process.exit(right ? 0 : 1);'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: r22-windows
+          name: r23-windows
           path: shots
           retention-days: 7
