@@ -1864,8 +1864,9 @@ tests["signed out, nothing a case page does reaches the person"] = async functio
 };
 
 /** Every window of this app that Windows itself shows: its own, and what they own (menus, lists, system boxes).
-    `keys`: pressed in the box that lies on top. `shut`: all but the app's own get their X pressed. */
-const onScreen = async (a, { keys = "", shut = false } = {}) => {
+    `keys`: pressed in the box that lies on top. `shut`: all but the app's own get their X pressed.
+    `raise`: put that box in front first. Not for a menu: it takes its keys from the app's window, and goes when that one loses the front. */
+const onScreen = async (a, { keys = "", shut = false, raise = !!keys } = {}) => {
   const own = await a.main("E.BrowserWindow.getAllWindows().map((w) => w.getNativeWindowHandle().readUInt32LE(0))");
   const cs = `using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices; public class Seen { delegate bool F(IntPtr h, IntPtr l);
     [DllImport("user32.dll")] static extern bool EnumWindows(F f, IntPtr l); [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
@@ -1874,7 +1875,8 @@ const onScreen = async (a, { keys = "", shut = false } = {}) => {
     public static List<string> All(uint pid) { var r = new List<string>(); EnumWindows((h, l) => { if (!IsWindowVisible(h)) return true; bool mine = false; for (var o = h; o != IntPtr.Zero; o = GetWindow(o, 4)) { uint p; GetWindowThreadProcessId(o, out p); if (p == pid) mine = true; }
       if (mine) { var c = new StringBuilder(99); var t = new StringBuilder(99); GetClassName(h, c, 99); GetWindowText(h, t, 99); r.Add(h.ToInt64() + "|" + c + "|" + t); } return true; }, IntPtr.Zero); return r; } }`;
   const ps = `$own = @(${own.join(",")}); Add-Type -TypeDefinition @'\n${cs}\n'@\n$all = @([Seen]::All(${a.pid ??= await a.main("process.pid")}) | Where-Object { $own -notcontains [int64]($_.Split('|')[0]) -and $_ -notmatch 'tooltip' })
-${keys ? `if ($all.Count) { [void][Seen]::SetForegroundWindow([IntPtr][int64]$all[0].Split('|')[0]); Start-Sleep -Milliseconds 300; Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${keys}') }` : ""}
+${raise ? "if ($all.Count) { [void][Seen]::SetForegroundWindow([IntPtr][int64]$all[0].Split('|')[0]); Start-Sleep -Milliseconds 300 }" : ""}
+${keys ? `if ($all.Count) { Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${keys}') }` : ""}
 ${shut ? "foreach ($w in $all) { [void][Seen]::PostMessage([IntPtr][int64]$w.Split('|')[0], 16, 0, 0) }" : ""}
 $all | ForEach-Object { $_.Substring($_.IndexOf('|') + 1) }`;
   const file = path.join(OUT, "on-screen.ps1"); fs.writeFileSync(file, ps);
@@ -1904,6 +1906,22 @@ tests["signed out, nothing a case page left open can be pressed"] = async functi
     const at = await js(wc, `(() => { const e = document.querySelector("${sel}"); e.scrollIntoView({ block: "nearest" }); const r = e.getClientRects()[0]; return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`);
     await a.main(`(() => { globalThis.M = null; for (const type of ["mouseDown", "mouseUp"]) ${wc}.sendInputEvent({ type, x: ${at.x}, y: ${at.y}, button: "right", clickCount: 1 }); return 1; })()`);
     await until(() => a.main("!!M"), 4000); await sleep(500); };
+  // The mouse on a thing of a page, then the keys on what that gave the keyboard.
+  const press = async (wc, sel, text = "") => {
+    const at = await js(wc, `(() => { const e = document.querySelector("${sel}"); e.scrollIntoView({ block: "nearest" }); const r = e.getClientRects()[0]; return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`);
+    await a.main(`(() => { for (const type of ["mouseDown", "mouseUp"]) ${wc}.sendInputEvent({ type, x: ${at.x}, y: ${at.y}, button: "left", clickCount: 1 }); for (const keyCode of ${JSON.stringify(text)}) ${wc}.sendInputEvent({ type: "char", keyCode }); return 1; })()`); await sleep(400); };
+  // Is a page really there for a person: seen, drawn, and it takes the mouse and the keys. "" = yes.
+  const works = async (wc) => { await front(wc);
+    const is = await js(wc, `new Promise((r) => { const say = (drawn) => r([document.visibilityState, drawn, innerWidth > 600].join()); requestAnimationFrame(() => requestAnimationFrame(() => say("drawn"))); setTimeout(() => say("never drawn"), 3000); })`);
+    await js(wc, "note.value = ''; document.activeElement.blur(); 1"); await press(wc, "#note", "typed"); const has = await js(wc, "(() => { const v = note.value; note.value = ''; return v; })()");
+    return is === "visible,drawn,true" && has === "typed" ? "" : `${is}, typed: ${JSON.stringify(has)}`; };
+  // A list that is dropped down (Windows' own part of the page), then Sign out.
+  const dropped = async (when) => {
+    await front(FIRST); await a.in("cases", "(() => { document.getElementById('list')?.remove(); const s = document.createElement('select'); s.id = 'list'; s.innerHTML = '<option>Pat Sample</option><option>Lee Sample</option>'; window.heard = []; for (const t of ['mousedown', 'focus', 'blur']) s.addEventListener(t, () => heard.push(t)); document.querySelector('.links').prepend(s); return 1; })()"); await sleep(300);
+    await press(FIRST, "#list"); const list = await onScreen(a); await a.shot(`47-a-list-${when.replace(/ /g, "-")}`);
+    const page = await a.in("cases", "[heard.join('+'), document.activeElement.id, document.hasFocus(), document.visibilityState].join()");
+    await a.main("leave()"); await sleep(700); const gone = await onScreen(a); info(`a list, ${when}: [${list.join(" + ")}] -> [${gone.join(" + ")}], the page: ${page}`);
+    await back(); await a.in("cases", "document.getElementById('list')?.remove()"); return list.length > 0 && gone.length === 0 ? "" : `${when}: ${list.join(" + ")} -> ${gone.join(" + ")} (${page})`; };
   const PLACES = [["Cases", FIRST], ["the second window", SECOND]], SPOTS = { "a line of text": ".card p", "a link": "#outside", "a text box": "#note" };
 
   // 1. The right-click menu.
@@ -1921,7 +1939,8 @@ tests["signed out, nothing a case page left open can be pressed"] = async functi
     await back(); if (spot === "a text box") await js(wc, "note.value = ''; 1");
     // Signed in, with the keys of Windows on the real menu: Copy Text is the first item, Copy Link the last but one.
     if (spot === "a text box") continue;
-    await front(wc); await a.main(`E.clipboard.writeText("")`); await rightClick(wc, sel); await onScreen(a, { keys: spot === "a link" ? "{UP}{UP}{ENTER}" : "{DOWN}{ENTER}" });
+    if (open.length === 1) { await front(wc); await rightClick(wc, sel); const was = await onScreen(a, { raise: true }), is = await onScreen(a); info(`a menu that is itself put in front: [${was.join(" + ")}] -> [${is.join(" + ")}]`); await a.main("M.closePopup(); 1"); await sleep(300); }
+    await front(wc); await a.main(`E.clipboard.writeText("")`); await rightClick(wc, sel); await onScreen(a, { keys: spot === "a link" ? "{UP}{UP}{ENTER}" : "{DOWN}{ENTER}", raise: false });
     const got = await until(() => a.main("E.clipboard.readText()"), 2000); if (!(spot === "a link" ? /example\.com\/court/ : /Pat Sample/).test(got || "")) dead.push(`${where}, ${spot}: ${JSON.stringify(got)}`);
   }
   ok("a case page's right-click menu is open, Sign out: it is closed, in the main window and a second one", left.length === 0, left.join(" | "));
@@ -1930,6 +1949,8 @@ tests["signed out, nothing a case page left open can be pressed"] = async functi
   await front(FIRST); await a.in("cases", "note.value = ''; note.focus(); 1"); await a.main(`E.clipboard.writeText("pasted from the menu")`); await rightClick(FIRST, "#note"); await a.main(`named("Paste")`);
   const pasted = await until(() => a.in("cases", "note.value"), 2000); await onScreen(a, { shut: true }); await rightClick(FIRST, "#note"); await a.main(`named("Select All")`); await sleep(200); await a.main(`named("Cut")`); await sleep(400);
   ok("and Paste, Select All and Cut do what they say", pasted === "pasted from the menu" && (await a.in("cases", "note.value")) === "" && (await a.main("E.clipboard.readText()")) === pasted, JSON.stringify(pasted)); await a.main("M.closePopup(); 1"); await sleep(300);
+
+  const lists = [await dropped("before any restart")];
 
   // 2. Boxes. Every page says so when one of its own is answered.
   const file = path.join(OUT, "somebody-elses.txt"); fs.writeFileSync(file, "made up");
@@ -1954,6 +1975,7 @@ tests["signed out, nothing a case page left open can be pressed"] = async functi
     if (heard().length || (box === "its own question" && now.length) || then.some((w) => /save/i.test(w))) wrong.push(`${box}, ${where}: after it ${now.join(" + ") || "nothing"}, after a press ${then.join(" + ") || "nothing"}, the page heard ${heard().join() || "nothing"}`);
     await onScreen(a, { shut: true }); await sleep(500); if (where !== "Cases") await a.in("phone", "signIn('ana')").catch(() => {}); await sleep(where === "Cases" ? 0 : 1500); await back();
     if (!(await a.main("main_().isEnabled()")) || (await a.main("E.BrowserWindow.getAllWindows().length")) !== 2) cost.push(`${box}, ${where}`);
+    for (const [there, wc2] of PLACES) { const bad = await works(wc2); if (bad) cost.push(`${box}, ${where}: afterwards ${there} is ${bad}`); if (box === "its own question") await a.shot(`${pic}-signed-in-again-${there === "Cases" ? "main" : "second"}`); }
   }
   ok("a case page's question, print window or file picker is open, Sign out: what is pressed in it then reaches no case", wrong.length === 0, wrong.join(" | "));
   ok("and at the next sign-in both Cases windows are there and work", cost.length === 0, cost.join(" | "));
@@ -1964,16 +1986,14 @@ tests["signed out, nothing a case page left open can be pressed"] = async functi
   ok("a question is allowed, then Sign out, then it is drawn: it never comes up", late.length === 0 && heard().length === 0 && !(await seen()), `${late.join(" + ")}; ${heard().join()}`);
   await back();
 
-  // A list that is dropped down: Windows' own part of the page.
-  await front(FIRST); await a.in("cases", "(() => { const s = document.createElement('select'); s.id = 'list'; s.innerHTML = '<option>Pat Sample</option><option>Lee Sample</option>'; document.querySelector('.links').prepend(s); return 1; })()");
-  await a.click("cases", "#list"); await sleep(600); const list = await onScreen(a); await a.main("leave()"); await sleep(700); const gone = await onScreen(a);
-  ok("a list is dropped down, Sign out: it is gone", list.length > 0 && gone.length === 0, `${list.join(" + ")} -> ${gone.join(" + ")}`);
-  await back();
+  lists.push(await dropped("after a restart"));
+  ok("a list is dropped down, Sign out: it is gone", !lists.some(Boolean), lists.filter(Boolean).join(" | "));
 
   // Nothing open: the pages stay as they were, words and all. And every box still works.
-  await a.write("cases", "kept"); const born = [await js(FIRST, "born"), await js(SECOND, "born")].join(); await a.main("leave()"); await sleep(800); await back();
-  ok("nothing is open, Sign out and in again: the same pages, with their words", [await js(FIRST, "born"), await js(SECOND, "born")].join() === born && /kept/.test(await a.in("cases", "note.value")), await a.in("cases", "note.value"));
-  state.typed.length = 0; await a.in("cases", "note.value = ''"); for (const wc of [FIRST, SECOND]) { await front(wc); await js(wc, BOXES["its own question"][0]); await until(async () => (await onScreen(a)).length, 6000); await sleep(400); await onScreen(a, { keys: "{ENTER}" }); await until(() => heard().length > (wc === FIRST ? 0 : 1), 3000); }
+  for (const wc of [FIRST, SECOND]) { await front(wc); await press(wc, "#note", "kept"); } const born = [await js(FIRST, "born"), await js(SECOND, "born")].join(); await a.main("leave()"); await sleep(800); await back();
+  const same = [await js(FIRST, "born"), await js(SECOND, "born")].join() === born, words = [await js(FIRST, "note.value"), await js(SECOND, "note.value")].join();
+  ok("nothing is open, Sign out and in again: the same pages, with their words", same && words === "kept,kept", `${same ? "the same pages" : "other pages"}, words: ${words}`);
+  state.typed.length = 0; for (const wc of [FIRST, SECOND]) await js(wc, "note.value = ''; 1"); for (const wc of [FIRST, SECOND]) { await front(wc); await js(wc, BOXES["its own question"][0]); await until(async () => (await onScreen(a)).length, 6000); await sleep(400); await onScreen(a, { keys: "{ENTER}" }); await until(() => heard().length > (wc === FIRST ? 0 : 1), 3000); }
   ok("signed in, a question is asked and answered as ever", heard().join() === "cases:answered-true,cases:answered-true", heard().join());
   await a.stop(); for (const o of others) if (!o.gone) await o.main("main_().showInactive()");
 };
