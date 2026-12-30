@@ -29,7 +29,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: c694d73914ff2b53892c431f3669b2b20e1dbf4a
+          ref: 357e0a28e7dae1f014b47831e0cecd3c9cff390f
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -47,7 +47,7 @@ jobs:
       - name: The rule taken out
         if: ${{ !cancelled() }}
         shell: bash
-        run: node test/one-window/prove-rules.js shots/rules 38,39,40,41
+        run: node test/one-window/prove-rules.js shots/rules 38,39,40
       - name: "The code before: goes red on the two new behaviours, and only on those"
         if: ${{ !cancelled() }}
         shell: bash
@@ -57,13 +57,13 @@ jobs:
           node test/one-window/run.js --out shots/before --only "$TESTS" || echo "red, as it should be: which ones is checked next"
           node -e '
             const red = JSON.parse(require("fs").readFileSync("shots/before/results.json", "utf8")).filter((r) => !r.pass).map((r) => r.name);
-            const want = [/^nothing unsaved, Cases comes back while it is asked/, /^typed and erased, the page brings a saved note/];
+            const want = [/^nothing unsaved, Cases comes back while it is asked/, /^a note saved and opened again in the same box/];
             const right = red.length === want.length && want.every((w, i) => w.test(red[i]));
             console.log(right ? "BEFORE  red on exactly the two new behaviours" : "BEFORE  WRONG: red on " + JSON.stringify(red));
             process.exit(right ? 0 : 1);'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: r19-windows
+          name: r20-windows
           path: shots
           retention-days: 7
