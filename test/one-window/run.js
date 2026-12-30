@@ -1665,12 +1665,12 @@ tests["a phone link without a number opens Phone"] = async function () {
   ok("they close Phone before Cases is there: it stays closed", (await up(a)) && !not && (await closed(a)), not || JSON.stringify(await a.bounds()));
   await a.stop();
 
-  state.phoneSlow = [];
+  // Until the phone page says who is signed in the window is Phone's alone, with nothing to close. So: once it asks.
+  state.casesHeld = [];
   a = await launch("link-cold-close-call", { saved: true, link: number });
-  not = await close(a);
-  ok("a number, the phone page still loading: they can close Phone", !not && state.phoneSlow.length > 0, not); free("phoneSlow");
-  const has = await until(async () => (await a.in("phone", "dials.length")) === 1, 15000); await sleep(1500);
-  ok("the same with a number: Phone stays closed, and the question is there when they open it", has && (await closed(a)), JSON.stringify([has, await a.bounds()]));
+  const asked = await until(async () => (await a.in("phone", "dials.length")) === 1, 20000);
+  not = await close(a); free("casesHeld");
+  ok("the same with a number: it asks, they close Phone before Cases is there: it stays closed", !!asked && (await up(a)) && !not && (await closed(a)), not || JSON.stringify([asked, await a.bounds()]));
   await a.stop();
 
   a = await launch("link-none", { saved: true });
@@ -1678,9 +1678,9 @@ tests["a phone link without a number opens Phone"] = async function () {
   await a.stop();
 
   a = await behindCases("link-warm");
-  const click = async () => {
-    if (!WIN) return a.main(`E.app.emit("open-url", { preventDefault() {} }, "${plain}")`);
-    const [exe, first] = a.exe(), p = cp.spawn(exe, [...first, ...a.args(), plain], { stdio: "ignore" });
+  const click = async (link = plain) => {
+    if (!WIN) return a.main(`E.app.emit("open-url", { preventDefault() {} }, "${link}")`);
+    const [exe, first] = a.exe(), p = cp.spawn(exe, [...first, ...a.args(), link], { stdio: "ignore" });
     await Promise.race([new Promise((r) => p.on("exit", r)), sleep(15000).then(() => p.kill())]);
   };
   const were = await a.shut(); await click();
@@ -1688,6 +1688,13 @@ tests["a phone link without a number opens Phone"] = async function () {
   await a.click("bar", '[data-id="close"]'); await sleep(400);
   await a.main("main_().hide()"); const hidden = (await a.shut()) && !(await a.main("main_().isVisible()")); await click();
   ok("the app is hidden: the window comes back with Phone open", hidden && !!(await until(async () => (await a.main("main_().isVisible()")) && (await open(a)), 5000)) && (await a.caseKept()), JSON.stringify(await a.bounds()));
+  await a.click("bar", '[data-id="close"]'); await sleep(400);
+  state.phoneSlow = []; a.main(`page("https://eskewphone.info").reload()`).catch(() => {});
+  await until(() => state.phoneSlow.length > 0); await click(number);
+  not = await close(a);
+  ok("a number while the phone page loads: Phone opens, and they can close it", !not && state.phoneSlow.length > 0, not); free("phoneSlow");
+  const has = await until(async () => (await a.in("phone", "dials.length")) === 1, 15000); await sleep(1500);
+  ok("the phone has the number now: Phone stays closed, and the question is there when they open it", !!has && (await closed(a)) && (await a.in("phone", "document.getElementById('confirm').style.display")) === "flex" && (await a.in("phone", "placed")) === 0, JSON.stringify([has, await a.bounds()]));
   await a.stop();
 };
 
