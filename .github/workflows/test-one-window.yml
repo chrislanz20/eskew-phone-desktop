@@ -28,8 +28,8 @@ jobs:
           - { name: "menu-crowded-on-d2ac74df", app: "old", tests: "a second case window keeps its own warning|nothing typed after the check is lost|a download is only for who started it|signed out, nothing a case page left open can be pressed" }
           - { name: "bar", app: "new", tests: "the bar says what is so" }
           - { name: "bar-on-d2ac74df", app: "old", tests: "the bar says what is so" }
-          - { name: "neighbours", app: "new", tests: "a ring never takes the keyboard|ring with bring-to-front off|case site down|phone site down|a Call waits for the phone|closing and updating ask first|a crashed phone behind Cases|a blank phone in a call|a stuck phone behind Cases|a yes is only for what they were shown|a press counts only for the question it started on|Cases stops answering while another window has a note|Cases comes back just after Reload is pressed|a box over the window never keeps a call from being answered|the top bar crashes idle|the top bar crashes with a question open|the app ends the Cases pages itself: no crash" }
-          - { name: "rules", app: "rules", tests: "2,13,55,56,57" }
+          - { name: "neighbours", app: "new", tests: "phone item, wide, calls to file|a ring never takes the keyboard|sound and wake during a call|ring with bring-to-front off|one ringer, and dialing only in the phone|links, files, windows|open case from the phone|case site down|phone site down|a Call waits for the phone|closing and updating ask first|a crashed phone behind Cases|a blank phone in a call|a stuck phone behind Cases|a yes is only for what they were shown|a press counts only for the question it started on|Cases stops answering while another window has a note|Cases comes back just after Reload is pressed|a box over the window never keeps a call from being answered|the top bar crashes idle|the top bar crashes with a question open|the app ends the Cases pages itself: no crash" }
+          - { name: "rules", app: "rules", tests: "22,39,56" }
     name: ${{ matrix.name }}
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
@@ -41,7 +41,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: 453ae2ecc2aa57a1ffd017a1c98bd0389e40bacb
+          ref: 0cd72a487c1aaf1f252bb06b882943996a084cd5
       - uses: actions/setup-node@v4
         with:
           node-version: 22
