@@ -68,6 +68,8 @@ const RULES = [
   ["57 Back never leads to the app's own message", "one-shell.js", /this\.forgetMessages\(\);/, "", "the bar says what is so", "Cases was offline: Back is the page before it, never the app's own message"],
   ["58 a try that is on its way is left alone", "one-shell.js", /if \(start && !this\.loadTimer && /, "if (start && ", "Cases didn't load is never a dead end", "Try again pressed twice: the first try is left alone, and it is Cases that comes"],
   ["59 Go back never leaves a white page", "one-shell.js", /neverWhite\(stopped = false\) \{/, "neverWhite(stopped = false) { return;", "Cases is slow at the first start, and Go back", "just started, Cases is slow, Reload, Go back: the message, never a white page, and Cases comes by itself"],
+  ["60 a cover lies on its page", "one-shell.js", /p\.host\.children\.findIndex\(\(v\) => v === p\.view\) \+ 1/, "undefined", "the first cover there is: Closing, before an update, somebody types in Cases", "the first cover there is: Closing, before an update, somebody types in Cases: covered, and no real click and no real key reaches the page"],
+  ["61 a load never keeps the keyboard", "one-shell.js", /!crashed && Date\.now\(\) >= takenUntil/, "true", "typing in the phone while Cases goes to another page by itself", "typing in the phone while Cases goes to another page by itself: every letter stays where it was typed, then and afterwards"],
   // Last: without the rule the app closes and opens itself, and that copy is nobody's to stop.
   ["18 a crash mended long ago is over", "case-rules.js", /return f\.read \? "later" : "page";/, 'return "later";', "a crashed phone behind Cases", "the phone crashes with the panel closed, four times: back each time, and the app never closes itself"],
 ];

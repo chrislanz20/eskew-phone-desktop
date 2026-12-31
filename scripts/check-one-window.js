@@ -130,6 +130,11 @@ eq([/phoneStatus =|casesLoading|callActiveFlag/.test(src0("one-shell.ts") + src0
 const src = fs.readFileSync(path.join(__dirname, "../src/one-shell.ts"), "utf8");
 const ring = src.slice(src.indexOf("  onRing(): void {"), src.indexOf("  /** Something about the call"));
 assert(ring.length > 50 && !/focus/.test(ring), "onRing must not touch focus"); n++;
+// Electron takes "undefined" for place 0, the very bottom: a view is put at a place that is counted, or at none at all (the top).
+const puts = [...src.matchAll(/\.addChildView\(([^;]*)\);/g)].map((m) => m[1]);
+assert(puts.length >= 4 && puts.every((p) => /^[\w.]+(, (0|p\.host\.children\.findIndex\(\(v\) => v === p\.view\) \+ 1))?$/.test(p)), "a view may be put under everything: " + puts.join(" | ")); n++;
+// And whoever hears that a page of the main window has the keyboard asks first whether a load took it.
+assert(!/wc\.on\("focus", \(\) => \(this\.lastFocused/.test(src) && (src.match(/this\.whenGivenKeys\(/g) || []).length === 3, "a page can take the keyboard by loading"); n++;
 // Both sites keep the locks today's app has.
 const main = fs.readFileSync(path.join(__dirname, "../src/main.ts"), "utf8");
 for (const s of [src, main]) assert(!/nodeIntegration: true|contextIsolation: false|sandbox: false|webSecurity: false|allowRunningInsecureContent/.test(s)); n++;

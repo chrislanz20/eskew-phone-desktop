@@ -95,6 +95,8 @@ type Notice = { said?: string; n: number; text: string | (() => string); yes?: s
 /** A page somebody can type on: the phone, Cases, or a second Cases window. */
 interface Page {
   readonly wc: WebContents;
+  /** Its own view in `host`; null for a window that is the page itself. */
+  readonly view: WebContentsView | null;
   host: Electron.View;
   readonly area: () => Electron.Rectangle;
   /** Made when it is first needed. */
@@ -155,6 +157,8 @@ export class OneShell {
   /** It has been the sign-in page for longer than a moment. */
   private signinSeen = false;
   private lastFocused: "cases" | "phone" = "cases";
+  /** The bar's own buttons have the keyboard (the Tab key). */
+  private barHasKeys = false;
   private casesUrl = CASES_ORIGIN;
   private loadTimer: NodeJS.Timeout | null = null;
   private slideTimer: NodeJS.Timeout | null = null;
@@ -210,6 +214,7 @@ export class OneShell {
     const loadBar = (): void => {
       if (!win.isDestroyed()) win.loadFile(path.join(ASSETS, "shell.html")).catch(() => log.error("[one] the top bar did not load"));
     };
+    this.whenGivenKeys(bar, () => (this.barHasKeys = true)); // before mend(), which opens it again
     this.mend(bar, "bar", loadBar, () => setTimeout(loadBar, 5000));
     bar.on("unresponsive", () => bar.forcefullyCrashRenderer()); // nothing on it to lose
     loadBar();
@@ -445,6 +450,38 @@ export class OneShell {
     return this.panelNow() !== "closed";
   }
 
+  /** `given`: somebody clicked on this page of the main window, or the app put the keyboard there.
+      Electron also gives it to whatever starts loading, even a page nobody can see (measured on a Mac, Dec 30):
+      what a load took goes straight back to where the person was typing. */
+  private whenGivenKeys(wc: WebContents, given: () => void): void {
+    let takenUntil = 0; // a focus before this is the load's, not a person's. Infinity: the window was not in front.
+    let crashed = false; // nobody is on it. Opened again, it takes the keyboard before it says that it starts.
+    wc.on("did-start-navigation", (e) => {
+      if (!e.isMainFrame || e.isSameDocument) return;
+      crashed = false;
+      takenUntil = this.win.isDestroyed() || this.win.isFocused() ? Date.now() + 200 : Infinity;
+    });
+    wc.on("render-process-gone", () => (crashed = true));
+    wc.on("focus", () => {
+      if (!crashed && Date.now() >= takenUntil) return given();
+      if (this.win.isDestroyed() || !this.win.isFocused()) return; // win.on("focus") puts it right
+      if (takenUntil === Infinity) takenUntil = Date.now() + 200;
+      if (this.barHasKeys) this.win.webContents.focus();
+      else this.focusLast();
+    });
+    wc.on("input-event", (_e, input) => {
+      if (input.type !== "mouseDown" || Date.now() >= takenUntil) return;
+      takenUntil = 0; // a click is always a person's
+      if (wc.isFocused()) given();
+      else wc.focus();
+    });
+  }
+
+  private given(to: "cases" | "phone"): void {
+    this.lastFocused = to;
+    this.barHasKeys = false;
+  }
+
   /** Put the keyboard back where the person had it. */
   private focusLast(): void {
     if (this.win.isDestroyed() || !this.win.isFocused()) return;
@@ -559,6 +596,7 @@ export class OneShell {
     const own = on instanceof WebContentsView;
     const p: Page = {
       wc: on.webContents,
+      view: own ? on : null,
       host: win.contentView,
       area: own ? () => on.getBounds() : () => ({ x: 0, y: 0, width: on.getContentSize()[0], height: on.getContentSize()[1] }),
       cover: null,
@@ -586,7 +624,12 @@ export class OneShell {
       if (p === this.phonePage && !this.casesShown) this.phoneUsed = true;
     });
     // Neither the keyboard nor a page that takes it for itself gets past a cover.
-    p.wc.on("focus", () => p.why.size && p.cover!.webContents.focus());
+    const given = (): void => {
+      if (own) this.given(on === this.phone ? "phone" : "cases");
+      if (p.why.size) p.cover!.webContents.focus();
+    };
+    if (own) this.whenGivenKeys(p.wc, given);
+    else p.wc.on("focus", given);
     p.wc.on("before-input-event", (e) => p.why.size && e.preventDefault());
 
     // While another page is on its way nobody can type on the one it replaces.
@@ -646,7 +689,10 @@ export class OneShell {
       p.cover.setBackgroundColor("#00000000");
       const its = p.cover.webContents;
       its.on("render-process-gone", () => this.goBackFrom(its));
-      p.host.addChildView(p.cover, p === this.casesPage ? 1 : undefined); // Cases' own lies under the phone panel
+      if (p.view) this.whenGivenKeys(its, () => this.given(p === this.phonePage ? "phone" : "cases"));
+      // Right above its own page, whatever else is there: Cases' own lies under the phone panel. Always a real
+      // number: Electron takes "undefined" for 0, and then the cover lies under everything, unseen and unpressed.
+      p.host.addChildView(p.cover, p.host.children.findIndex((v) => v === p.view) + 1);
     }
     const wc = p.cover.webContents;
     p.cover.setBounds(p.area());
@@ -899,7 +945,6 @@ export class OneShell {
   private setUpPhone(): void {
     const wc = this.phone.webContents;
     attachContextMenu(this.win, wc, { may: (name) => this.may(name), inBrowser: (url) => browserLink("phone", url), used: () => this.usedByMenu() });
-    wc.on("focus", () => (this.lastFocused = "phone"));
     wc.setWindowOpenHandler(({ url }) => {
       this.followFromPhone(url);
       return { action: "deny" };
@@ -977,7 +1022,6 @@ export class OneShell {
 
   private setUpCases(p: Page): void {
     const wc = p.wc;
-    wc.on("focus", () => (this.lastFocused = "cases"));
     this.applyCaseRules(p, this.win);
 
     wc.on("did-start-loading", () => this.push());
