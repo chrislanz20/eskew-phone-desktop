@@ -11,6 +11,17 @@ import { ipcRenderer } from "electron";
 // The words stay here: the app only hears how many times something was typed (and, where the
 // page itself asks, pressed), so anything done after a question makes a new answer.
 
+// A script that writes the whole page anew (document.write) takes every listener off its window, ours
+// too, and this file is not started again. So the ones the app's own page scripts add (this is the first
+// of them, and the page has another `window`) are kept, and put back before anybody can press a key.
+const ours: Parameters<typeof window.addEventListener>[] = [];
+const add = window.addEventListener.bind(window);
+window.addEventListener = (...one: (typeof ours)[number]): void => {
+  ours.push(one);
+  add(...one);
+};
+new MutationObserver(() => ours.forEach((one) => add(...one))).observe(document, { childList: true }); // one that is still there isn't added twice
+
 /** The boxes the person worked in, and whether they last left words there. */
 const boxes = new Map<HTMLElement, boolean>();
 let times = 0;

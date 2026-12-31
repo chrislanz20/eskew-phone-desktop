@@ -31,6 +31,10 @@ const CASES = [
   ["the page takes digits only: letters typed over a saved number, and it empties the box", "5", async (p) => { await p.digitsOnly(); await p.all(); await p.type("x"); }, true],
   ["the page stops every key and does the work itself", "", async (p) => { await p.itself(); await p.type("x"); }, true],
   ["that, a saved note deleted", "saved", async (p) => { await p.itself(); await erase(p); }, true],
+  // document.write() on a finished page takes every listener off it, ours too.
+  ["a script writes the whole page anew, nothing typed", "saved", async (p) => { await p.rewrites(); }, false],
+  ["a script writes the whole page anew, then a note", "", async (p) => { await p.rewrites(); await p.type("x"); }, true],
+  ["that twice, then a saved note deleted", "saved", async (p) => { await p.rewrites(); await p.rewrites(); await erase(p); }, true],
 ];
 
 (async () => {
@@ -61,6 +65,7 @@ const CASES = [
       loads: (words) => js(`(() => { const b = box; if ("value" in b) b.value = "${words}"; else b.innerHTML = "<p>${words}</p>"; })()`),
       digitsOnly: () => js("b.addEventListener('input', () => { const t = 'value' in b ? b.value : b.innerText, d = t.replace(/[^0-9]/g, ''); if (d === t) return; if ('value' in b) b.value = d; else { b.textContent = d; getSelection().selectAllChildren(b); getSelection().collapseToEnd(); } }), 1"),
       itself: () => js("b.addEventListener('beforeinput', (e) => { e.preventDefault(); const t = /^delete/.test(e.inputType) ? '' : e.data; if ('value' in b) b.value = t; else b.textContent = t; }), 1"),
+      rewrites: () => js("(() => { const all = document.documentElement.outerHTML; document.open(); document.write(all); document.close(); window.box = document.getElementById('b'); box.focus(); })()"),
       empties: () => js("(() => { const b = box; if ('value' in b) b.value = ''; else b.innerHTML = ''; })()"),
     };
     const opens = async (html) => {
