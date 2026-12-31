@@ -16,19 +16,52 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  measure:
+  windows:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "message", app: "new", tests: "Cases didn't load is never a dead end|Cases crashed, and Go back|Cases is slow at the first start, and Go back" }
+          - { name: "message-on-94fd43c", app: "old", tests: "Cases didn't load is never a dead end|Cases crashed, and Go back|Cases is slow at the first start, and Go back" }
+          - { name: "neighbours", app: "new", tests: "phone item, wide, calls to file|a ring never takes the keyboard|sound and wake during a call|ring with bring-to-front off|one ringer, and dialing only in the phone|links, files, windows|open case from the phone|case site down|phone site down|a phone link without a number opens Phone|closing and updating ask first|one person's cases are never another's|the bar says what is so|Cases comes back just after Reload is pressed|the app ends the Cases pages itself: no crash|a second window is asked, whatever its address is" }
+          - { name: "rules", app: "rules", tests: "57,58,59" }
+    name: ${{ matrix.name }}
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      TESTS: ${{ matrix.tests }}
     steps:
+      - name: Keep line endings as they are in the repo
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+          ref: 5bc3cc704cc902be0bf485f21285c28ea1a38b54
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm ci
-      - name: What Electron says of a page while it loads, stops, fails and crashes
+      - name: The app before, under the new tests
+        if: matrix.app == 'old'
         shell: bash
-        run: node_modules/electron/dist/electron.exe test/one-window/measure-message.js 2>&1 | tee measured.txt
+        run: git archive 94fd43c51ab1bab257ef5b0adc0602c3645a8375 src assets | tar x && git diff --stat 94fd43c51ab1bab257ef5b0adc0602c3645a8375 -- src assets
+      - run: npm ci && npm run build:ts
+      - name: A bigger screen, if this machine allows it
+        shell: pwsh
+        continue-on-error: true
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: Tests
+        if: matrix.app != 'rules'
+        shell: bash
+        run: node test/one-window/run.js --out shots/new --only "$TESTS"
+      - name: Each rule taken out
+        if: matrix.app == 'rules'
+        shell: bash
+        run: node test/one-window/prove-rules.js shots/rules "$TESTS"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r34-${{ matrix.name }}
+          path: shots
+          retention-days: 7
