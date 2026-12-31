@@ -2126,40 +2126,34 @@ tests["what a filled PDF does when it closes: measured"] = async function () {
   const others = apps.filter((x) => !x.gone); for (const o of others) await o.main("main_().hide()");
   const a = await behindCases("pdf-measured"); await a.in("cases", "note.value = ''; 1");
   const last = "E.BrowserWindow.getAllWindows().sort((a, b) => b.id - a.id)[0]", count = () => a.main("E.BrowserWindow.getAllWindows().length");
-  const fill = async (win) => { await a.main(`(() => { const w = ${win}; w.setAlwaysOnTop(true); w.show(); w.focus(); return 1; })()`); await sleep(600); const p = await a.main(`(() => { const b = ${win}.getContentBounds(); return E.screen.dipToScreenPoint({ x: b.x + Math.round(b.width / 2), y: b.y + Math.round(b.height * 0.6) }); })()`); winClick(p.x, p.y); await sleep(500); winKeys("filled in"); await sleep(1200); };
-  const asks = (win) => a.main(`(() => { const w = ${win}.webContents; const { unsaved } = req("./page-watch.js"); return unsaved(w).then((t) => [w.mainFrame.url.slice(0, 44), t === "" ? "nothing unsaved" : t === "?" ? "no answer" : "unsaved"].join(" = ")); })()`);
+  const fill = async (win) => { await a.main(`(() => { const w = ${win}; w.setAlwaysOnTop(true); w.show(); w.focus(); return 1; })()`); await sleep(600); const p = await a.main(`(() => { const b = ${win}.getContentBounds(); return E.screen.dipToScreenPoint({ x: b.x + Math.round(b.width / 2), y: b.y + Math.round(b.height * 0.6) }); })()`); winClick(p.x, p.y); await sleep(500); winKeys("filled in"); await sleep(1000); };
   let n = 60;
-  for (const [what, js] of Object.entries(OPENS)) for (const filled of [false, true]) {
-    // Plain Electron: a window of nobody, with no script of ours in it.
-    await a.main(`(async () => { const w = globalThis.bare = new E.BrowserWindow({ width: 900, height: 700, webPreferences: { partition: "bare", sandbox: true, contextIsolation: true, plugins: true } }); globalThis.kid = null; w.webContents.setWindowOpenHandler(() => ({ action: "allow", overrideBrowserWindowOptions: { width: 900, height: 700, webPreferences: { partition: "bare", sandbox: true, contextIsolation: true, plugins: true } } })); w.webContents.on("did-create-window", (k) => { globalThis.kid = k; globalThis.held = 0; k.webContents.on("will-prevent-unload", () => held++); }); await w.loadURL("https://eskew-os.vercel.app/"); await w.webContents.executeJavaScript(${JSON.stringify(js)}, true); return 1; })()`);
-    await until(() => a.main("!!kid")); await sleep(3000); if (filled) await fill("kid"); await shotOfScreen(`${n++}-plain-electron-${filled ? "filled" : "empty"}`);
-    await a.main("kid.close()"); await sleep(1500); const plain = await a.main(`[kid.isDestroyed() ? "closed" : "stayed open", held ? "will-prevent-unload" : "no event"].join(", ")`); await a.main("(() => { if (!kid.isDestroyed()) kid.destroy(); bare.destroy(); return 1; })()"); await sleep(400);
-    // The app itself.
-    const had = await count(); await a.in("cases", js); await until(async () => (await count()) > had); await sleep(3000); if (filled) await fill(last); const answer = await asks(last); await shotOfScreen(`${n++}-app-${filled ? "filled" : "empty"}`);
-    await a.main(`${last}.close()`); await sleep(2500); const bar = (await a.bar()).words || "no question", open = (await count()) > had;
-    info(`${what}, ${filled ? "FILLED IN" : "not touched"} | plain Electron: ${plain} | the app's own look: ${answer} | its X in the app: ${open ? "stayed open" : "closed"}, ${bar}`);
-    if (/unsaved|saved|answering/i.test(bar)) await a.click("bar", "#yes").catch(() => {}); await sleep(500); if ((await count()) > had) await a.main(`${last}.destroy()`); await sleep(500);
+  // Plain Electron, with a session that has the PDF viewer (one kept on the disk). The last one is the control: a page that does ask.
+  const PLAIN = { "a PDF": OPENS["a PDF"], "a PDF from a blob: address": OPENS["a PDF from a blob: address"], "a page that asks by itself": `window.open("/", "_blank"); 1` }, asks = "note.style = 'position:fixed;inset:0;width:100%;height:100%;z-index:9'; 1", prefs = `{ partition: "persist:bare", sandbox: true, contextIsolation: true, plugins: true }`;
+  for (const [what, js] of Object.entries(PLAIN)) {
+    await a.main(`(async () => { const w = globalThis.bare = new E.BrowserWindow({ width: 900, height: 700, webPreferences: ${prefs} }); globalThis.kid = null; w.webContents.setWindowOpenHandler(() => ({ action: "allow", overrideBrowserWindowOptions: { width: 900, height: 700, webPreferences: ${prefs} } })); w.webContents.on("did-create-window", (k) => { globalThis.kid = k; globalThis.held = 0; k.webContents.on("will-prevent-unload", () => held++); }); await w.loadURL("https://eskew-os.vercel.app/"); await w.webContents.executeJavaScript(${JSON.stringify(js)}, true); return 1; })()`);
+    await until(() => a.main("!!kid")); await sleep(2500); if (/asks/.test(what)) await a.main(`kid.webContents.mainFrame.executeJavaScript(${JSON.stringify(asks)})`); await fill("kid"); await shotOfScreen(`${n++}-plain-electron`);
+    await a.main("kid.close()"); await sleep(1500); info(`plain Electron, ${what}, FILLED IN: ${await a.main(`[kid.isDestroyed() ? "closed" : "stayed open", held ? "will-prevent-unload" : "no event"].join(", ")`)}`);
+    await a.main("(() => { if (!kid.isDestroyed()) kid.destroy(); bare.destroy(); return 1; })()"); await sleep(300);
   }
+  // Every kind of page a case window can hold: does our own script answer on it, and is it empty?
+  const look = (win) => a.main(`(async () => { const w = ${win}, { isEmptyPage } = req("./page-watch.js"), n = "typing:probe" + Math.random(), said = await new Promise((r) => { w.ipc.once(n, (_e, t) => r("answers '" + t + "'")); setTimeout(r, 1500, "no answer"); w.send("typing:look", n); }); return [w.mainFrame.url || "''", said, (await isEmptyPage(w)) ? "empty" : "not empty"].join(" | "); })()`);
+  const KINDS = { ...OPENS, "a page still on its way": `window.open("/never", "_blank"); 1`, "a page that failed": `window.open("/gone", "_blank"); 1`, "an empty page": `window.open("/blank", "_blank"); 1` };
+  for (const [what, js] of Object.entries(KINDS)) { const had = await count(); await a.in("cases", js); await until(async () => (await count()) > had); await sleep(1800); const first = await look(last + ".webContents"); let then = "-"; if (what === "a page another page writes") { await fill(last); then = await look(last + ".webContents"); } info(`in the app, ${what}: ${first}${then === "-" ? "" : " ; typed on: " + then}`); await a.main(`${last}.destroy()`); await sleep(300); }
+  state.casesDown = true; const msg = "main_().contentView.children.map((v) => v.webContents).find((w) => /cases/.test(w.getURL()))"; await a.main('page("https://eskew-os.vercel.app").reload()').catch(() => {}); await sleep(2500); info(`in the app, its own message in place of Cases: ${await look(msg).catch((e) => e.message.slice(0, 200))}`); state.casesDown = false;
   await a.stop();
-  // Chrome itself.
-  const exe = ["C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe"].find((f) => fs.existsSync(f)); if (!exe) { info("no Chrome on this machine"); }
-  else {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-chrome-")), chrome = cp.spawn(exe, [`--user-data-dir=${dir}`, "--remote-debugging-port=9333", "--no-first-run", "--no-default-browser-check", "--disable-popup-blocking", "--window-position=100,60", "--window-size=1000,800", ...a.args().filter((x) => !x.startsWith("--user-data-dir")), "https://eskew-os.vercel.app/"], { stdio: "ignore" });
-    try {
-      const list = () => fetch("http://127.0.0.1:9333/json/list").then((r) => r.json()).then((l) => l.filter((t) => t.type === "page")), base = await until(async () => (await list()).find((t) => t.url.startsWith("https://eskew-os")), 20000);
-      const attach = async (t) => { const ws = new WebSocket(t.webSocketDebuggerUrl), waits = new Map(), said = []; let id = 0; await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; }); ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id) waits.get(d.id)?.(d.result ?? d.error); else said.push(d); }; return { said, ws, send: (method, params = {}) => new Promise((r) => { waits.set(++id, r); ws.send(JSON.stringify({ id, method, params })); setTimeout(r, 5000, "no answer"); }) }; };
-      const main = await attach(base);
-      for (const [what, js] of Object.entries(OPENS)) for (const filled of [false, true]) {
-        const before = (await list()).map((t) => t.id); await main.send("Runtime.evaluate", { expression: js, awaitPromise: true, userGesture: true }); const t = await until(async () => (await list()).find((x) => !before.includes(x.id)), 8000); if (!t) { info(`Chrome, ${what}: no window`); continue; } await sleep(3000);
-        const tab = await attach(t); await tab.send("Page.enable"); await tab.send("Page.bringToFront"); if (filled) { winClick(600, 560); await sleep(500); winKeys("filled in"); await sleep(1200); } await shotOfScreen(`${n++}-chrome-${filled ? "filled" : "empty"}`);
-        void tab.send("Page.close"); await sleep(2000); const box = tab.said.find((d) => d.method === "Page.javascriptDialogOpening"), there = (await list()).some((x) => x.id === t.id); if (box) await shotOfScreen(`${n++}-chrome-asks`);
-        info(`Chrome, ${what}, ${filled ? "FILLED IN" : "not touched"}: ${there ? "stayed open" : "closed"}, ${box ? "asks (" + box.params.type + ")" : "no question"}`);
-        if (box) await tab.send("Page.handleJavaScriptDialog", { accept: true }); tab.ws.close(); await sleep(700);
-      }
-      main.ws.close();
-    } finally { chrome.kill(); cp.spawnSync("taskkill", ["/pid", String(chrome.pid), "/T", "/F"]); }
-  }
-  for (const o of others) if (!o.gone) await o.main("main_().showInactive()");
+  // Chrome itself, closed the way a person does: Ctrl+W.
+  const exe = ["C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe"].find((f) => fs.existsSync(f)); if (!exe) return info("no Chrome on this machine");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-chrome-")), chrome = cp.spawn(exe, [`--user-data-dir=${dir}`, "--remote-debugging-port=9333", "--no-first-run", "--no-default-browser-check", "--disable-popup-blocking", "--window-position=100,60", "--window-size=1000,800", ...a.args().filter((x) => !x.startsWith("--user-data-dir")), "https://eskew-os.vercel.app/"], { stdio: "ignore" });
+  try {
+    const list = () => fetch("http://127.0.0.1:9333/json/list").then((r) => r.json()).then((l) => l.filter((t) => t.type === "page")), base = await until(async () => (await list()).find((t) => t.url.startsWith("https://eskew-os")), 20000);
+    const run = async (t, expression) => { const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; }); ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression, awaitPromise: true, userGesture: true } })); await sleep(500); ws.close(); };
+    for (const [what, js] of Object.entries(PLAIN)) {
+      const before = (await list()).map((t) => t.id); await run(base, js); const t = await until(async () => (await list()).find((x) => !before.includes(x.id)), 8000); if (!t) { info(`Chrome, ${what}: no window`); continue; } await sleep(2000); if (/asks/.test(what)) await run(t, asks);
+      winClick(600, 560); await sleep(500); winKeys("filled in"); await sleep(1000); await shotOfScreen(`${n++}-chrome-filled`); winKeys("^w"); await sleep(1500); const there = (await list()).some((x) => x.id === t.id); await shotOfScreen(`${n++}-chrome-after-ctrl-w`); info(`Chrome, ${what}, FILLED IN, Ctrl+W: ${there ? "stays and asks" : "closed, no question"}`);
+      if (there) winKeys("{ENTER}"); await sleep(800);
+    }
+  } finally { chrome.kill(); cp.spawnSync("taskkill", ["/pid", String(chrome.pid), "/T", "/F"]); for (const o of others) if (!o.gone) await o.main("main_().showInactive()"); }
 };
 
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(130));

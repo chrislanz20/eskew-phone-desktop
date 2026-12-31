@@ -126,6 +126,8 @@ exports.start = async (cert, state) => {
       res.write("made,up\n1,"); res.on("error", () => {}); state.slowFiles.push(() => res.end("2\n3,4\n5,6")); return;
     }
     if (req.url.startsWith("/form.pdf")) { res.writeHead(200, { "content-type": "application/pdf", "cache-control": "no-store" }); return res.end(FORM()); }
+    if (req.url === "/gone") return req.socket.destroy();
+    if (req.url === "/blank") return html(res, "<!doctype html><title>Cases</title>");
     if (req.url === "/framed") return html(res, "<!doctype html><title>Cases</title><body style='margin:0'><iframe src=/form.pdf style='position:fixed;inset:0;width:100%;height:100%;border:0'></iframe>");
     if (req.url === "/never.png" || req.url === "/never") return; // a picture that never comes
     if (req.url === "/favicon.ico") return res.writeHead(404).end();
