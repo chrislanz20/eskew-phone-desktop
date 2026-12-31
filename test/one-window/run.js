@@ -821,6 +821,9 @@ const tests = {
     ok("switched on in today's app: nothing changes while it is open", (await plain.main("pages().length === 1 && main_().contentView.children.length === 0")) && (await plain.in("phone", "born")) === first);
     await plain.in("phone", "eskewDesktop.phonePerson('ana', true)"); await sleep(300);
     ok("it says once that the cases are ready, and Later is Later", (await plain.main("boxes.join()")) === "Your cases are ready", await plain.main("boxes.join()"));
+    await plain.in("phone", "eskewDesktop.phonePerson(null, null); eskewDesktop.phonePerson('bob', true)"); await sleep(300);
+    ok("the next person is told too, once", (await plain.main("boxes.length")) === 2, String(await plain.main("boxes.length")));
+    await plain.in("phone", "eskewDesktop.phonePerson(null, null); eskewDesktop.phonePerson('ana', true)"); await sleep(300);
     ok("and it still quits without a question", (await plain.quit()) === 0);
     state.on = true;
     await plain.start();

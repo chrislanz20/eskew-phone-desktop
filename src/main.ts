@@ -1052,14 +1052,16 @@ function setOwner(next: Owner): void {
 }
 
 let reopening = false;
-let casesOffered = false;
+/** Who has been told since this start. The next person is told too. */
+let casesOffered: string | null = null;
 /** Their cases were switched on, or they signed in, while the phone-only window was open. Which window there is
     is decided as the app starts: so it says the cases are ready, and one press opens it again by itself. */
 async function offerCases(): Promise<void> {
   // `win` is only ever true here because the phone site said so since this start, for the person who is in.
-  const theirs = (): boolean => !oneWindow && owner.win && owner.who !== null && !owner.out;
-  if (casesOffered || !theirs() || phoneCall.now !== null) return; // ringing or in a call: asked when it is over
-  casesOffered = true;
+  const who = owner.who;
+  const theirs = (): boolean => !oneWindow && owner.win && who !== null && owner.who === who && !owner.out;
+  if (casesOffered === who || !theirs() || phoneCall.now !== null) return; // ringing or in a call: asked when it is over
+  casesOffered = who;
   const { response } = await dialog.showMessageBox({
     type: "info",
     title: "Eskew Phone",
@@ -1071,7 +1073,7 @@ async function offerCases(): Promise<void> {
     noLink: true,
   });
   if (response !== 0) return;
-  casesOffered = false; // whatever stops it now, it is offered again
+  casesOffered = null; // whatever stops it now, it is offered again
   if (!theirs() || phoneCall.now !== null) return;
   log.info("[main] opening again to show the cases");
   reopening = true;
