@@ -23,8 +23,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "message", app: "new", tests: "Cases didn't load is never a dead end|Cases crashed, and Go back|Cases is slow at the first start, and Go back" }
-          - { name: "message-on-94fd43c", app: "old", tests: "Cases didn't load is never a dead end|Cases crashed, and Go back|Cases is slow at the first start, and Go back" }
+          - { name: "hands", app: "new", tests: "the first cover there is: Closing, before an update, somebody types in Cases|the first cover there is: Closing, before an update, somebody types in the phone|the first cover there is: Closing, before an update, somebody types in the second window|the first cover there is: Closing, after Quit, somebody types in Cases|the first cover there is: Signing out, somebody types in Cases|the first cover there is: Signing out, somebody types in the second window|the first cover there is: Loading, after Reload, somebody types in Cases|the first cover there is: Loading, a link on the page, somebody types in Cases|the first cover there is: Loading, a link on the page, somebody types in the second window|typing in the phone while Cases goes to another page by itself|typing in the phone while Cases doesn't load, and tries again and again|typing in the phone while Cases crashes and is opened again|typing in Cases while the phone page, not on the screen, loads itself again|typing in Cases while the phone page, not on the screen, crashes and is opened again|typing in Cases while the bar crashes and is drawn again|typing in Cases while the second window goes to another page by itself|typing in the second window while the phone page loads itself again|typing in the second window while Cases goes to another page by itself, unseen|a page the person opened or clicked gets the keyboard, loading or not|Quit asks while somebody types on the phone" }
+          - { name: "hands-on-3abbe69", app: "old", tests: "the first cover there is: Closing, before an update, somebody types in Cases|the first cover there is: Closing, before an update, somebody types in the phone|the first cover there is: Closing, before an update, somebody types in the second window|the first cover there is: Closing, after Quit, somebody types in Cases|the first cover there is: Signing out, somebody types in Cases|the first cover there is: Signing out, somebody types in the second window|the first cover there is: Loading, after Reload, somebody types in Cases|the first cover there is: Loading, a link on the page, somebody types in Cases|the first cover there is: Loading, a link on the page, somebody types in the second window|typing in the phone while Cases goes to another page by itself|typing in the phone while Cases doesn't load, and tries again and again|typing in the phone while Cases crashes and is opened again|typing in Cases while the phone page, not on the screen, loads itself again|typing in Cases while the phone page, not on the screen, crashes and is opened again|typing in Cases while the bar crashes and is drawn again|typing in Cases while the second window goes to another page by itself|typing in the second window while the phone page loads itself again|typing in the second window while Cases goes to another page by itself, unseen|a page the person opened or clicked gets the keyboard, loading or not|Quit asks while somebody types on the phone" }
+          - { name: "near", app: "new", tests: "a yes is only for what they were shown|the bar says what is so|phone item, wide, calls to file|a ring never takes the keyboard|sound and wake during a call|Cases didn't load is never a dead end|Cases crashed, and Go back|Cases is slow at the first start, and Go back" }
+          - { name: "rules", app: "rules", tests: "60,61" }
     name: ${{ matrix.name }}
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
@@ -36,14 +38,14 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: 3abbe69b17e1f4fba8b7d59c0299b073b102b383
+          ref: d449ac83efdc73ea6f89ba27c784ba270ef6c11e
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - name: The app before, under the new tests
         if: matrix.app == 'old'
         shell: bash
-        run: git archive 94fd43c51ab1bab257ef5b0adc0602c3645a8375 src assets | tar x && git diff --stat 94fd43c51ab1bab257ef5b0adc0602c3645a8375 -- src assets
+        run: git archive 3abbe69b17e1f4fba8b7d59c0299b073b102b383 src assets | tar x && git diff --stat 3abbe69b17e1f4fba8b7d59c0299b073b102b383 -- src assets
       - run: npm ci && npm run build:ts
       - name: A bigger screen, if this machine allows it
         shell: pwsh
@@ -60,6 +62,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: r34-${{ matrix.name }}
+          name: r35-${{ matrix.name }}
           path: shots
           retention-days: 7
