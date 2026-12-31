@@ -204,7 +204,13 @@ let recovering = false;
 // and a brand-colored header, so it clears the threshold easily.
 async function looksBlack(win: BrowserWindow): Promise<boolean> {
   try {
-    const img = await phonePage(win).capturePage();
+    // A picture that could not be made counts as black, like an empty one: Electron 33 gave an
+    // empty one for it, 45 an error. No surface to copy was an error in both, and is none.
+    const img = await phonePage(win).capturePage().catch((e: Error) => {
+      if (/surface not available/.test(e.message)) throw e;
+      return null;
+    });
+    if (!img) return true;
     const { width, height } = img.getSize();
     if (width === 0 || height === 0) return true;
     const bmp = img.toBitmap(); // BGRA, length = width*height*4

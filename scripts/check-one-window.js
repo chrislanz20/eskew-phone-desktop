@@ -136,9 +136,9 @@ assert(puts.length >= 4 && puts.every((p) => /^[\w.]+(, (0|p\.host\.children\.fi
 // Both sites keep the locks today's app has.
 const main = fs.readFileSync(path.join(__dirname, "../src/main.ts"), "utf8");
 for (const s of [src, main]) assert(!/nodeIntegration: true|contextIsolation: false|sandbox: false|webSecurity: false|allowRunningInsecureContent/.test(s)); n++;
-// And no view takes the keyboard because it loads. Electron 40.6 and newer has its own name for that: focusOnNavigation.
-assert((src.match(/new WebContentsView\(/g) || []).length === 3 && (src.match(/\.\.\.LEAVES_THE_KEYBOARD/g) || []).length === 3 && (main.match(/\.\.\.LEAVES_THE_KEYBOARD/g) || []).length === 1, "the phone, Cases with its second windows, the covers and the bar: none takes the keyboard by loading"); n++;
-assert(/^33\./.test(require("electron/package.json").version), "Electron was updated: use focusOnNavigation: false in LEAVES_THE_KEYBOARD, and drop this line"); n++;
+// And no view takes the keyboard because it loads.
+assert((src.match(/new WebContentsView\(/g) || []).length === 3 && (src.match(/\.\.\.LEAVES_THE_KEYBOARD/g) || []).length === 3 && (main.match(/\.\.\.LEAVES_THE_KEYBOARD/g) || []).length === 1, "the phone, Cases, the covers and the bar: none takes the keyboard by loading"); n++;
+assert(/ LEAVES_THE_KEYBOARD: Electron\.WebPreferences = \{ focusOnNavigation: false \};/.test(src) && /webPreferences: \{ \.\.\.this\.casesPrefs\(\), focusOnNavigation: true \}/.test(src), "and a second Cases window, which has nothing else in it, does"); n++;
 
 // ONE GATE: every way to press something asks it, by a name in the table (commands.ts).
 // scripts/check-cover.js presses every name under every cover; this finds a way around it.
@@ -178,7 +178,8 @@ eq([S.split("forcefullyCrashRenderer(").length - 1, /bar\.on\("unresponsive", \(
 eq(/getOSProcessId\(\);\s+if \(!pid\) return;\s+for \(const x of this\.allPages\(\)\) if \(x\.wc\.getOSProcessId\(\) === pid\) x\.ended = true;\s+p\.wc\.forcefullyCrashRenderer\(\);/.test(S), true, "every page of that process is marked first, and only those");
 eq(/const ours = !!p\?\.ended;\s+if \(p\) p\.ended = false;[\s\S]{0,250}= !ours && Date\.now\(\) - last < 30000 \? again : open;\s+if \(!ours\) last = Date\.now\(\);/.test(S), true, "the mark counts once, always opens again, and starts no clock; a real crash keeps the 30 seconds");
 // Ended with a question of Electron's own open, a page never takes a click or a key again: there are none of those.
-eq([/disableDialogs: true/.test(S), (S.match(/webPreferences: this\.casesPrefs\(\)/g) || []).length, /own\.apply|window\.(alert|confirm)\b(?! = )/.test(read("cases-preload.ts"))], [true, 2, false], "a case page's alert and question are the app's own, in every Cases window");
+const everyCases = (S.match(/webPreferences: (this\.casesPrefs\(\)|\{ \.\.\.this\.casesPrefs\(\), focusOnNavigation: true \})/g) || []).length; // the main view and a second window
+eq([/disableDialogs: true/.test(S), everyCases, /own\.apply|window\.(alert|confirm)\b(?! = )/.test(read("cases-preload.ts"))], [true, 2, false], "a case page's alert and question are the app's own, in every Cases window");
 eq(/end\(r\.response === 0 && this\.may\("case-box"\)\)/.test(S) && /p\.question\?\.close\(\);[^\n]*\n[^\n]*\n\s+\};\s+p\.wc\.on\("render-process-gone", \(\) => \{\s+fresh\(\)/.test(S), true, "OK asks again when it is pressed, and a page that is gone leaves no question behind");
 eq([/up: \(menu\) => \(this\.caseMenu = menu\)/.test(S), /"notifications"/.test(S)], [true, false], "the window knows the menu of a case page, and Cases has no pop-ups to leave behind");
 eq(/one\?\.command\(name, about\)/.test(M), true, "the app menu ends in the gate");
@@ -255,7 +256,7 @@ eq(/private showPhone\(\): void \{\s+this\.deps\.bringToFront\(\);\s+this\.setPa
 eq(/if \(first && one\) offerInPanel\(first\.req\);/.test(M), true, "a phone link that started the app opens Phone, with or without a number");
 eq(M.split("offerInPanel(").length - 1, 2, "a Call goes through the gate: only the one that opened the app doesn't");
 
-eq([/disableBlinkFeatures: "ScriptedSpeechRecognition,ScriptedSpeechSynthesis,DocumentPictureInPictureAPI"/.test(S), /onHeadersReceived\(\{ urls: \[`\$\{CASES_ORIGIN\}\/\*`\], types: \["mainFrame"\] \}[\s\S]{0,300}"picture-in-picture=\(\)"/.test(S), S.split("webPreferences: this.casesPrefs()").length], [true, true, 3], "no case page listens for speech, speaks aloud, or puts a video in a window of its own");
+eq([/disableBlinkFeatures: "ScriptedSpeechRecognition,ScriptedSpeechSynthesis,DocumentPictureInPictureAPI"/.test(S), /onHeadersReceived\(\{ urls: \[`\$\{CASES_ORIGIN\}\/\*`\], types: \["mainFrame"\] \}[\s\S]{0,300}"picture-in-picture=\(\)"/.test(S), everyCases], [true, true, 2], "no case page listens for speech, speaks aloud, or puts a video in a window of its own");
 // A yes to Sign out counts only if it still stands when the phone page hears it.
 eq([/invoke\("eskew:before-sign-out"\)\.then\(\(yes\) => \(yes === true \? ipcRenderer\.sendSync\("eskew:sign-out-stands"\) : yes\)\)/.test(read("preload.ts")), /event\.returnValue = !one \|\| !fromPhone\(event\) \|\| one\.signOutStands\(\);/.test(M)], [true, true], "Go back takes the yes back");
 // The microphone at Sign out: a page that has it is ended. The app marks it, and the page takes the mark off when every track is stopped.
@@ -281,5 +282,12 @@ eq(/window\.addEventListener\(MIC_OVER, \(\) => ipcRenderer\.sendSync\("cases:mi
   const e = await devices.getUserMedia({}); no = new Error("denied"); await devices.getUserMedia({}).catch((x) => eq(x, no, "a refusal is the browser's own")); eq(over, 3, "refused while another records"); no = null;
   const asks = devices.getUserMedia({}); e.getTracks()[0].stop(); eq(over, 3, "stopped while the next one is on its way"); (await asks).getTracks()[0].stop(); eq(over, 4);
   const old = await new Promise((y, x) => nav.webkitGetUserMedia({}, y, x)); eq(over, 4, "the old way counts too"); old.getTracks()[0].stop(); eq(over, 5);
+  // The black-screen check, itself, on every answer a picture of the page can give (measured hidden on a Mac, Electron 33 and 45).
+  const js = fs.readFileSync(path.join(__dirname, "../dist/main.js"), "utf8"), from = js.indexOf("async function looksBlack(win) {");
+  const looksBlack = new Function("phonePage", js.slice(from, js.indexOf("\n}", from) + 2) + "; return looksBlack;")((w) => w);
+  const picture = (w, h, bgra) => ({ getSize: () => ({ width: w, height: h }), toBitmap: () => Buffer.alloc(w * h * 4, Buffer.from(bgra)) }), says = (f) => looksBlack({ capturePage: f });
+  eq(await says(async () => picture(800, 600, [32, 18, 11, 255])), true, "all dark"); eq(await says(async () => picture(800, 600, [255, 255, 255, 255])), false, "a white page");
+  eq(await says(async () => picture(0, 0, [0])), true, "an empty picture, as 33 gave when the copy failed"); eq(await says(async () => { throw new Error("UnknownVizError"); }), true, "and what 45 says then");
+  eq(await says(async () => { throw new Error("Current display surface not available for capture"); }), false, "nothing to take a picture of"); eq(await says(() => { throw new Error("Object has been destroyed"); }), false, "the page is gone");
   console.log(`check-one-window: ${n} checks passed`);
 })().catch((e) => { console.error(e); process.exit(1); });

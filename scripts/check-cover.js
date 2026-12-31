@@ -66,7 +66,7 @@ class Contents extends EventEmitter {
     super(); this.setMaxListeners(0);
     this.on("unresponsive", () => (this.told = true)); this.on("responsive", () => (this.told = false)); // Electron says both
     this.ipc = new EventEmitter(); this.url = ""; this.words = []; this.times = this.presses = 0; this.loading = false; this.pictures = false; this.hung = false; this.waiting = []; this.nav = 0; this.guard = false;
-    this.leaves = prefs.type === "browserView"; this.cover = /shell-preload/.test(prefs.preload || "") && !!prefs.sandbox; this.loads = 0;
+    this.leaves = prefs.focusOnNavigation === false; this.cover = /shell-preload/.test(prefs.preload || "") && !!prefs.sandbox; this.loads = 0;
     this.session = { setPreloads() {} }; this.zoomLevel = 0;
     this.list = []; this.at = -1; // where it has been, as Electron keeps it: an address that failed is in it too
     this.navigationHistory = { canGoBack: () => this.at > 0, canGoForward: () => this.at < this.list.length - 1, length: () => this.list.length, getActiveIndex: () => this.at, getEntryAtIndex: (i) => this.list[i], goBack: () => this.travels(-1), goForward: () => this.travels(1),
@@ -104,7 +104,7 @@ class Contents extends EventEmitter {
   getUserAgent() { return "test"; } setUserAgent() {} setWindowOpenHandler(f) { this.opens = f; } insertCSS() { return Promise.resolve(); }
   focus() { if (this.gone || focused === this) return; focused = this; this.emit("focus"); }
   /** The page that arrives gets the keyboard, seen or not, if its window is in front (measured on a Mac and on Windows,
-      Dec 31; Electron's ReadyToCommitNavigation). A view of the type "browserView" is left out. */
+      Dec 31; Electron's ReadyToCommitNavigation). A view with focusOnNavigation: false is left out. */
   takesKeys() {
     const w = focusedWindow; if (this.leaves || !day || this.gone || !w || w.gone || focused === this || !(w.webContents === this || w.contentView.children.some((v) => v.webContents === this))) return;
     const pageOf = (c) => (!c?.cover ? c : day.pages().find((p) => day.coverOf(p) === c)), had = focused, from = pageOf(had), to = pageOf(this), meant = day.shell?.lastFocused === "phone" ? day.phone : day.cases;

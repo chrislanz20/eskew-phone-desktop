@@ -68,7 +68,7 @@ Upload `out/Eskew Phone-1.0.0-arm64.dmg` to a private spot (Google Drive shared 
 
 ## What's already done
 
-- ✅ Electron 33 + electron-builder pipeline working.
+- ✅ Electron 45 + electron-builder pipeline working.
 - ✅ Tray icon, menu (Show/Hide/Reload/Quit), close-to-tray behavior.
 - ✅ Power-resume reload hook for Twilio Voice WebSocket recovery.
 - ✅ Microphone + notifications auto-granted for eskewphone.info.

@@ -94,11 +94,9 @@ type Held = Map<Page, { born: number; silent: boolean }>;
 type Notice = { said?: string; n: number; text: string | (() => string); yes?: string; no?: string; tone: "ask" | "info"; done: (yes: boolean | null) => void };
 
 /** A page that loads leaves the keyboard where the person has it. Without this Electron gives it to every page that
-    loads, even one nobody can see. This name is NOT in Electron's docs for our kind of view: it was read in the source
-    of 33.4.11, the version we ship, which leaves this type out (ReadyToCommitNavigation) and is the same view otherwise.
-    From 40.6 and 41 on use focusOnNavigation: false instead, which is in the docs. An update that breaks this turns the
-    tests with real keys red ("typing in ... while ...", test/one-window/run.js). */
-export const LEAVES_THE_KEYBOARD = { type: "browserView" } as Electron.WebPreferences;
+    loads, even one nobody can see. An update that breaks this turns the tests with real keys red ("typing in ...
+    while ...", test/one-window/run.js). */
+export const LEAVES_THE_KEYBOARD: Electron.WebPreferences = { focusOnNavigation: false };
 
 /** A page somebody can type on: the phone, Cases, or a second Cases window. */
 interface Page {
@@ -1098,7 +1096,8 @@ export class OneShell {
             autoHideMenuBar: true,
             backgroundColor: PAPER,
             show: false, // it is made a moment later: did-create-window shows it
-            webPreferences: this.casesPrefs(),
+            // Alone in its window: a page that loads there gets the keyboard, or a new window could open without it.
+            webPreferences: { ...this.casesPrefs(), focusOnNavigation: true },
           },
         };
       }
