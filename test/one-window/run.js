@@ -2128,7 +2128,7 @@ tests["a second window is asked, whatever its address is"] = async function () {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-any-")); await a.main(`E.app.setPath("downloads", ${JSON.stringify(dir)})`);
   const opens = async (js) => { await a.in("cases", js); const came = await until(async () => (await count()) === 2, 4000); await sleep(800); return came; };
   const gone = (ms) => until(async () => (await count()) === 1, ms), bar = async () => (await a.bar()).words || "";
-  const asks = () => until(async () => /second Cases window|unsaved|not saved/i.test(await bar()), 6000);
+  const asks = () => until(async () => /second Cases window has something|isn.t saved/.test(await bar()), 6000);
   for (const what of ["a page from a blob: address", "a PDF from a blob: address"]) {
     const came = await opens(OPENS[what]); if (came) await a.shot(`70-${what.slice(2, 5).trim()}-blob`, last).catch(() => {});
     ok(`${what}: the app opens no window that it would then keep empty`, !came, came ? `a window came, and its page is ${JSON.stringify(await a.main(`${last}.webContents.mainFrame.url`))}` : ""); if (came) await a.main(`${last}.destroy()`); await gone(3000);
