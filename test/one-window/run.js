@@ -2110,6 +2110,58 @@ tests["signed out, nobody is listening"] = async function () {
   await a.stop(); for (const o of others) if (!o.gone) await o.main("main_().showInactive()");
 };
 
+// Review 28: what a filled-in PDF, or a page written by a script, does when its window goes.
+const OPENS = {
+  "a PDF": `window.open("/form.pdf", "_blank"); 1`,
+  "a PDF from a blob: address": `fetch("/form.pdf").then((r) => r.blob()).then((b) => { window.open(URL.createObjectURL(b), "_blank"); return 1; })`,
+  "a PDF in a frame": `window.open("/framed", "_blank"); 1`,
+  "a page from a blob: address": `window.open(URL.createObjectURL(new Blob(["<!doctype html><title>Cases</title><textarea style='position:fixed;inset:0;width:100%;height:100%'></textarea>"], { type: "text/html" })), "_blank"); 1`,
+  "a page another page writes": `{ const w = window.open("/never", "_blank"); w.document.write("<title>Cases</title><textarea style='position:fixed;inset:0;width:100%;height:100%'></textarea>"); w.document.close(); } 1`,
+};
+const winClick = (x, y) => cp.spawnSync("powershell", ["-NoProfile", "-Command", `Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(int f, int x, int y, int d, int e);' -Name M -Namespace W; [W.M]::SetProcessDPIAware(); [W.M]::SetCursorPos(${Math.round(x)}, ${Math.round(y)}); [W.M]::mouse_event(2,0,0,0,0); [W.M]::mouse_event(4,0,0,0,0)`]);
+const shotOfScreen = async (name) => void cp.spawnSync("powershell", ["-NoProfile", "-Command", `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.X,$b.Y,0,0,$i.Size); $i.Save('${path.join(OUT, name + ".png")}')`]);
+const winKeys = (text) => cp.spawnSync("powershell", ["-NoProfile", "-Command", `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${text}')`]);
+tests["what a filled PDF does when it closes: measured"] = async function () {
+  if (!WIN) return info("Windows only: it opens windows");
+  const others = apps.filter((x) => !x.gone); for (const o of others) await o.main("main_().hide()");
+  const a = await behindCases("pdf-measured"); await a.in("cases", "note.value = ''; 1");
+  const last = "E.BrowserWindow.getAllWindows().sort((a, b) => b.id - a.id)[0]", count = () => a.main("E.BrowserWindow.getAllWindows().length");
+  const fill = async (win) => { await a.main(`(() => { const w = ${win}; w.setAlwaysOnTop(true); w.show(); w.focus(); return 1; })()`); await sleep(600); const p = await a.main(`(() => { const b = ${win}.getContentBounds(); return E.screen.dipToScreenPoint({ x: b.x + Math.round(b.width / 2), y: b.y + Math.round(b.height * 0.6) }); })()`); winClick(p.x, p.y); await sleep(500); winKeys("filled in"); await sleep(1200); };
+  const asks = (win) => a.main(`(() => { const w = ${win}.webContents; const { unsaved } = req("./page-watch.js"); return unsaved(w).then((t) => [w.mainFrame.url.slice(0, 44), t === "" ? "nothing unsaved" : t === "?" ? "no answer" : "unsaved"].join(" = ")); })()`);
+  let n = 60;
+  for (const [what, js] of Object.entries(OPENS)) for (const filled of [false, true]) {
+    // Plain Electron: a window of nobody, with no script of ours in it.
+    await a.main(`(async () => { const w = globalThis.bare = new E.BrowserWindow({ width: 900, height: 700, webPreferences: { partition: "bare", sandbox: true, contextIsolation: true, plugins: true } }); globalThis.kid = null; w.webContents.setWindowOpenHandler(() => ({ action: "allow", overrideBrowserWindowOptions: { width: 900, height: 700, webPreferences: { partition: "bare", sandbox: true, contextIsolation: true, plugins: true } } })); w.webContents.on("did-create-window", (k) => { globalThis.kid = k; globalThis.held = 0; k.webContents.on("will-prevent-unload", () => held++); }); await w.loadURL("https://eskew-os.vercel.app/"); await w.webContents.executeJavaScript(${JSON.stringify(js)}, true); return 1; })()`);
+    await until(() => a.main("!!kid")); await sleep(3000); if (filled) await fill("kid"); await shotOfScreen(`${n++}-plain-electron-${filled ? "filled" : "empty"}`);
+    await a.main("kid.close()"); await sleep(1500); const plain = await a.main(`[kid.isDestroyed() ? "closed" : "stayed open", held ? "will-prevent-unload" : "no event"].join(", ")`); await a.main("(() => { if (!kid.isDestroyed()) kid.destroy(); bare.destroy(); return 1; })()"); await sleep(400);
+    // The app itself.
+    const had = await count(); await a.in("cases", js); await until(async () => (await count()) > had); await sleep(3000); if (filled) await fill(last); const answer = await asks(last); await shotOfScreen(`${n++}-app-${filled ? "filled" : "empty"}`);
+    await a.main(`${last}.close()`); await sleep(2500); const bar = (await a.bar()).words || "no question", open = (await count()) > had;
+    info(`${what}, ${filled ? "FILLED IN" : "not touched"} | plain Electron: ${plain} | the app's own look: ${answer} | its X in the app: ${open ? "stayed open" : "closed"}, ${bar}`);
+    if (/unsaved|saved|answering/i.test(bar)) await a.click("bar", "#yes").catch(() => {}); await sleep(500); if ((await count()) > had) await a.main(`${last}.destroy()`); await sleep(500);
+  }
+  await a.stop();
+  // Chrome itself.
+  const exe = ["C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe"].find((f) => fs.existsSync(f)); if (!exe) { info("no Chrome on this machine"); }
+  else {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-chrome-")), chrome = cp.spawn(exe, [`--user-data-dir=${dir}`, "--remote-debugging-port=9333", "--no-first-run", "--no-default-browser-check", "--disable-popup-blocking", "--window-position=100,60", "--window-size=1000,800", ...a.args().filter((x) => !x.startsWith("--user-data-dir")), "https://eskew-os.vercel.app/"], { stdio: "ignore" });
+    try {
+      const list = () => fetch("http://127.0.0.1:9333/json/list").then((r) => r.json()).then((l) => l.filter((t) => t.type === "page")), base = await until(async () => (await list()).find((t) => t.url.startsWith("https://eskew-os")), 20000);
+      const attach = async (t) => { const ws = new WebSocket(t.webSocketDebuggerUrl), waits = new Map(), said = []; let id = 0; await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; }); ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id) waits.get(d.id)?.(d.result ?? d.error); else said.push(d); }; return { said, ws, send: (method, params = {}) => new Promise((r) => { waits.set(++id, r); ws.send(JSON.stringify({ id, method, params })); setTimeout(r, 5000, "no answer"); }) }; };
+      const main = await attach(base);
+      for (const [what, js] of Object.entries(OPENS)) for (const filled of [false, true]) {
+        const before = (await list()).map((t) => t.id); await main.send("Runtime.evaluate", { expression: js, awaitPromise: true, userGesture: true }); const t = await until(async () => (await list()).find((x) => !before.includes(x.id)), 8000); if (!t) { info(`Chrome, ${what}: no window`); continue; } await sleep(3000);
+        const tab = await attach(t); await tab.send("Page.enable"); await tab.send("Page.bringToFront"); if (filled) { winClick(600, 560); await sleep(500); winKeys("filled in"); await sleep(1200); } await shotOfScreen(`${n++}-chrome-${filled ? "filled" : "empty"}`);
+        void tab.send("Page.close"); await sleep(2000); const box = tab.said.find((d) => d.method === "Page.javascriptDialogOpening"), there = (await list()).some((x) => x.id === t.id); if (box) await shotOfScreen(`${n++}-chrome-asks`);
+        info(`Chrome, ${what}, ${filled ? "FILLED IN" : "not touched"}: ${there ? "stayed open" : "closed"}, ${box ? "asks (" + box.params.type + ")" : "no question"}`);
+        if (box) await tab.send("Page.handleJavaScriptDialog", { accept: true }); tab.ws.close(); await sleep(700);
+      }
+      main.ws.close();
+    } finally { chrome.kill(); cp.spawnSync("taskkill", ["/pid", String(chrome.pid), "/T", "/F"]); }
+  }
+  for (const o of others) if (!o.gone) await o.main("main_().showInactive()");
+};
+
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(130));
 process.on("exit", () => apps.forEach((a) => a.gone || a.proc?.kill("SIGKILL"))); // never leave an app running
 (async () => {

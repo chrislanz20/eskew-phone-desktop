@@ -93,6 +93,14 @@ note.oninput = () => fetch("/typed?" + encodeURIComponent(note.value));
 addEventListener("beforeunload", (e) => { if (note.value) { e.preventDefault(); e.returnValue = ""; } });
 </script></html>`;
 
+/** A PDF of one page that is all one box to write in: a click anywhere on it lands in the box. */
+const FORM = () => {
+  const parts = ["<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[4 0 R]/NeedAppearances true/DA(/Helv 24 Tf 0 g)/DR<</Font<</Helv 5 0 R>>>>>>>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+    "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Annots[4 0 R]/Resources<</Font<</Helv 5 0 R>>>>>>", "<</Type/Annot/Subtype/Widget/FT/Tx/Ff 4096/T(answer)/F 4/Rect[10 10 602 782]/P 3 0 R/DA(/Helv 24 Tf 0 g)/MK<</BC[0 0 0]>>>>", "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"];
+  let body = "%PDF-1.7\n"; const at = parts.map((x, i) => { const n = body.length; body += `${i + 1} 0 obj\n${x}\nendobj\n`; return n; }), xref = body.length;
+  return Buffer.from(`${body}xref\n0 6\n0000000000 65535 f \n${at.map((n) => String(n).padStart(10, "0") + " 00000 n \n").join("")}trailer\n<</Size 6/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF\n`, "latin1");
+};
+
 /** `state` steers the sites while a test runs. */
 exports.start = async (cert, state) => {
   const listen = (handler) => new Promise((r) => { const s = https.createServer(cert, handler); s.listen(0, "127.0.0.1", () => r(s)); });
@@ -117,7 +125,9 @@ exports.start = async (cert, state) => {
       res.writeHead(200, { "content-type": "text/csv", "content-disposition": 'attachment; filename="anas-slow-file.csv"', "content-length": "19" });
       res.write("made,up\n1,"); res.on("error", () => {}); state.slowFiles.push(() => res.end("2\n3,4\n5,6")); return;
     }
-    if (req.url === "/never.png") return; // a picture that never comes
+    if (req.url.startsWith("/form.pdf")) { res.writeHead(200, { "content-type": "application/pdf", "cache-control": "no-store" }); return res.end(FORM()); }
+    if (req.url === "/framed") return html(res, "<!doctype html><title>Cases</title><body style='margin:0'><iframe src=/form.pdf style='position:fixed;inset:0;width:100%;height:100%;border:0'></iframe>");
+    if (req.url === "/never.png" || req.url === "/never") return; // a picture that never comes
     if (req.url === "/favicon.ico") return res.writeHead(404).end();
     state.casesLoads.push(req.url);
     // The first visit without one gets a new case login: a number, so a test can tell them apart.
