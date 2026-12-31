@@ -26,11 +26,12 @@
 //   W  the bar says what is true: ringing, on a call, offline, loading, "isn't saved", "not responding", each for
 //      exactly as long as it is so, whatever becomes of the page it is about
 //   Y  a page or a cover that starts loading never keeps the keyboard it took from where the person is typing
-//   N  a no leaves the keyboard in the window and on the page where they had it when they were asked
+//   N  a no leaves the keyboard in the window and on the page where they had it when they were asked, while that page is on the screen (V)
+//   V  the page with the keyboard is on the screen: by where the pages lie, whatever the app thinks, and at every tick
 //   T  "Cases didn't load" is never a dead end: Cases, that page or a load with an end to it is always there, Try
 //      again always tries and never stops a try, its words are true, Back goes somewhere, and once the internet is
 //      back so is Cases
-// A hundred and thirty days are written out: the orders the reviews found, and what a sweep for more like them did. Then every
+// A hundred and forty days are written out: the orders the reviews found, and what a sweep for more like them did. Then every
 // command in src/commands.ts is pressed under every cover there is.
 "use strict";
 const path = require("path"), Module = require("module"), { EventEmitter } = require("events");
@@ -47,13 +48,13 @@ global.clearTimeout = global.clearInterval = (id) => void T.list.delete(id);
 global.setInterval = (f, ms) => { const id = { n: ++T.n }; const go = () => { T.list.set(id, { at: T.now + ms, n: ++T.n, f: () => { go(); f(); } }); }; go(); return id; };
 const quiet = async () => { for (let i = 0; i < 3; i++) await new Promise((r) => soon(r)); };
 async function pass(ms) {
-  await quiet(); day?.wasNo();
+  await quiet(); day?.wasNo(); day?.keysSeen();
   const end = T.now + ms;
   for (;;) {
     let next = null;
     for (const [id, t] of T.list) if (t.at <= end && (!next || t.at < next[1].at || (t.at === next[1].at && t.n < next[1].n))) next = [id, t];
     if (!next) break;
-    T.now = Math.max(T.now, next[1].at); T.list.delete(next[0]); next[1].f(); await quiet();
+    T.now = Math.max(T.now, next[1].at); T.list.delete(next[0]); next[1].f(); await quiet(); day?.keysSeen();
   }
   T.now = end; await quiet();
 }
@@ -191,9 +192,9 @@ class Window extends EventEmitter {
   static getFocusedWindow() { return focusedWindow; } static fromWebContents() { return null; }
   isDestroyed() { return !!this.gone; } isMinimized() { return false; } isVisible() { return this.up; } isFocused() { return focusedWindow === this; } isFullScreen() { return false; }
   isEnabled() { return !this.boxed && (day.box_?.on !== this || !!day.box_.second); } getContentBounds() { return { x: 0, y: 0, width: 1400, height: 900 }; } removeMenu() {} // boxed: a file picker or the print box locks it
-  getContentSize() { return [1400, 900]; } setTitleBarOverlay() {} hide() { this.up = false; if (focusedWindow === this) { focusedWindow = day.win; focused = null; } } showInactive() { this.up = true; } show() { this.up = true; focusedWindow = this; } focus() { this.show(); if (this !== day.win) this.webContents.focus(); this.emit("focus"); } close() { let no = false; this.emit("close", { preventDefault: () => (no = true) }); if (!no) this.destroy(); }
+  getContentSize() { return [1400, 900]; } setTitleBarOverlay() {} hide() { this.up = false; if (focusedWindow === this) { focused = null; this.toMain(); } } toMain() { focusedWindow = day.win; day.win.emit("focus"); } showInactive() { this.up = true; } show() { this.up = true; focusedWindow = this; } focus() { this.show(); if (this !== day.win) this.webContents.focus(); this.emit("focus"); } close() { let no = false; this.emit("close", { preventDefault: () => (no = true) }); if (!no) this.destroy(); }
   loadFile() { return Promise.resolve(); }
-  destroy() { if (this.gone) return; this.gone = true; this.webContents.close(); if (focusedWindow === this) focusedWindow = day.win; this.emit("closed"); }
+  destroy() { if (this.gone) return; this.gone = true; this.webContents.close(); if (focusedWindow === this) this.toMain(); this.emit("closed"); }
 }
 const nothing = { setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {}, setPreloads() {}, webRequest: { onBeforeRequest() {}, onHeadersReceived() {} }, on() {} };
 const electron = {
@@ -224,7 +225,7 @@ class Day {
       used: () => { if (this.approved && !this.goingDown) { this.approved = false; this.leaving = null; } },
       askInBox: (text) => new Promise((r) => { this.box = r; this.asks(text, "box"); }),
     });
-    const press = this.shell.press.bind(this.shell); this.shell.press = (id, n) => { focusedWindow = this.win; if (id !== "no") this.before = null; press(id, n); }; // the bar is in the main window: a click there brings it to the front
+    const press = this.shell.press.bind(this.shell); this.shell.press = (id, n) => { this.front(this.win); if (id !== "no") this.before = null; press(id, n); }; // the bar is in the main window: a click there brings it to the front
     this.phone = this.shell.phone.webContents; this.phone.url = PHONE + "/calls"; this.phone.nav = 1;
     this.phone.guard = this.r() < 0.6;
     this.phone.on("will-prevent-unload", (e) => this.shell.phoneMayGo && e.preventDefault()); // main.ts; else today's box about the call, and they stay
@@ -260,8 +261,8 @@ class Day {
   // ---- what a page leaves on the screen
   /** The right mouse button: the menu comes up once the page has said what is under it. */
   rightClick(p, params = {}) {
-    if (this.away(p) || this.covered(p) || p.gone || p.crashed || !p.holds || this.windowOf(p).isEnabled() === false || T.now - (this.clickedAt ?? 0) < 200) return;
-    this.before = null; focusedWindow = this.windowOf(p); p.focus(); p.emit("input-event", {}, { type: "mouseDown" }); this.clickedOn = p; this.clickedAt = T.now; seen.menus++;
+    if (this.away(p) || this.covered(p) || p.gone || p.crashed || !p.holds || this.windowOf(p).isEnabled() === false || T.now - (this.clickedAt ?? 0) < 200) return; this.finds_(p);
+    this.before = null; this.front(this.windowOf(p)); p.focus(); p.emit("input-event", {}, { type: "mouseDown" }); this.clickedOn = p; this.clickedAt = T.now; seen.menus++;
     p.emit("context-menu", {}, { editFlags: { canCut: true, canCopy: true, canPaste: true, canSelectAll: true }, selectionText: "", isEditable: false, misspelledWord: "", dictionarySuggestions: [], linkURL: "", x: 1, y: 1, ...params });
   }
   /** One item of it, as Electron presses it. Closed by the app, a press may still be on its way: signed out, that does nothing. */
@@ -319,14 +320,16 @@ class Day {
   covered(p) {
     const w = this.windowOf(p), all = w.contentView.children, own = all.findIndex((v) => v.webContents === p);
     const b = own < 0 ? { x: 0, y: 0, width: 1400, height: 900 } : all[own].b;
-    return all.some((v, i) => i > own && v.on_ && v.webContents.cover && v.b.x <= b.x && v.b.y <= b.y && v.b.x + v.b.width >= b.x + b.width && v.b.y + v.b.height >= b.y + b.height);
+    return this.coversOn(all, own).some((v) => v.b.x <= b.x && v.b.y <= b.y && v.b.x + v.b.width >= b.x + b.width && v.b.y + v.b.height >= b.y + b.height);
   }
-  coverOf(p) { const all = this.windowOf(p).contentView.children, own = all.findIndex((v) => v.webContents === p); return all.find((v, i) => i > own && v.on_ && v.webContents.cover && (this.windowOf(p) !== this.win || v.b.x === (p === this.phone ? this.shell.phone : this.casesView).b.x))?.webContents; }
+  /** The covers right above that page and under the next one: with the phone full size, a cover of its own lies over Cases too, and isn't Cases' own. */
+  coversOn(all, own) { const next = all.findIndex((v, i) => i > own && !v.webContents.cover); return all.slice(own + 1, next < 0 ? undefined : next).filter((v) => v.on_ && v.webContents.cover); }
+  coverOf(p) { const all = this.windowOf(p).contentView.children; return this.coversOn(all, all.findIndex((v) => v.webContents === p))[0]?.webContents; }
 
   /** Click on it, then type a word: what gets there, gets there. */
   type(p) {
-    if (this.away(p)) return;
-    const w = this.windowOf(p); focusedWindow = w; this.before = null; if (!this.covered(p) && !this.away(p) && !p.gone && !p.crashed) p.emit("input-event", {}, { type: "mouseDown" });
+    if (this.away(p)) return; this.finds_(p);
+    this.front(this.windowOf(p)); this.before = null; if (!this.covered(p) && !this.away(p) && !p.gone && !p.crashed) p.emit("input-event", {}, { type: "mouseDown" });
     if (!this.covered(p)) focused === p ? p.emit("focus") : p.focus(); // a click on a cover never reaches it
     this.key(p);
   }
@@ -341,8 +344,8 @@ class Day {
   }
   /** A switch pressed with the mouse: nothing is typed, only the page itself knows. */
   flip(p) {
-    if (this.away(p) || !p.guard || this.covered(p) || p.gone || p.crashed || p.hung || !p.holds) return;
-    this.before = null; focusedWindow = this.windowOf(p); p.focus(); p.emit("input-event", {}, { type: "mouseDown" });
+    if (this.away(p) || !p.guard || this.covered(p) || p.gone || p.crashed || p.hung || !p.holds) return; this.finds_(p);
+    this.before = null; this.front(this.windowOf(p)); p.focus(); p.emit("input-event", {}, { type: "mouseDown" });
     seen.switched++; p.presses++; p.words.push({ id: `switch ${++this.word}`, press: true, shown: new Set() });
   }
   name(p) { return p === this.phone ? "the phone" : p === this.cases ? "Cases" : "the second window"; }
@@ -351,11 +354,25 @@ class Day {
   // ---- what the person sees and presses
   /** The window they are in and the page there with the keyboard (its cover counts as the page). */
   keys() { const f = focused, p = !f?.cover ? f : this.pages().find((x) => this.coverOf(x) === f); return { w: focusedWindow, as: `${this.shell.casesShown} ${!!this.shell.lifted}`, p: this.pages().includes(p) && !this.away(p) && this.windowOf(p) === focusedWindow && (p !== this.phone || this.shell.isPhoneOnScreen()) ? p : null }; }
+  /** Is any of it on the screen? Cases lies under the phone panel, and a closed panel lies beside the window. */
+  shows(p) {
+    const w = this.windowOf(p), all = w.contentView.children, i = all.findIndex((v) => v.webContents === p), a = all[i]?.b; if (i < 0) return w.up;
+    return w.up && all[i].on_ && a.width > 0 && a.x < w.getContentSize()[0] && !all.slice(i + 1).some((v) => v.on_ && this.pages().includes(v.webContents) && v.b.x <= a.x && v.b.x + v.b.width >= a.x + a.width);
+  }
+  /** Rule V. (In a window that isn't in front nobody types: it is asked again as it comes to the front.) */
+  keysSeen() {
+    if (this.over || this.failed) return; const f = focused, p = !f?.cover ? f : this.pages().find((x) => this.coverOf(x) === f);
+    if (this.pages().includes(p) && !p.gone && focusedWindow === this.windowOf(p) && !this.shows(p)) this.failed = new Broken("V", `the keyboard is on ${this.name(p)}, and that is not on the screen (panel ${this.shell.panel}, after ${this.trail.at(-1)})`);
+  }
+  /** A click brings its window to the front, and the window says so. */
+  front(w) { if (focusedWindow === w) return; focusedWindow = w; w.emit("focus"); }
+  /** Nobody clicks what they don't see: they open or narrow the phone first. */
+  finds_(p) { if (!this.away(p) && !this.shows(p)) this.shell.setPanel("open"); }
   /** Rule N. Nothing they did themselves came in between. */
   wasNo() {
     const b = this.due, now = this.keys(); this.due = null; if (!b || this.over || b.w.gone || !b.w.up) return; seen.noes++; if (b.w !== this.win) seen.noesInASecond++;
     if (now.w !== b.w) throw new Broken("N", `they said no, and the keyboard is in ${now.w === this.win ? "the main window" : "the second window"}, not where they were`);
-    if (b.as === now.as && b.p && !b.p.gone && !b.p.crashed && this.pages().includes(b.p) && !this.away(b.p) && now.p !== b.p) throw new Broken("N", `they said no, and the keyboard is ${now.p ? "on " + this.name(now.p) : "nowhere"}, not on ${this.name(b.p)}`);
+    if (b.as === now.as && b.p && !b.p.gone && !b.p.crashed && this.pages().includes(b.p) && !this.away(b.p) && this.shows(b.p) && now.p !== b.p) throw new Broken("N", `they said no, and the keyboard is ${now.p ? "on " + this.name(now.p) : "nowhere"}, not on ${this.name(b.p)}`);
   }
   saysStopped() { if (!this.doubled) this.failed = new Broken("E", "Cases stopped working, it says, and nothing crashed twice"); }
   sees(state) {
@@ -466,7 +483,7 @@ class Day {
       openLate: () => { const from = this.one(this.pages().filter((p) => p !== this.phone && !p.crashed && p.url.startsWith("https:"))), how = from && this.asksForWindow(from); if (how) setTimeout(() => this.over || from.gone || from.crashed || this.windowComes(from, how), this.one([5, 300, 3000])); }, // frozen meanwhile, it still comes: it was allowed before
       tryAgain: () => this.tryAgain(), barBack: () => this.steps_(-1), barForward: () => this.steps_(1), keyBack: () => this.steps_(-1, true), keyForward: () => this.steps_(1, true),
       goesOffline: () => { this.offline = true; }, isBack: () => { this.offline = false; },
-      reload: () => { focusedWindow = this.win; this.pressedUnder("the bar's Reload", () => this.shell.press("reload")); },
+      reload: () => { this.front(this.win); this.pressedUnder("the bar's Reload", () => this.shell.press("reload")); },
       trayReload: () => this.pressedUnder("the tray's Reload", () => this.trayReload()),
       callsToFile: () => this.pressedUnder("Calls to file", () => this.shell.press("calls-to-file")),
       reloadHere: () => { const fresh = this.r() < 0.5; this.pressedUnder("Reload", () => this.cmd(fresh ? "force-reload" : "reload", null, () => this.shell.reloadActive(fresh))); },
@@ -488,7 +505,7 @@ class Day {
       opensBox: () => this.opensBox(typed, this.one(["question", "print", "viewer", "picker"]), this.one([0, 0, 5, 40])), boxPress: () => this.boxPress(), records: () => typed.records(), stopsRecording: () => typed.stopsRecording(), shutsSmall: () => this.shell.lifted?.close(),
       ring: () => this.rings(false), answer: () => this.rings(true), hangUp: () => { const was = this.call; this.call = null; this.untold = false; this.shell.callChanged ? this.shell.callChanged() : was && this.shell.onCallActive(false); },
       yes: () => this.press(true), no: () => this.press(false),
-      back: () => this.goBack(typed), panel: () => this.shell.press("phone"), barCrash: () => this.shell.ready(),
+      back: () => this.goBack(typed), panel: () => this.shell.press("phone"), wide: () => this.shell.press(this.shell.isWide() ? "narrow" : "wide"), barCrash: () => this.shell.ready(),
     };
   }
   /** What held a page up is gone: it does what waited, and Electron says that it answers again. */
@@ -543,13 +560,13 @@ class Day {
   /** Back and Forward in the bar, when the bar shows them; from the keyboard, always. */
   steps_(by, key) {
     const c = this.cases, name = by < 0 ? "back" : "forward"; if (!c || c.gone || c.crashed || c.hung || !this.shell.casesShown || (!key && !this.bar?.[by < 0 ? "canBack" : "canForward"])) return;
-    const from = c.getURL(), was = c.trip, message = this.finds() === "message"; if (key) { focusedWindow = this.win; if (this.covered(c)) return; c.focus(); this.shell.travel(by); } else this.shell.press(name);
+    const from = c.getURL(), was = c.trip, message = this.finds() === "message"; if (key) { this.front(this.win); if (this.covered(c)) return; this.finds_(c); c.focus(); this.shell.travel(by); } else this.shell.press(name);
     if (message && c.trip !== was) throw new Broken("T", `${name} on "Cases didn't load", which the bar says can't be`);
     if (c.trip && c.trip !== was && c.trip.url === from) throw new Broken("T", `${name} is pressed, and it is the same page again`);
   }
   check() {
     if (this.failed) throw this.failed;
-    this.wasNo(); this.honest(); this.neverStuck();
+    this.wasNo(); this.keysSeen(); if (this.failed) throw this.failed; this.honest(); this.neverStuck();
     for (const p of this.shell.allPages?.() || []) if (p.why?.size && !this.away(p.wc) && !p.wc.gone && !this.covered(p.wc)) throw new Broken("B", `the cover on ${this.name(p.wc)} lies under it: nobody can see it or press it, and a click reaches the page`);
     // A box that locks the window never keeps anybody from Answer and End, and the phone comes home after it.
     const view = this.shell.phone, homes = Window.all.filter((w) => !w.gone && w.contentView.children.includes(view)), away = homes[0] !== this.win, should = !!this.call && !this.win.isEnabled();
@@ -810,6 +827,13 @@ const WRITTEN = {
     d.r = () => 0.5; await d.open(); d.children.splice(0).forEach((w) => w.destroy()); d.online = true; d.shell.setPanel(where === "phone" ? "open" : "closed"); const p = d[where]; await pass(300); focusedWindow = d.win; d.type(p); if (!p.isFocused()) throw new Broken("Y", "they never had it: this proves nothing");
     if (what.startsWith("Quit")) p.guard = true; go(d); await pass(1500); if (d.failed) throw d.failed; if (!p.isFocused()) throw new Broken("Y", "somebody else has it"); d.check(); d.over = true; }])),
   "Open case on the phone, a note in Cases, Keep it: all is as it was": async (d) => { for (const panel of ["open", "wide"]) { d.r = () => 0.5; if (panel === "open") await d.open(); d.children.splice(0).forEach((w) => w.destroy()); d.type(d.cases); d.shell.setPanel(panel); focusedWindow = d.win; d.phone.focus(); const was = d.cases.url; void d.shell.openCase(`${CASES}/case-${panel}`); await pass(1000); if (!d.asking()) throw new Broken("N", "nothing was asked: this proves nothing"); d.press(false); await pass(1000); if (!d.phone.isFocused() || d.shell.panel !== panel || d.cases.url !== was) throw new Broken("N", `they kept it: the phone was ${panel} and is ${d.shell.panel}, it ${d.phone.isFocused() ? "has" : "lost"} the keyboard`); } d.over = true; },
+  ...Object.fromEntries(["Keep it", "the question goes by itself"].map((how) => [`Open case on the phone, wide, a click in the case note during the question, ${how}: the keyboard is on the phone`, async (d) => {
+    d.r = () => 0.5; await d.open(); d.children.splice(0).forEach((w) => w.destroy()); d.type(d.cases); d.shell.setPanel("wide", { focus: true }); focusedWindow = d.win; void d.shell.openCase(`${CASES}/case-9`); await pass(1000);
+    if (!d.asking() || d.shell.panel !== "open") throw new Broken("V", "nothing was asked: this proves nothing"); d.type(d.cases); if (how === "Keep it") d.press(false); else d.shell.stop(); await pass(1000);
+    if (d.shell.panel !== "wide" || !d.phone.isFocused()) throw new Broken("V", `the phone is ${d.shell.panel} and ${d.phone.isFocused() ? "has" : "hasn't"} the keyboard`); d.over = true; }])),
+  "Open case on the phone, a yes, and the phone made full size while they decide: the keyboard is on the phone": async (d) => {
+    d.r = () => 0.5; await d.open(); d.children.splice(0).forEach((w) => w.destroy()); d.type(d.cases); d.shell.setPanel("open", { focus: true }); focusedWindow = d.win; void d.shell.openCase(`${CASES}/case-9`); await pass(1000);
+    if (!d.asking()) throw new Broken("V", "nothing was asked: this proves nothing"); d.shell.press("wide"); d.press(true); await pass(9000); if (d.cases.url !== `${CASES}/case-9`) throw new Broken("V", "the case never came: this proves nothing"); if (d.shell.panel !== "wide" || !d.phone.isFocused()) throw new Broken("V", "the keyboard is in a case nobody sees"); d.over = true; },
   "typing in the second window, Quit asks in the main one, Keep it open: they are back in it": async (d) => { d.r = () => 0.5; await d.open(); if (!d.children.length) d.second(); const w = d.children[0]; d.type(w.webContents); d.end("Close anyway"); await pass(1000); if (!d.asking() || focusedWindow !== d.win) throw new Broken("N", "it never asked: this proves nothing"); d.press(false); await pass(1000); if (focusedWindow !== w || !w.webContents.isFocused()) throw new Broken("N", "the keyboard stays in the main window"); d.over = true; },
   "Open case on the phone: the case has the keyboard, while it loads and after": async (d) => { d.r = () => 0.5; await d.open(); d.children.splice(0).forEach((w) => w.destroy()); d.online = true; d.shell.setPanel("open"); focusedWindow = d.win; d.phone.focus(); void d.shell.openCase(CASES + "/case-9"); await pass(1000); if (!d.coverOf(d.cases)?.isFocused()) throw new Broken("Y", "it loads, and the keyboard isn't on its cover"); await pass(8000); if (d.cases.url !== CASES + "/case-9" || !d.cases.isFocused()) throw new Broken("Y", "the case they opened never got it"); d.check(); d.over = true; },
 };
@@ -907,7 +931,7 @@ async function table(run) {
   for (let s = FIRST; s < FIRST + DAYS; s++) await run(`seed ${s}`, s, (d) => d.live());
   const n = Object.values(broke).reduce((a, b) => a + b.length, 0) + (NO_TABLE ? 1 : 0);
   for (const [rule, list] of Object.entries(broke).sort()) console.log(`BROKEN ${rule}, ${list.length} days. First: ${list[0]}`);
-  if (process.env.ALL) for (const l of Object.values(broke).flat()) console.log("- " + l.split("\n")[0]);
+  if (process.env.ALL) for (const l of Object.values(broke).flat()) console.log("- " + l.replace("\n", process.env.ALL === "2" ? " <<" : "\n").split("\n")[0]);
   console.log(`check-cover: ${Object.keys(WRITTEN).length} written days and ${DAYS} days of ${STEPS} steps, ${n} broken. ${JSON.stringify(seen)}`);
   finished = true;
   process.exit(n ? 1 : 0);

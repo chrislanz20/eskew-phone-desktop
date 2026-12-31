@@ -229,6 +229,7 @@ export class OneShell {
     win.on("resize", () => this.place());
     win.on("restore", () => this.place());
     win.on("focus", () => this.focusLast());
+    win.on("focus", () => setImmediate(() => this.keysOnScreen())); // and after the event: in it, Windows may ignore the first
     this.mouseButtons(win);
     this.place();
   }
@@ -340,6 +341,7 @@ export class OneShell {
     const at = layout(w, h, this.panelNow());
     this.cases?.setBounds(at.cases);
     this.phone.setBounds(this.lifted ? this.fill(this.lifted) : at.phone);
+    this.keysOnScreen();
     this.push();
   }
 
@@ -423,10 +425,7 @@ export class OneShell {
       this.lastFocused = "phone";
       this.phone.webContents.focus();
     }
-    if (next === "closed" && this.lastFocused === "phone") {
-      this.lastFocused = "cases";
-      this.focusLast();
-    }
+    this.keysOnScreen();
     if (was === next) return;
     const slides = this.casesShown && !this.lifted && ((was === "closed" && next === "open") || (was === "open" && next === "closed"));
     if (!slides || !this.win.isVisible() || this.win.isMinimized() || !richAnimation()) {
@@ -461,14 +460,31 @@ export class OneShell {
 
   /** Put the keyboard back where the person had it. */
   private focusLast(): void {
+    if (this.lastFocused === this.unseen()) this.lastFocused = this.lastFocused === "cases" ? "phone" : "cases";
     if (this.win.isDestroyed() || !this.win.isFocused()) return;
     const p = this.shortcutPage()?.page;
     const wc = p?.why.size ? p.cover!.webContents : p?.wc;
     if (wc && !wc.isDestroyed() && !wc.isFocused()) wc.focus();
   }
 
-  /** A question brought `here` to the front: it is over, and the keyboard goes back to the window the person was in. */
+  /** THE rule for a page that isn't on the screen: it never has the keyboard. Full size the phone hides Cases, closed
+      it is hidden itself, and the keyboard is then in the other one. focusLast never puts it there, and this takes it
+      away: whenever the layout changes, when a question ends, when the window comes to the front, and when such a page
+      gets it by itself. */
+  private keysOnScreen(): void {
+    const p = { cases: this.casesPage, phone: this.phonePage, none: null }[this.unseen()];
+    if (this.lastFocused === this.unseen() || [p?.wc, p?.cover?.webContents].some((wc) => wc && !wc.isDestroyed() && wc.isFocused())) this.focusLast();
+  }
+
+  private unseen(): "cases" | "phone" | "none" {
+    const panel = this.panelNow();
+    if (this.lifted || panel === "open") return "none"; // lifted: the phone is in its own window, and comes back through place()
+    return panel === "wide" ? "cases" : "phone";
+  }
+
+  /** A question is over. It brought `here` to the front: the keyboard goes back to the window the person was in (null: they stay). */
   giveBack(to: BrowserWindow | null, here = this.win): void {
+    this.keysOnScreen();
     if (!to || to === here || here.isDestroyed() || !here.isFocused()) return; // they are in another program by now
     if ((to !== this.win && to !== this.lifted && !this.caseWindows.has(to)) || to.isDestroyed() || !to.isVisible() || to.isMinimized()) return;
     to.focus();
@@ -616,6 +632,7 @@ export class OneShell {
       p.used = true;
       if (p === this.phonePage && !this.casesShown) this.phoneUsed = true;
     });
+    if (own) p.wc.on("focus", () => setImmediate(() => this.keysOnScreen())); // after the event, as above
     // Neither the keyboard nor a page that takes it for itself gets past a cover.
     p.wc.on("focus", () => p.why.size && p.cover!.webContents.focus());
     p.wc.on("before-input-event", (e) => p.why.size && e.preventDefault());
@@ -1414,7 +1431,7 @@ export class OneShell {
     this.ask = null;
     this.push();
     a?.done(yes);
-    if (a && !yes) this.giveBack(this.askedIn);
+    if (a) this.giveBack(yes ? null : this.askedIn);
   }
 
   tell(text: string, yes?: string, onYes?: () => void, forMs = 9000): void {

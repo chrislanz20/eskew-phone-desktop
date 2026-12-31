@@ -2348,32 +2348,41 @@ const WHO = `using System; using System.Text; using System.Runtime.InteropServic
   static string D(IntPtr h) { if (h == IntPtr.Zero) return "nothing"; uint p; GetWindowThreadProcessId(h, out p); var c = new StringBuilder(99); var t = new StringBuilder(99); GetClassName(h, c, 99); GetWindowText(h, t, 99); string n = "?"; try { n = System.Diagnostics.Process.GetProcessById((int)p).ProcessName; } catch { } return n + " " + p + " [" + t + "] " + c + " " + h; }
   public static string All(int x, int y) { SetProcessDPIAware(); var f = GetForegroundWindow(); uint p; var g = new G(); g.size = Marshal.SizeOf(g); var ok = GetGUIThreadInfo(f == IntPtr.Zero ? 0 : GetWindowThreadProcessId(f, out p), ref g); P at; at.x = x; at.y = y;
     return "in front: " + D(f) + "\\nthe keys: " + (ok ? D(g.focus) : "it doesn't say") + "\\nunder the mouse: " + D(GetAncestor(WindowFromPoint(at), 2)) + "\\nheld down:" + (GetAsyncKeyState(16) < 0 ? " Shift" : "") + (GetAsyncKeyState(17) < 0 ? " Ctrl" : "") + (GetAsyncKeyState(18) < 0 ? " Alt" : "") + (GetAsyncKeyState(91) < 0 || GetAsyncKeyState(92) < 0 ? " Win" : ""); } }`;
+/** Which program is in front, on Windows as `WHO` says it. `key`: read right before that key goes down and right after it, in one go. */
+const whoIsInFront = async (a, key) => {
+  const pids = []; for (const x of apps) if (!x.gone) pids.push(await x.main("process.pid").catch(() => 0)); // by its process, not its name: the installed app isn't called electron. Asked each time: it may have been opened again
+  const is = (said) => {
+    const lines = said.trim().split(/\r?\n/), [, program, pid] = /^in front: (.*?) (\d+) \[/.exec(lines[0]) || [];
+    return { ours: WIN ? pids.includes(Number(pid)) : /^in front: .*"Electron"/.test(lines[0]), another: WIN && !!program && !pids.includes(Number(pid)), program, handle: (/ (\d+)$/.exec(lines[0]) || [])[1], text: lines.join("; ") };
+  };
+  if (!WIN) {
+    const now = () => is("in front: " + cp.execFileSync("lsappinfo", ["info", "-only", "name", cp.execFileSync("lsappinfo", ["front"]).toString().trim()]).toString().split("\n")[0].trim());
+    const before = now(); if (!key) return [before]; oneKey("", "kd:shift", "ku:shift"); return [before, now()];
+  }
+  const file = path.join(OUT, "who-has.ps1"), at = a.at || { x: 0, y: 0 }, ask = `[Who]::All(${Math.round(at.x)}, ${Math.round(at.y)})`;
+  fs.writeFileSync(file, `Add-Type -AssemblyName System.Windows.Forms; Add-Type -TypeDefinition @'\n${WHO}\n'@\n$before = ${ask}\n${key ? `[System.Windows.Forms.SendKeys]::SendWait('${key}'); $after = ${ask}` : "$after = ''"}\n$before; '---'; $after`);
+  const got = cp.spawnSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file]), [before, after = ""] = got.stdout.toString().split("---"); return [is(before.trim() || got.stderr.toString()), is(after)];
+};
 const whoHas = async (a) => {
-  let front, first = "";
-  if (WIN) {
-    const file = path.join(OUT, "who-has.ps1"), at = a.at || { x: 0, y: 0 }; fs.writeFileSync(file, `Add-Type -TypeDefinition @'\n${WHO}\n'@\n[Who]::All(${Math.round(at.x)}, ${Math.round(at.y)})`);
-    const got = cp.spawnSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file]); const lines = (got.stdout.toString().trim() || got.stderr.toString()).split(/\r?\n/); first = lines[0]; front = lines.join("; ");
-  } else front = "in front: " + cp.execFileSync("lsappinfo", ["info", "-only", "name", cp.execFileSync("lsappinfo", ["front"]).toString().trim()]).toString().split("\n")[0].trim();
+  const [front] = await whoIsInFront(a);
   const app = await a.main(`(async () => { const say = async (c) => { const inside = await Promise.race([c.mainFrame.executeJavaScript("document.hasFocus() + ' ' + (document.activeElement || {}).tagName").catch(() => "?"), new Promise((r) => setTimeout(() => r("no answer"), 1000))]); return c.getURL().slice(0, 60) + (c.isFocused() ? " HAS IT" : "") + " page says " + inside; };
     const w = E.BrowserWindow.getFocusedWindow(), all = []; for (const c of E.webContents.getAllWebContents()) all.push(await say(c)); return { window: w && w.getTitle() + (w === main_() ? " (main)" : ""), windows: E.BrowserWindow.getAllWindows().map((x) => x.getTitle() + (x.isFocused() ? " HAS IT" : "") + (x.isVisible() ? "" : " hidden") + (x.isEnabled() ? "" : " locked")), pages: all }; })()`).catch((e) => String(e));
-  // By its process, not its name: the installed app isn't called electron.
-  const pids = []; for (const x of apps) if (!x.gone) pids.push(await x.main("process.pid").catch(() => 0)); // asked each time: the same app may have been opened again
-  const [, program, pid] = /^in front: (.*?) (\d+) \[/.exec(first) || [];
-  return { ours: WIN ? pids.includes(Number(pid)) : /^in front: .*"Electron"/.test(front), program, handle: (/ (\d+)$/.exec(first) || [])[1], text: `${front} || ${JSON.stringify(app)}` };
+  return { ...front, text: `${front.text} || ${JSON.stringify(app)}` };
 };
-/** One key that changes nothing: does the page they clicked in hear it? If the test app is in front and it isn't heard, that is our fault, and it says no.
-    If another program took the front (Dec 31: the test machine's own console, and Windows didn't let the app past it), that is not ours: it says which,
-    puts that window away, clicks again and goes on. Only on a test machine: nobody's own windows are touched.
+/** One key that changes nothing: does the page they clicked in hear it? If not, that is our fault and it says no, unless another program had the
+    front right BEFORE the key went down (Dec 31: the test machine's own console, and Windows didn't let the app past it). Then it says which, puts
+    that window away, clicks again and goes on. One that comes to the front after the key explains nothing. Only on a test machine: nobody's own
+    windows are touched. `then`: what happens right after the key, for the test of this test.
     (No arrow and no Escape through cliclick: a Mac then takes the fn key for held down, and "e" opens the list of emoji.) */
-async function hears(a, where) {
+async function hears(a, where, then) {
   const others = [];
   for (let i = 1; ; i++) {
-    await a.js(where, "window.heard = 0; addEventListener('keydown', () => heard++, { once: true, capture: true }); 1"); oneKey("{LEFT}", "kd:shift", "ku:shift");
+    await a.js(where, "window.heard = 0; addEventListener('keydown', () => heard++, { once: true, capture: true }); 1"); const [before, after] = await whoIsInFront(a, "{LEFT}"); if (then) await then();
     if (await until(() => a.js(where, "heard"), 2000)) return { heard: true, others };
-    const who = await whoHas(a); if (WIN) await shotOfScreen(`who-has-${Date.now()}`); info(`NOT HEARD, try ${i}: ${who.text}`);
-    if (who.ours || i === 6) return { heard: false, others, who };
-    others.push(who.program || "?"); info(`ANOTHER PROGRAM HAD THE FRONT (${who.program}), not our app: the test puts it away and clicks again`);
-    if (WIN && process.env.CI && who.handle) cp.spawnSync("powershell", ["-NoProfile", "-Command", `Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int c);' -Name A -Namespace W; [W.A]::ShowWindowAsync([IntPtr][int64]${who.handle}, 6)`]);
+    const now = await whoHas(a), text = `BEFORE THE KEY ${before.text} | RIGHT AFTER IT ${after.text} | NOW ${now.text}`; if (WIN) await shotOfScreen(`who-has-${Date.now()}`); info(`NOT HEARD, try ${i}: ${text}`);
+    if (!before.another || i === 6) return { heard: false, others, before, after, now, text };
+    others.push(before.program); info(`ANOTHER PROGRAM HAD THE FRONT (${before.program}) before the key, not our app: the test puts it away and clicks again`);
+    if (WIN && process.env.CI && before.handle) cp.spawnSync("powershell", ["-NoProfile", "-Command", `Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int c);' -Name A -Namespace W; [W.A]::ShowWindowAsync([IntPtr][int64]${before.handle}, 6)`]);
     await sleep(500); await until(() => a.inFront(where), 2000); mousePress(a.at); await sleep(500);
   }
 }
@@ -2397,7 +2406,7 @@ async function typingIn(name, where) {
   a.inFront = (w) => a.main(`(() => { const w = ${w === "second" ? SECOND : "main_()"}; E.app.focus({ steal: true }); w.show(); w.focus(); return w.isFocused(); })()`);
   await until(() => a.inFront(where)); await sleep(300);
   a.at = await a.boxAt(where); mousePress(a.at); await sleep(300);
-  a.sure = async () => { const h = await hears(a, where); a.others = h.others; if (!h.heard) ok(`${name}: the page they clicked in ${where} hears the first key`, false, h.who.text); };
+  a.sure = async () => { const h = await hears(a, where); a.others = h.others; if (!h.heard) ok(`${name}: the page they clicked in ${where} hears the first key`, false, h.text); };
   await a.sure();
   a.lost = async (good) => (good ? "" : ` ${(await whoHas(a)).text}`);
   a.done = async () => { state.casesDown = state.casesSlow = false; await a.stop(); for (const o of others) if (!o.gone) await o.main("main_().showInactive()"); };
@@ -2405,21 +2414,26 @@ async function typingIn(name, where) {
 }
 tests["a key that nobody hears: the test knows whose fault it is"] = async function () {
   if (!HANDS) return info("no real mouse and keyboard to press here (brew install cliclick)");
-  // As on Dec 31: another program has the front when the app opens, and lies where the test clicks.
-  let form = null, a = null;
+  const STAGED = WIN && process.env.CI, go = path.join(OUT, "stranger-comes"), forms = []; let a = null;
+  /** Another program, over the whole screen, once the file is there; a click gives it the front. */
+  const stranger = () => { fs.rmSync(go, { force: true }); forms.push(cp.spawn("powershell", ["-NoProfile", "-Command", `Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form; $f.Text = 'Another program'; $f.TopMost = $true; $f.WindowState = 'Maximized'; while (-not (Test-Path '${go}')) { Start-Sleep -Milliseconds 50 }; [void]$f.ShowDialog()`])); return sleep(4000); };
+  const comes = async () => { fs.writeFileSync(go, ""); await sleep(1000); winClick(900, 500); await sleep(500); };
   try {
-    if (WIN && process.env.CI) {
-      form = cp.spawn("powershell", ["-NoProfile", "-Command", "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form; $f.Text = 'Another program'; $f.TopMost = $true; $f.WindowState = 'Maximized'; [void]$f.ShowDialog()"]);
-      await sleep(5000); winClick(900, 500); await sleep(500);
-    } else info("another program in front: only on the test machine");
+    // As on Dec 31: another program has the front when the app opens, and lies where the test clicks.
+    if (STAGED) { await stranger(); await comes(); } else info("another program in front: only on the test machine");
     a = await typingIn("whose-fault", "cases");
-    if (form) {
-      ok("another program in front as the app opens: it is named, put away, and the page hears the keys", a.others[0] === "powershell", JSON.stringify(a.others));
+    if (STAGED) {
+      ok("another program in front before the key: it is named, put away, and the page hears the keys", a.others[0] === "powershell", JSON.stringify(a.others));
       await keyPresses("one"); await sleep(300); const w = await a.words(); ok("and the letters land", w.cases === "one", JSON.stringify(w));
     }
-    await a.main("main_().webContents.focus(); 1"); await sleep(300); const h = await hears(a, "cases");
-    ok("our app in front, the keyboard not on the page: that is our fault, and it stays red", !h.heard && h.who.ours && !h.others.length, JSON.stringify([h.heard, h.others]));
-  } finally { if (form) form.kill(); if (a) await a.done(); }
+    const nowhere = async () => { await a.main("main_().webContents.focus(); 1"); await sleep(300); };
+    await nowhere(); const h = await hears(a, "cases");
+    ok("our app in front, the keyboard not on the page: that is our fault, and it stays red", !h.heard && h.before.ours && h.after.ours && !h.others.length, JSON.stringify([h.heard, h.others]));
+    if (STAGED) {
+      await stranger(); await until(() => a.inFront("cases")); mousePress(a.at); await sleep(300); await nowhere(); const late = await hears(a, "cases", comes);
+      ok("our app in front when the key goes down, another program right after: still our fault, and it stays red", !late.heard && !late.others.length && late.before.ours && late.now.program === "powershell", JSON.stringify([late.heard, late.others, late.before.program, late.now.program]));
+    }
+  } finally { forms.forEach((f) => f.kill()); fs.rmSync(go, { force: true }); if (a) await a.done(); }
 };
 const barAsks = (a) => until(async () => /isn't saved|has something/.test((await a.bar()).words || ""), 4000);
 const COMES = {
@@ -2543,6 +2557,7 @@ for (const [name, where, starts, no = noToAll, ends = where] of [
   ["Open case on the phone, Keep it", "phone", pressOpen],
   ["Open case on the phone, wide, Keep it", "phone", async (a) => { await a.click("bar", '[data-id="wide"]'); await sleep(600); await pressOpen(a); }],
   ["Open case on the phone, then Quit asks instead, Keep it open", "phone", pressOpen, async (a) => { a.main("E.app.quit()").catch(() => {}); await until(async () => /Close|closing|lost/.test((await a.bar()).words || ""), 4000); await sleep(300); await noToAll(a); }],
+  ["Open case on the phone, wide, a click in the case note, Keep it", "phone", async (a) => { await a.click("bar", '[data-id="wide"]'); await sleep(600); await pressOpen(a); await sleep(1200); mousePress(await a.boxAt("cases")); await sleep(400); }],
   ["Sign out on the phone, Keep it open", "phone", async (a) => { a.in("phone", "eskewDesktop.beforeSignOut(); 1"); }],
   ["Reload in the bar, Keep it", "phone", async (a) => { mousePress(await a.place("bar", bar_('[data-id="reload"]'))); }],
   ["the second window's own X, Keep it", "second", async (a) => a.main(`${SECOND}.close(); 1`)],
