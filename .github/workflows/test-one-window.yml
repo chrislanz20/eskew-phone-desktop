@@ -23,19 +23,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "lone", try: "", tests: "signed out, nothing a case page left open can be pressed" }
-          - { name: "after-second-window", try: "", tests: "a second case window keeps its own warning|signed out, nothing a case page left open can be pressed" }
-          - { name: "after-typed-late", try: "", tests: "nothing typed after the check is lost|signed out, nothing a case page left open can be pressed" }
-          - { name: "after-download", try: "", tests: "a download is only for who started it|signed out, nothing a case page left open can be pressed" }
-          - { name: "all-three", try: "", tests: "a second case window keeps its own warning|nothing typed after the check is lost|a download is only for who started it|signed out, nothing a case page left open can be pressed" }
-          - { name: "all-three-click", try: "click", tests: "a second case window keeps its own warning|nothing typed after the check is lost|a download is only for who started it|signed out, nothing a case page left open can be pressed" }
-          - { name: "all-three-stop", try: "stop", tests: "a second case window keeps its own warning|nothing typed after the check is lost|a download is only for who started it|signed out, nothing a case page left open can be pressed" }
-          - { name: "all-three-hideall", try: "hideall", tests: "a second case window keeps its own warning|nothing typed after the check is lost|a download is only for who started it|signed out, nothing a case page left open can be pressed" }
+          - { name: "menu-alone", app: "new", tests: "signed out, nothing a case page left open can be pressed" }
+          - { name: "menu-crowded", app: "new", tests: "a second case window keeps its own warning|nothing typed after the check is lost|a download is only for who started it|signed out, nothing a case page left open can be pressed" }
+          - { name: "menu-crowded-on-d2ac74df", app: "old", tests: "a second case window keeps its own warning|nothing typed after the check is lost|a download is only for who started it|signed out, nothing a case page left open can be pressed" }
+          - { name: "bar", app: "new", tests: "the bar says what is so" }
+          - { name: "bar-on-d2ac74df", app: "old", tests: "the bar says what is so" }
+          - { name: "neighbours", app: "new", tests: "a ring never takes the keyboard|ring with bring-to-front off|case site down|phone site down|a Call waits for the phone|closing and updating ask first|a crashed phone behind Cases|a blank phone in a call|a stuck phone behind Cases|a yes is only for what they were shown|a press counts only for the question it started on|Cases stops answering while another window has a note|Cases comes back just after Reload is pressed|a box over the window never keeps a call from being answered|the top bar crashes idle|the top bar crashes with a question open|the app ends the Cases pages itself: no crash" }
+          - { name: "rules", app: "rules", tests: "2,13,55,56,57" }
     name: ${{ matrix.name }}
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
       TESTS: ${{ matrix.tests }}
-      TRY: ${{ matrix.try }}
     steps:
       - name: Keep line endings as they are in the repo
         run: git config --global core.autocrlf false
@@ -43,24 +41,30 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: d2ac74df430bbfa9dfd53bd906d8cee6c41d3725
-      - name: The test file of this branch, on that app
-        shell: bash
-        run: git show "$GITHUB_SHA:test/one-window/run.js" > test/one-window/run.js && git status --short
+          ref: 453ae2ecc2aa57a1ffd017a1c98bd0389e40bacb
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: The app before, under the new tests
+        if: matrix.app == 'old'
+        shell: bash
+        run: rm src/phone-call.ts && git archive d2ac74df430bbfa9dfd53bd906d8cee6c41d3725 src assets | tar x && git diff --stat d2ac74df430bbfa9dfd53bd906d8cee6c41d3725 -- src assets
       - run: npm ci && npm run build:ts
       - name: A bigger screen, if this machine allows it
         shell: pwsh
         continue-on-error: true
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
-      - name: New code
+      - name: Tests
+        if: matrix.app != 'rules'
         shell: bash
         run: node test/one-window/run.js --out shots/new --only "$TESTS"
+      - name: Each rule taken out
+        if: matrix.app == 'rules'
+        shell: bash
+        run: node test/one-window/prove-rules.js shots/rules "$TESTS"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: menu-${{ matrix.name }}
+          name: r30-${{ matrix.name }}
           path: shots
           retention-days: 7
