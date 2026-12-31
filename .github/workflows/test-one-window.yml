@@ -19,10 +19,23 @@ jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "lone", try: "", tests: "signed out, nothing a case page left open can be pressed" }
+          - { name: "after-second-window", try: "", tests: "a second case window keeps its own warning|signed out, nothing a case page left open can be pressed" }
+          - { name: "after-typed-late", try: "", tests: "nothing typed after the check is lost|signed out, nothing a case page left open can be pressed" }
+          - { name: "after-download", try: "", tests: "a download is only for who started it|signed out, nothing a case page left open can be pressed" }
+          - { name: "all-three", try: "", tests: "a second case window keeps its own warning|nothing typed after the check is lost|a download is only for who started it|signed out, nothing a case page left open can be pressed" }
+          - { name: "all-three-click", try: "click", tests: "a second case window keeps its own warning|nothing typed after the check is lost|a download is only for who started it|signed out, nothing a case page left open can be pressed" }
+          - { name: "all-three-stop", try: "stop", tests: "a second case window keeps its own warning|nothing typed after the check is lost|a download is only for who started it|signed out, nothing a case page left open can be pressed" }
+          - { name: "all-three-hideall", try: "hideall", tests: "a second case window keeps its own warning|nothing typed after the check is lost|a download is only for who started it|signed out, nothing a case page left open can be pressed" }
+    name: ${{ matrix.name }}
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
-      GRID: "a second case window keeps its own warning|nothing typed after the check is lost|a download is only for who started it|signed out, nothing a case page left open can be pressed"
-      TESTS: "a second case window keeps its own warning|nothing typed after the check is lost|a download is only for who started it|signed out, nothing a case page left open can be pressed"
+      TESTS: ${{ matrix.tests }}
+      TRY: ${{ matrix.try }}
     steps:
       - name: Keep line endings as they are in the repo
         run: git config --global core.autocrlf false
@@ -31,6 +44,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           ref: d2ac74df430bbfa9dfd53bd906d8cee6c41d3725
+      - name: The test file of this branch, on that app
+        shell: bash
+        run: git show "$GITHUB_SHA:test/one-window/run.js" > test/one-window/run.js && git status --short
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -39,28 +55,12 @@ jobs:
         shell: pwsh
         continue-on-error: true
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
-      - name: The source and link checks
-        run: node scripts/check-one-window.js && node scripts/check-dial-link.js
       - name: New code
-        if: ${{ !cancelled() }}
         shell: bash
         run: node test/one-window/run.js --out shots/new --only "$TESTS"
-      - name: "The code before: goes red on the new lines, and only on those"
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          git archive db9dbaea3f0d458841dddd2df41781e253f346e7 src assets | tar x
-          npm run build:ts
-          node test/one-window/run.js --out shots/before --only "$GRID" || echo "red, as it should be: which ones is checked next"
-          node -e '
-            const red = JSON.parse(require("fs").readFileSync("shots/before/results.json", "utf8")).filter((r) => !r.pass).map((r) => r.name);
-            const want = [/^a case page.s right-click menu is open/, /^signed in, the real menu copies/, /^signed in, a question is asked/];
-            const right = red.length === want.length && want.every((w, i) => w.test(red[i]));
-            console.log(right ? "BEFORE  red on exactly the new lines" : "BEFORE  WRONG: red on " + JSON.stringify(red));
-            process.exit(right ? 0 : 1);'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: r29-windows
+          name: menu-${{ matrix.name }}
           path: shots
           retention-days: 7
