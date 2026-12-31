@@ -24,19 +24,24 @@ jobs:
       matrix:
         size: ["100", "125", "150"]
         console: ["away", "left"]
-    name: ${{ matrix.size }}-${{ matrix.console }}
+        app: ["good"]
+        include:
+          - { size: "100", console: "away", app: "never-gives-keys" }
+          - { size: "100", console: "away", app: "loses-the-front" }
+    name: ${{ matrix.size }}-${{ matrix.console }}-${{ matrix.app }}
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
       CONSOLE: ${{ matrix.console }}
       TESTS: "a page the person opened or clicked gets the keyboard, loading or not|the page they come to has the keyboard, with no click first"
       SIZE: ${{ matrix.size }}
+      APP: ${{ matrix.app }}
     steps:
       - name: Keep line endings as they are in the repo
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: d187a6799c2c1ba6717f41c9b7fc93f5b607e0d9
+          ref: 58e3637f1ceebfe2b1d4945fa4a6d48ec0487ac5
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -46,7 +51,7 @@ jobs:
           node-version: 22
       - run: npm ci
       - name: Build the real Windows installer, unsigned, kept on this machine
-        run: npm run build:ts && npx --no-install electron-builder --win --publish never
+        run: npm run build:ts && node exp/test/one-window/stage.js && npx --no-install electron-builder --win --publish never
         shell: bash
       - name: Install it the way staff do
         shell: pwsh
@@ -65,12 +70,11 @@ jobs:
       - name: Tests
         shell: bash
         run: |
-          [ -f exp/test/one-window/run-exp.js ] && cp exp/test/one-window/run-exp.js test/one-window/run.js
           case "$SIZE" in 125) S="--scale 1.25";; 150) S="--scale 1.5";; *) S="";; esac
           node test/one-window/run.js --app "$EXE" --out shots $S --only "$TESTS"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: r38-${{ matrix.size }}-${{ matrix.console }}
+          name: r38b-${{ matrix.size }}-${{ matrix.console }}-${{ matrix.app }}
           path: shots
           retention-days: 7
