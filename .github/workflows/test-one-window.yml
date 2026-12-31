@@ -15,12 +15,29 @@ concurrency:
   group: one-window-${{ github.ref }}
   cancel-in-progress: true
 
+# Side by side, each on its own machine with its own limit, so one that is cut
+# off can't hide another. The last job says whether every test really ran.
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 240
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "starts", what: "Open the installed app 40 times" }
+          - { name: "100", what: "Drive the installed app", more: "" }
+          - { name: "125", what: "Again at 125 percent", more: "--scale 1.25" }
+          - { name: "150", what: "Again at 150 percent", more: "--scale 1.5" }
+          - { name: "rules-1", what: "Take each hard rule out and check the test notices", part: "1of4" }
+          - { name: "rules-2", what: "Take each hard rule out and check the test notices", part: "2of4" }
+          - { name: "rules-3", what: "Take each hard rule out and check the test notices", part: "3of4" }
+          - { name: "rules-4", what: "Take each hard rule out and check the test notices", part: "4of4" }
+    name: ${{ matrix.name }}
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      NAME: ${{ matrix.name }}
+      PART: ${{ matrix.part }}
     steps:
       - name: Keep line endings as they are in the repo
         run: git config --global core.autocrlf false
@@ -32,14 +49,19 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run check:one-window
-      - run: npm run check:orders
-      - run: npm run check:cover
-      - run: npm run check:typing
-      - run: npm run check:dial-link
-      - run: npm run check:ring-focus
+      - name: The checks in plain node
+        if: matrix.name == 'starts'
+        shell: bash
+        run: |
+          npm run check:one-window
+          npm run check:orders
+          npm run check:cover
+          npm run check:typing
+          npm run check:dial-link
+          npm run check:ring-focus
       - name: Build the real Windows installer, unsigned, kept on this machine
-        run: npx --no-install electron-builder --win --publish never
+        run: npm run build:ts && npx --no-install electron-builder --win --publish never
+        shell: bash
       - name: Install it the way staff do
         shell: pwsh
         run: |
@@ -54,33 +76,36 @@ jobs:
         shell: pwsh
         continue-on-error: true
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
-      - name: Open the installed app 40 times
-        timeout-minutes: 12
+      - name: ${{ matrix.what }}
+        timeout-minutes: 45
         shell: bash
-        run: node test/one-window/run.js --app "$EXE" --out shots/starts --only "opens every time" --starts 40
-      - name: Drive the installed app
-        if: ${{ !cancelled() && env.EXE }}
-        timeout-minutes: 40
-        shell: bash
-        run: node test/one-window/run.js --app "$EXE" --out shots/100
-      - name: Again at 125 percent
-        if: ${{ !cancelled() && env.EXE }}
-        timeout-minutes: 40
-        shell: bash
-        run: node test/one-window/run.js --app "$EXE" --out shots/125 --scale 1.25
-      - name: Again at 150 percent
-        if: ${{ !cancelled() && env.EXE }}
-        timeout-minutes: 40
-        shell: bash
-        run: node test/one-window/run.js --app "$EXE" --out shots/150 --scale 1.5
-      - name: Take each hard rule out and check the test notices
-        if: ${{ !cancelled() && env.EXE }}
-        timeout-minutes: 90
-        shell: bash
-        run: node test/one-window/prove-rules.js shots/rules
+        run: |
+          case "$NAME" in
+            starts) node test/one-window/run.js --app "$EXE" --out shots/starts --only "opens every time" --starts 40 ;;
+            rules-*) node test/one-window/prove-rules.js "shots/$NAME" "$PART" ;;
+            *) node test/one-window/run.js --app "$EXE" --out "shots/$NAME" ${{ matrix.more }} ;;
+          esac
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: one-window-windows
+          name: one-window-${{ matrix.name }}
           path: shots
           retention-days: 7
+
+  # Red when a job was cut off, however far it came, or when a test ran in none or in two.
+  all-ran:
+    needs: windows
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    name: every test ran, once
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: one-window-*
+          path: shots
+          merge-multiple: true
+      - run: node test/one-window/all-ran.js shots starts 100 125 150 rules=rules-1+rules-2+rules-3+rules-4
