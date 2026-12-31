@@ -18,61 +18,59 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 50
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: "hands", app: "new", tests: "the first cover there is: Closing, before an update, somebody types in Cases|the first cover there is: Closing, before an update, somebody types in the phone|the first cover there is: Closing, before an update, somebody types in the second window|the first cover there is: Closing, after Quit, somebody types in Cases|the first cover there is: Signing out, somebody types in Cases|the first cover there is: Signing out, somebody types in the second window|the first cover there is: Loading, after Reload, somebody types in Cases|the first cover there is: Loading, a link on the page, somebody types in Cases|the first cover there is: Loading, a link on the page, somebody types in the second window|typing in the phone while Cases goes to another page by itself|typing in the phone while Cases doesn't load, and tries again and again|typing in the phone while Cases crashes and is opened again|typing in Cases while the phone page, not on the screen, loads itself again|typing in Cases while the phone page, not on the screen, crashes and is opened again|typing in Cases while the bar crashes and is drawn again|typing in Cases while the second window goes to another page by itself|typing in the second window while the phone page loads itself again|typing in the second window while Cases goes to another page by itself, unseen|a page the person opened or clicked gets the keyboard, loading or not|Quit asks while somebody types on the phone|the page they come to has the keyboard, with no click first" }
-          - { name: "nos", app: "new", tests: "a no leaves the keyboard where it was: Open case on the phone, wide, a click in the case note, Keep it|open case from the phone|a key that nobody hears: the test knows whose fault it is|a no leaves the keyboard where it was: Open case on the phone, Keep it|a no leaves the keyboard where it was: Open case on the phone, wide, Keep it|a no leaves the keyboard where it was: Open case on the phone, then Quit asks instead, Keep it open|a no leaves the keyboard where it was: Sign out on the phone, Keep it open|a no leaves the keyboard where it was: Reload in the bar, Keep it|a no leaves the keyboard where it was: the second window's own X, Keep it|a no leaves the keyboard where it was: Reload in the second window, Keep it|a no leaves the keyboard where it was: a link in the second window, Keep it|a no leaves the keyboard where it was: Quit, asked in the second window, Keep it open|a no leaves the keyboard where it was: Quit, asked in the second window, a click on the case, Keep it open|a no leaves the keyboard where it was: Reload from the tray in a call, pressed in the second window, Stay|a no leaves the keyboard where it was: a question of the second window's page by itself, Cancel|a no leaves the keyboard where it was: a question of the case page by itself, Cancel" }
-          - { name: "again-1", app: "again", tests: "a key that nobody hears: the test knows whose fault it is|the first cover there is: Signing out, somebody types in Cases|the first cover there is: Signing out, somebody types in the second window|the first cover there is: Loading, a link on the page, somebody types in Cases|the first cover there is: Loading, a link on the page, somebody types in the second window|typing in Cases while the bar crashes and is drawn again|typing in Cases while the second window goes to another page by itself|typing in the second window while the phone page loads itself again" }
-          - { name: "near", app: "new", tests: "a yes is only for what they were shown|the bar says what is so|phone item, wide, calls to file|a ring never takes the keyboard|sound and wake during a call|a crashed phone behind Cases|whoever asks for the phone sees it|Cases crashed, and Go back|Cases is slow at the first start, and Go back" }
-          - { name: "rules", app: "rules", tests: "61,62,63,64,65" }
-    name: ${{ matrix.name }}
+        size: ["100", "125", "150"]
+        console: ["away", "left"]
+    name: ${{ matrix.size }}-${{ matrix.console }}
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
-      TESTS: ${{ matrix.tests }}
+      CONSOLE: ${{ matrix.console }}
+      TESTS: "a page the person opened or clicked gets the keyboard, loading or not|the page they come to has the keyboard, with no click first"
+      SIZE: ${{ matrix.size }}
     steps:
       - name: Keep line endings as they are in the repo
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 0
           ref: d187a6799c2c1ba6717f41c9b7fc93f5b607e0d9
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: exp
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: The app before, under the new tests
-        if: matrix.app == 'old'
+      - run: npm ci
+      - name: Build the real Windows installer, unsigned, kept on this machine
+        run: npm run build:ts && npx --no-install electron-builder --win --publish never
         shell: bash
-        run: git archive 3abbe69b17e1f4fba8b7d59c0299b073b102b383 src assets | tar x && git diff --stat 3abbe69b17e1f4fba8b7d59c0299b073b102b383 -- src assets
-      - run: npm ci && npm run build:ts
+      - name: Install it the way staff do
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem out\*-Setup.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'Eskew Phone.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'the app was not installed' }
+          Start-Sleep 5
+          Get-Process 'Eskew Phone' -ErrorAction SilentlyContinue | Stop-Process -Force
+          "EXE=$($exe.FullName)" >> $env:GITHUB_ENV
       - name: A bigger screen, if this machine allows it
         shell: pwsh
         continue-on-error: true
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - name: Tests
-        if: matrix.app == 'new'
-        shell: bash
-        run: node test/one-window/run.js --out shots/new --only "$TESTS"
-      - name: The same tests again and again
-        if: matrix.app == 'again'
         shell: bash
         run: |
-          red=0
-          for i in 1 2 3 4 5 6 7 8 9 10; do
-            echo "ROUND $i"; node test/one-window/run.js --out "shots/$i" --only "$TESTS" || red=$((red + 1))
-            find "shots/$i" -name '*.png' ! -name 'who-has*' -delete
-          done
-          echo "$red rounds red"; exit "$red"
-      - name: Each rule taken out
-        if: matrix.app == 'rules'
-        shell: bash
-        run: node test/one-window/prove-rules.js shots/rules "$TESTS"
+          [ -f exp/test/one-window/run-exp.js ] && cp exp/test/one-window/run-exp.js test/one-window/run.js
+          case "$SIZE" in 125) S="--scale 1.25";; 150) S="--scale 1.5";; *) S="";; esac
+          node test/one-window/run.js --app "$EXE" --out shots $S --only "$TESTS"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: r37a-${{ matrix.name }}
+          name: r38-${{ matrix.size }}-${{ matrix.console }}
           path: shots
           retention-days: 7
