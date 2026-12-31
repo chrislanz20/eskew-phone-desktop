@@ -24,7 +24,7 @@ jobs:
       matrix:
         include:
           - { name: "hands", app: "new", tests: "the first cover there is: Closing, before an update, somebody types in Cases|the first cover there is: Closing, before an update, somebody types in the phone|the first cover there is: Closing, before an update, somebody types in the second window|the first cover there is: Closing, after Quit, somebody types in Cases|the first cover there is: Signing out, somebody types in Cases|the first cover there is: Signing out, somebody types in the second window|the first cover there is: Loading, after Reload, somebody types in Cases|the first cover there is: Loading, a link on the page, somebody types in Cases|the first cover there is: Loading, a link on the page, somebody types in the second window|typing in the phone while Cases goes to another page by itself|typing in the phone while Cases doesn't load, and tries again and again|typing in the phone while Cases crashes and is opened again|typing in Cases while the phone page, not on the screen, loads itself again|typing in Cases while the phone page, not on the screen, crashes and is opened again|typing in Cases while the bar crashes and is drawn again|typing in Cases while the second window goes to another page by itself|typing in the second window while the phone page loads itself again|typing in the second window while Cases goes to another page by itself, unseen|a page the person opened or clicked gets the keyboard, loading or not|Quit asks while somebody types on the phone|the page they come to has the keyboard, with no click first" }
-          - { name: "near", app: "new", tests: "a yes is only for what they were shown|the bar says what is so|phone item, wide, calls to file|a ring never takes the keyboard|sound and wake during a call|a crashed phone behind Cases|Cases crashed, and Go back|Cases is slow at the first start, and Go back" }
+          - { name: "near", app: "new", tests: "a yes is only for what they were shown|the bar says what is so|phone item, wide, calls to file|a ring never takes the keyboard|sound and wake during a call|a crashed phone behind Cases|whoever asks for the phone sees it|Cases crashed, and Go back|Cases is slow at the first start, and Go back" }
           - { name: "rules", app: "rules", tests: "60,61,62" }
     name: ${{ matrix.name }}
     env:
@@ -37,7 +37,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: 11638976eb06c0dc341859a6e9ef60d9032bac0d
+          ref: 8b86d64ac7247ffd43f1bc0074c17551bac55b1e
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -61,6 +61,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: r35b-${{ matrix.name }}
+          name: r35c-${{ matrix.name }}
           path: shots
           retention-days: 7
