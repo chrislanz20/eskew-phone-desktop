@@ -22,7 +22,7 @@ jobs:
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
       GRID: "a second window is asked, whatever its address is"
-      TESTS: "a written window, step by step: measured"
+      TESTS: "a second window is asked, whatever its address is|what a filled PDF does when it closes: measured|a second case window keeps its own warning|a download is only for who started it|nothing typed after the check is lost|signed out, nothing a case page left open can be pressed"
     steps:
       - name: Keep line endings as they are in the repo
         run: git config --global core.autocrlf false
@@ -30,7 +30,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: 0767680face972a6fef45c2d8f399fc1e9c11d19
+          ref: a5ea913efa3df391c30b0e0d30e946acdbd7ed5b
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -46,7 +46,7 @@ jobs:
         shell: bash
         run: node test/one-window/run.js --out shots/new --only "$TESTS"
       - name: "The code before: goes red on the new lines, and only on those"
-        if: false
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           git archive db9dbaea3f0d458841dddd2df41781e253f346e7 src assets | tar x
@@ -54,7 +54,7 @@ jobs:
           node test/one-window/run.js --out shots/before --only "$GRID" || echo "red, as it should be: which ones is checked next"
           node -e '
             const red = JSON.parse(require("fs").readFileSync("shots/before/results.json", "utf8")).filter((r) => !r.pass).map((r) => r.name);
-            const want = [/^a PDF from a blob/, /^a page from a blob/, /^words typed in it, and something/, /^its X: it asks/, /^Keep it keeps it, words/, /^Quit asks too/];
+            const want = [/^a PDF from a blob/, /^a page from a blob/, /^words typed in it, and something/, /^its X: it asks/, /^Keep it keeps it, words/, /^Quit asks too/, /^a page that wrote itself anew/, /^and a question it asks waits/];
             const right = red.length === want.length && want.every((w, i) => w.test(red[i]));
             console.log(right ? "BEFORE  red on exactly the new lines" : "BEFORE  WRONG: red on " + JSON.stringify(red));
             process.exit(right ? 0 : 1);'
