@@ -1655,8 +1655,9 @@ export class OneShell {
     return !!this.lifted;
   }
 
-  get callActive(): boolean {
-    return this.deps.isCallActive();
+  /** Ringing or on the line. */
+  get phoneBusy(): boolean {
+    return this.deps.phoneCall() !== null;
   }
 }
 
@@ -1687,7 +1688,7 @@ function configureCasesSession(ses: Session, shellNow: OneShell): void {
   // keeps the rest off.
   const allowed = (permission: string, media: readonly string[] | undefined): boolean => {
     if (!current?.may("case-permission")) return false;
-    if (permission === "media") return !!media && media.length > 0 && media.every((m) => m === "audio") && !current?.callActive;
+    if (permission === "media") return !!media && media.length > 0 && media.every((m) => m === "audio") && !current?.phoneBusy;
     // No notifications: the case site has none, and one would stay in Windows' list, client's name and
     // all, for whoever signs in next.
     return ["clipboard-sanitized-write", "fullscreen"].includes(permission);
