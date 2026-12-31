@@ -1006,7 +1006,7 @@ tests["Cases didn't load is never a dead end"] = async function () {
   await a.main(`main_().emit("app-command", {}, "browser-backward")`); await sleep(2500); const stays = !!(await m.up(1000));
   ok("the Back button of the mouse on the message, no internet: the message stays, never a white page", stays, JSON.stringify(await a.main("pages().map((w) => w.getURL().split('/').pop())")));
   await a.click("bar", '[data-id="phone"]'); await a.main(`E.ipcMain.emit("cases:no-phone-item", { sender: pages().find((x) => x.getURL().includes("cases-message")) })`); await sleep(300); const file = (await a.bar()).words;
-  ok("Calls to file while Cases isn't there: it says so", /isn't loading/.test(file), file); await a.click("bar", "#yes").catch(() => {}); await a.click("bar", '[data-id="close"]'); await sleep(300);
+  ok("Calls to file while Cases isn't there: it says so", /isn't loading/.test(file), file); await until(async () => !(await a.bar()).words, 15000); /* it covers the bar */ await a.click("bar", '[data-id="close"]'); await sleep(300);
   for (let i = 0; i < 3 && stays; i++) { await m.press(); await sleep(1500); await m.up(3000); }
   state.casesDown = false; if (stays) await m.press(); await m.is("/tasks"); await sleep(800); await a.click("bar", '[data-id="back"]'); const back = await m.is(went, 8000);
   ok("offline for a while, and back: Back is the page before it, with one press", !!back, JSON.stringify([went, await a.in("cases", "location.pathname").catch((e) => e.message)]));

@@ -61,6 +61,7 @@ let day = null, focused = null, focusedWindow = null;
 class Contents extends EventEmitter {
   constructor(prefs = {}) {
     super(); this.setMaxListeners(0);
+    this.on("unresponsive", () => (this.told = true)); this.on("responsive", () => (this.told = false)); // Electron says both
     this.ipc = new EventEmitter(); this.url = ""; this.words = []; this.times = this.presses = 0; this.loading = false; this.pictures = false; this.hung = false; this.waiting = []; this.nav = 0; this.guard = false;
     this.cover = /shell-preload/.test(prefs.preload || "") && !!prefs.sandbox; this.loads = 0;
     this.session = { setPreloads() {} }; this.zoomLevel = 0;
@@ -125,7 +126,7 @@ class Contents extends EventEmitter {
   }
   loadFile(file, o = {}) { this.loads++; this.shows = o.search; if (this.cover) return Promise.resolve(); if (o.search === "stopped") day.saysStopped(); return this.goes("file://" + file, true); }
   loadURL(url) { return this.goes(url, true); }
-  reload() { return this.goes(this.getURL(), true); } reloadIgnoringCache() { return this.reload(); }
+  reload() { const at = this.getURL(); return this.goes(this === day.phone && at.startsWith("file:") ? PHONE + "/calls" : at, true); } reloadIgnoringCache() { return this.reload(); }
   /** One trip, as the browser engine makes it. */
   goes(url, byApp, to) {
     if (!byApp) { let no = false; this.emit("will-navigate", { url, preventDefault: () => (no = true) }); if (no) { if (this.trip?.sent && this.trip.byApp) { this.trip = null; this.loading = false; this.stopped(); } return Promise.resolve(); } } // refused, and still what was on its way is off (measured on Windows)
@@ -216,7 +217,8 @@ class Day {
     // main.ts: a phone page that crashed, or that another one replaced, has no call any more. (Up to d2ac74d it cleared its own flag at a crash, and told the bar nothing.)
     const gone = () => { this.call = null; this.untold = false; this.shell.callChanged?.(); };
     this.phone.on("render-process-gone", gone); if (this.shell.callChanged) this.phone.on("did-navigate", gone);
-    this.phone.on("did-fail-load", (_e, code) => code !== -3 && this.shell.setPhoneStatus?.("offline"));
+    this.phone.on("did-fail-load", (_e, code) => { if (code === -3) return; this.shell.setPhoneStatus?.("offline");
+      setTimeout(() => { const p = this.phone; if (p.trip || p.gone || !p.url.startsWith("chrome-error:")) return; p.url = "file:///connection-error.html"; p.emit("did-navigate", {}, p.url); }, 20); }); // main.ts puts its own page there
     if (!off) { this.shell.showCases("show"); this.found(); this.arrives(); } if (this.r() < 0.7) this.shell.setPanel("open");
     if (!off && this.r() < 0.6) this.second();
     await pass(100); this.trail = [];
@@ -260,7 +262,7 @@ class Day {
     if (!p || p === this.phone || p.gone || p.crashed || p.hung || this.box_ || !p.holds) return;
     if (/^(viewer|picker)$/.test(kind) && (this.away(p) || this.covered(p))) return; // those take a click on the page
     if (kind === "question" && this.shell.pageAsks) { // the app draws it, and answers the page itself
-      const b = (this.box_ = { p, kind, nav: p.nav, on: null, late }), wakes = () => this.pages().forEach((x) => x !== this.phone && !x.hung && x.waiting.splice(0).forEach((f) => f()));
+      const b = (this.box_ = { p, kind, nav: p.nav, on: null, late }), wakes = () => this.pages().forEach((x) => this.letsGo(x));
       return this.shell.pageAsks(p, true, "Delete it?", (yes) => { if (this.box_ === b) this.box_ = null; seen.answered++; if (yes && this.away(p)) this.failed = new Broken("H", "the question of somebody who signed out was answered with OK"); wakes(); });
     }
     if (/^(question|print)$/.test(kind) && this.shell.may && !(this.shell.mayBox ? this.shell.mayBox(p) : this.shell.may("case-box"))) return;
@@ -276,14 +278,14 @@ class Day {
   holds(p) { const b = this.box_; return !!b && b.kind !== "picker" && !b.dead && p !== this.phone && this.pages().includes(p); }
   locksOne() { return this.win.boxed || !!this.box_; }
   /** Its page is gone. The browser engine takes its question away; Print and the picker stay until somebody shuts them. */
-  boxLoses(p) { const b = this.box_; if (!b || b.p !== p) return; b.dead = true; setTimeout(() => this.pages().forEach((x) => x !== this.phone && x !== p && !x.hung && x.waiting.splice(0).forEach((f) => f())), 5); if (!this.shell.casesShown) seen.boxesCutOff++;
+  boxLoses(p) { const b = this.box_; if (!b || b.p !== p) return; b.dead = true; setTimeout(() => this.pages().forEach((x) => x !== p && this.letsGo(x)), 5); if (!this.shell.casesShown) seen.boxesCutOff++;
     if (b.kind === "question" && b.on && !b.press) p.deaf = true; // Electron 33 takes it away and never answers it: no page in there takes a click or a key again (measured on Windows)
     if (b.kind === "question" || !b.on || b.on.webContents === p) this.box_ = null; }
   /** OK, Print or Open is pressed in it. */
   boxPress() {
     const b = this.box_; if (!b?.on) return; if (b.press) return b.press(); this.box_ = null; if (b.dead) return;
     if (this.away(b.p)) return void (this.failed = new Broken("H", `the ${b.kind} of somebody who signed out was answered, and their page did it`));
-    this.shell.boxOver?.(b.p); this.pages().forEach((p) => p !== this.phone && !p.hung && p.waiting.splice(0).forEach((f) => f()));
+    this.shell.boxOver?.(b.p); this.pages().forEach((p) => this.letsGo(p));
   }
   /** Signed out: the case pages are still there, and nobody sees them. */
   away(p) { return p !== this.phone && !this.shell.casesShown; }
@@ -466,6 +468,8 @@ class Day {
       back: () => this.goBack(typed), panel: () => this.shell.press("phone"), barCrash: () => this.shell.ready(),
     };
   }
+  /** What held a page up is gone: it does what waited, and Electron says that it answers again. */
+  letsGo(p) { if (p === this.phone || p.hung || p.gone) return; p.waiting.splice(0).forEach((f) => f()); if (p.told) p.emit("responsive"); }
   wake(p) { if (!p.stuck) return; if (p === this.cases && this.shell.going?.page?.wc === p && !this.asking()) seen.cameBack++; p.hung = false; if (p.hung) return; p.waiting.splice(0).forEach((f) => f()); p.emit("responsive"); }
   goBack(p) {
     const cover = this.coverOf(p); if (!cover || !this.shell.goBackFrom) return;
@@ -485,7 +489,8 @@ class Day {
     if (/ has something that isn't saved/.test(n?.text) && this.shell.going?.page?.wc.crashed) wrong(`"${n.text}" and that page crashed`);
     if (/isn't answering/.test(n?.text) && !this.pages().some((p) => p.hung)) this.slowSince ??= T.now; else this.slowSince = null;
     if (this.slowSince !== null && T.now - this.slowSince > 200) wrong(`"${n.text}" and every page answers`);
-    if (/not responding/.test(n?.text) && this.cases && !this.cases.hung) wrong(`"${n.text}" and it answers again`);
+    if (/not responding/.test(n?.text) && this.cases && !this.cases.hung) this.awakeSince ??= T.now; else this.awakeSince = null; // Electron says so a moment after what held it up is gone
+    if (this.awakeSince !== null && T.now - this.awakeSince > 200) wrong(`"${n.text}" and it answers again`);
   }
   /** What somebody looking for Cases finds: Cases, "Cases didn't load", or neither. */
   finds() { const c = this.cases; return !c || c.gone ? "" : c.crashed ? "white" : c.url.startsWith("https:") ? "cases" : c.url.includes("cases-message") ? "message" : "white"; }
@@ -550,7 +555,7 @@ class Day {
     this.steps().hangUp(); this.boxPress(); this.win.boxed = false; this.pages().forEach((p) => this.wake(p)); if (this.asking()) this.press(false);
     // The internet is good from now on: Cases comes by itself, or, where the page says nothing of trying, by one press.
     this.offline = false; this.online = true; if (this.finds() && !this.shell.casesShown) this.shell.showCases("show"); await pass(100); if (this.finds() === "message") seen.backToCases++;
-    const presses = () => { if (!this.over && this.finds() === "message" && this.cases.shows === "stopped") this.tryAgain(); };
+    const presses = () => { if (!this.over && this.finds() && !this.shell.casesShown) this.shell.showCases("show"); /* somebody signs in */ if (!this.over && this.finds() === "message" && this.cases.shows === "stopped") this.tryAgain(); };
     for (let i = 0; i < 3; i++) { presses(); await pass(10000); this.check(); } if (this.asking()) { this.press(false); await pass(1); } /* one of before that only came now */
     for (let i = 0; i < 4 && this.finds() && this.finds() !== "cases"; i++) { presses(); await pass(10000); this.check(); } this.online = false;
     if (this.over) return;
