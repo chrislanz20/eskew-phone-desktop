@@ -2329,9 +2329,35 @@ tests["what a filled PDF does when it closes: measured"] = async function () {
 // Review 34, on a real Mac: a cover that lay UNDER its page, and a page that took the keyboard because it was loading.
 // The computer's own mouse and keyboard: Windows' own, and on a Mac cliclick (brew install cliclick).
 const HANDS = WIN || (process.platform === "darwin" && cp.spawnSync("cliclick", ["-V"]).status === 0);
-const mousePress = (p) => (WIN ? winClick(p.x, p.y) : cp.spawnSync("cliclick", [`c:${p.x},${p.y}`]));
-const keyPresses = (text, ms = 25) => { const kid = WIN ? cp.spawn("powershell", ["-NoProfile", "-Command", `Add-Type -AssemblyName System.Windows.Forms; foreach ($c in '${text}'.ToCharArray()) { [System.Windows.Forms.SendKeys]::SendWait([string]$c); Start-Sleep -Milliseconds ${ms} }`]) : cp.spawn("cliclick", [`w:${Math.max(ms, 20)}`, `t:${text}`]); return new Promise((r) => kid.on("exit", r)); };
+/** On a Mac somebody's own programs are open behind the test: real keys and clicks go out only while the test app is in front, and stop when it isn't. */
+const ours = () => {
+  if (WIN) return true;
+  const name = cp.execFileSync("lsappinfo", ["info", "-only", "name", cp.execFileSync("lsappinfo", ["front"]).toString().trim()]).toString().trim();
+  return /"Electron"/.test(name) || (info(`STOPPED: ${name || "another program"} is in front, nothing more is pressed`), false);
+};
+const mousePress = (p) => ours() && (WIN ? winClick(p.x, p.y) : cp.spawnSync("cliclick", [`c:${p.x},${p.y}`]));
+const keyPresses = (text, ms = 25) => { if (!ours()) return Promise.resolve(); const kid = WIN ? cp.spawn("powershell", ["-NoProfile", "-Command", `Add-Type -AssemblyName System.Windows.Forms; foreach ($c in '${text}'.ToCharArray()) { [System.Windows.Forms.SendKeys]::SendWait([string]$c); Start-Sleep -Milliseconds ${ms} }`]) : cp.spawn("cliclick", [`w:${Math.max(ms, 20)}`, `t:${text}`]); const eye = WIN ? null : setInterval(() => ours() || kid.kill(), 150); return new Promise((r) => kid.on("exit", (x) => (clearInterval(eye), r(x)))); };
 const SECOND = "E.BrowserWindow.getAllWindows().find((w) => w !== main_())";
+/** Who has the keyboard now, asked the computer itself and the app: the window in front and its program, what in it has the keys, what lies under
+    the mouse there, and which of our pages thinks it has them. `ours`: a test app is in front, so a key that doesn't land is our own fault. */
+const WHO = `using System; using System.Text; using System.Runtime.InteropServices; public class Who {
+  [StructLayout(LayoutKind.Sequential)] public struct P { public int x, y; } [StructLayout(LayoutKind.Sequential)] public struct G { public int size, flags; public IntPtr active, focus, capture, menu, move, caret; public int l, t, r, b; }
+  [DllImport("user32.dll")] static extern bool SetProcessDPIAware(); [DllImport("user32.dll")] static extern short GetAsyncKeyState(int k); [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(P p); [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint t, ref G g);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n); [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  static string D(IntPtr h) { if (h == IntPtr.Zero) return "nothing"; uint p; GetWindowThreadProcessId(h, out p); var c = new StringBuilder(99); var t = new StringBuilder(99); GetClassName(h, c, 99); GetWindowText(h, t, 99); string n = "?"; try { n = System.Diagnostics.Process.GetProcessById((int)p).ProcessName; } catch { } return n + " " + p + " [" + t + "] " + c + " " + h; }
+  public static string All(int x, int y) { SetProcessDPIAware(); var f = GetForegroundWindow(); uint p; var g = new G(); g.size = Marshal.SizeOf(g); var ok = GetGUIThreadInfo(f == IntPtr.Zero ? 0 : GetWindowThreadProcessId(f, out p), ref g); P at; at.x = x; at.y = y;
+    return "in front: " + D(f) + "\\nthe keys: " + (ok ? D(g.focus) : "it doesn't say") + "\\nunder the mouse: " + D(GetAncestor(WindowFromPoint(at), 2)) + "\\nheld down:" + (GetAsyncKeyState(16) < 0 ? " Shift" : "") + (GetAsyncKeyState(17) < 0 ? " Ctrl" : "") + (GetAsyncKeyState(18) < 0 ? " Alt" : "") + (GetAsyncKeyState(91) < 0 || GetAsyncKeyState(92) < 0 ? " Win" : ""); } }`;
+const whoHas = async (a) => {
+  let front;
+  if (WIN) {
+    const file = path.join(OUT, "who-has.ps1"), at = a.at || { x: 0, y: 0 }; fs.writeFileSync(file, `Add-Type -TypeDefinition @'\n${WHO}\n'@\n[Who]::All(${Math.round(at.x)}, ${Math.round(at.y)})`);
+    const got = cp.spawnSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file]); front = (got.stdout.toString().trim() || got.stderr.toString()).split(/\r?\n/).join("; ");
+  } else front = "in front: " + cp.execFileSync("lsappinfo", ["info", "-only", "name", cp.execFileSync("lsappinfo", ["front"]).toString().trim()]).toString().split("\n")[0].trim();
+  const app = await a.main(`(async () => { const say = async (c) => { const inside = await Promise.race([c.mainFrame.executeJavaScript("document.hasFocus() + ' ' + (document.activeElement || {}).tagName").catch(() => "?"), new Promise((r) => setTimeout(() => r("no answer"), 1000))]); return c.getURL().slice(0, 60) + (c.isFocused() ? " HAS IT" : "") + " page says " + inside; };
+    const w = E.BrowserWindow.getFocusedWindow(), all = []; for (const c of E.webContents.getAllWebContents()) all.push(await say(c)); return { window: w && w.getTitle() + (w === main_() ? " (main)" : ""), windows: E.BrowserWindow.getAllWindows().map((x) => x.getTitle() + (x.isFocused() ? " HAS IT" : "") + (x.isVisible() ? "" : " hidden") + (x.isEnabled() ? "" : " locked")), pages: all }; })()`).catch((e) => String(e));
+  return { ours: /in front: ("LSDisplayName"="|"name"=")?electron/i.test(front) || /in front: .*"Electron"/.test(front), text: `${front} || ${JSON.stringify(app)}` };
+};
 /** The app, somebody typing in `where` ("cases", "phone" or "second"), and what they typed so far. */
 async function typingIn(name, where) {
   const others = apps.filter((x) => !x.gone); for (const o of others) await o.main("main_().hide()"); // nothing else may lie over it
@@ -2352,6 +2378,15 @@ async function typingIn(name, where) {
   a.inFront = (w) => a.main(`(() => { const w = ${w === "second" ? SECOND : "main_()"}; E.app.focus({ steal: true }); w.show(); w.focus(); return w.isFocused(); })()`);
   await until(() => a.inFront(where)); await sleep(300);
   a.at = await a.boxAt(where); mousePress(a.at); await sleep(300);
+  // (No arrow and no Escape through cliclick: a Mac then takes the fn key for held down, and "e" opens the list of emoji, Dec 31.) One key that changes nothing: does the page they clicked hear it? If another program took the front, that is not ours: take it back, and say so. If the test app is in front and it isn't heard, it is.
+  for (let i = 1; ; i++) {
+    await a.js(where, "window.heard = 0; addEventListener('keydown', () => heard++, { once: true, capture: true }); 1"); oneKey("{LEFT}", "kd:shift", "ku:shift");
+    if (await until(() => a.js(where, "heard"), 2000)) break;
+    const who = await whoHas(a); if (WIN) await shotOfScreen(`who-has-${name}-${Date.now()}`); info(`NOT HEARD, try ${i}: ${who.text}`);
+    if (who.ours || i === 5) { ok(`${name}: the page they clicked in ${where} hears the first key`, false, who.text); break; }
+    info("another program had the front: the test takes it back"); await until(() => a.inFront(where)); mousePress(a.at); await sleep(500);
+  }
+  a.lost = async (good) => (good ? "" : ` ${(await whoHas(a)).text}`);
   a.done = async () => { state.casesDown = state.casesSlow = false; await a.stop(); for (const o of others) if (!o.gone) await o.main("main_().showInactive()"); };
   return a;
 }
@@ -2369,7 +2404,7 @@ for (const [how, wheres] of Object.entries({ "Closing, before an update": ["case
     if (!HANDS) return info("no real mouse and keyboard to press here (brew install cliclick)");
     const a = await typingIn("first-cover", where);
     try {
-      await keyPresses("one"); await sleep(300); const before = await a.words(); ok(`${name}: the keyboard is there (or this proves nothing)`, before[where] === "one", JSON.stringify(before));
+      await keyPresses("one"); await sleep(300); const before = await a.words(); ok(`${name}: the keyboard is there (or this proves nothing)`, before[where] === "one", JSON.stringify(before) + (await a.lost(before[where] === "one")));
       await COMES[how](a, where); if (how === "Loading, a link on the page") before[where] = "";
       const up = await until(async () => { const c = await a.covers(); return /,true/.test(c) && c; }, 9000);
       await a.inFront(where); await sleep(300);
@@ -2408,7 +2443,8 @@ for (const [name, where, starts, second] of [
       const all = keyPresses(LETTERS, 80); await until(async () => (await a.words())[where].length > 2, 15000);
       Promise.resolve(starts(a)).catch(() => {}); await all; await sleep(name.includes("again and again") ? 6000 : 1500);
       const now = await a.words(), last = keyPresses("end"); await last; await sleep(300); const then = await a.words();
-      ok(`${title}: every letter stays where it was typed, then and afterwards`, now[where] === LETTERS && then[where] === LETTERS + "end" && Object.entries(then).every(([k, v]) => k === where || v === "" || v === "?"), JSON.stringify([now, then]));
+      const good = now[where] === LETTERS && then[where] === LETTERS + "end" && Object.entries(then).every(([k, v]) => k === where || v === "" || v === "?");
+      ok(`${title}: every letter stays where it was typed, then and afterwards`, good, JSON.stringify([now, then]) + (await a.lost(good)));
     } finally { await a.done(); }
   };
 }
@@ -2459,6 +2495,55 @@ tests["the page they come to has the keyboard, with no click first"] = async fun
     await a.main("main_().hide(); 1"); await sleep(500); await front(); await has("from the tray, Cases", "cases");
   } finally { await a.stop(); for (const o of others) if (!o.gone) await o.main("main_().showInactive()"); }
 };
+// Asked, and the answer is no (or the question goes by itself): the keyboard is where the person had it when they pressed.
+const bar_ = (id) => `(() => { const r = document.querySelector('${id}').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
+const noToAll = async (a) => { mousePress(await a.place("bar", bar_("#no"))); await sleep(500); };
+const oneKey = (win, ...mac) => ours() && (WIN ? winKeys(win) : cp.spawnSync("cliclick", mac));
+// Escape in Windows' box; on a Mac it hangs in the middle of its window and has the keyboard only after a click, so there it is a click on Cancel.
+const leftButton = (a, where, down) => a.main(`(() => { const b = ${where === "second" ? SECOND : "main_()"}.getBounds(); return { x: Math.round(b.x + b.width / 2) - 58, y: Math.round(b.y + b.height / 2) + ${down} }; })()`);
+const pressNo = (at) => (WIN ? oneKey("{ESC}") : mousePress(at));
+const cancelsBox = (where) => async (a) => {
+  await sleep(1500); pressNo(await leftButton(a, where, 18));
+  if (!(await until(() => a.js(where, "window.said"), 6000).catch(() => null))) info("the box is still there");
+  await sleep(500);
+};
+const pressOpen = async (a) => { const at = await a.place("phone", bar_("#opencase")); mousePress(at); };
+for (const [name, where, starts, no = noToAll, ends = where] of [
+  ["Open case on the phone, Keep it", "phone", pressOpen],
+  ["Open case on the phone, wide, Keep it", "phone", async (a) => { await a.click("bar", '[data-id="wide"]'); await sleep(600); await pressOpen(a); }],
+  ["Open case on the phone, then Quit asks instead, Keep it open", "phone", pressOpen, async (a) => { a.main("E.app.quit()").catch(() => {}); await until(async () => /Close|closing|lost/.test((await a.bar()).words || ""), 4000); await sleep(300); await noToAll(a); }],
+  ["Sign out on the phone, Keep it open", "phone", async (a) => { a.in("phone", "eskewDesktop.beforeSignOut(); 1"); }],
+  ["Reload in the bar, Keep it", "phone", async (a) => { mousePress(await a.place("bar", bar_('[data-id="reload"]'))); }],
+  ["the second window's own X, Keep it", "second", async (a) => a.main(`${SECOND}.close(); 1`)],
+  ["Reload in the second window, Keep it", "second", async () => { oneKey("^r", "kd:cmd", "t:r", "ku:cmd"); }],
+  ["a link in the second window, Keep it", "second", async (a) => { a.js("second", "location.href = '/matters/TEST-3'; 1").catch(() => {}); }],
+  ["Quit, asked in the second window, Keep it open", "second", async (a) => { a.main("E.app.quit()").catch(() => {}); }],
+  ["Quit, asked in the second window, a click on the case, Keep it open", "second", async (a) => { a.main("E.app.quit()").catch(() => {}); await barAsks(a); mousePress(await a.place("cases", "(() => { const r = note.getBoundingClientRect(); return [r.right - 40, r.y + 15]; })()")); await sleep(300); }, noToAll, "cases"],
+  ["Reload from the tray in a call, pressed in the second window, Stay", "second", async (a) => {
+    await a.in("phone", "ring(false); document.getElementById('answer').click(); 1"); await sleep(800); await until(() => a.inFront("second")); a.stay = await leftButton(a, "main", 79); await sleep(300);
+    a.main(`(() => { const make = E.Menu.buildFromTemplate; E.Menu.buildFromTemplate = (t) => { const m = make.call(E.Menu, t); if (t.some((i) => /^Reset/.test(i.label || ""))) globalThis.trayMenu = m; return m; }; req("./tray.js").updateTrayMenu(main_()); E.Menu.buildFromTemplate = make; setTimeout(() => trayMenu.items.find((i) => i.label.startsWith("Reload")).click(), 100); return 1; })()`).catch(() => {});
+    await sleep(2000);
+  }, async (a) => { pressNo(a.stay); await sleep(1000); await until(() => a.main("1"), 5000); }],
+  ["a question of the second window's page by itself, Cancel", "phone", async (a) => { a.js("second", "setTimeout(() => (window.said = String(confirm('Delete this?'))), 50); 1"); }, cancelsBox("second")],
+  ["a question of the case page by itself, Cancel", "second", async (a) => { a.js("cases", "setTimeout(() => (window.said = String(confirm('Delete this?'))), 50); 1"); }, cancelsBox("cases")],
+]) {
+  const title = `a no leaves the keyboard where it was: ${name}`, page_ = /question of|in a call/.test(name) /* not in the bar */;
+  tests[title] = async function () {
+    if (!HANDS) return info("no real mouse and keyboard to press here (brew install cliclick)");
+    const a = await typingIn("no-keeps-keys", where), had = async () => /wide/.test((await a.bar()).cls);
+    try {
+      if (page_ && where === "phone") await a.second();
+      if (where === "phone") { await until(() => a.inFront("phone")); if (!page_) { mousePress(await a.boxAt("cases")); await sleep(300); await keyPresses("old"); } a.at = await a.boxAt("phone"); mousePress(a.at); await sleep(300); }
+      await keyPresses("one"); await starts(a); const asked = page_ || (await barAsks(a)); await sleep(300);
+      await no(a); const left = page_ || !(await a.bar()).words, before = await a.words(), on = Object.keys(before);
+      // The link they clicked has the keys inside the phone page, not its box: so what counts is which page hears them.
+      for (const x of on) await a.js(x, "window.got = ''; addEventListener('keydown', (e) => (got += e.key), true); 1");
+      await keyPresses("two"); await sleep(400); const w = await a.words(), got = {}; for (const x of on) { const g = await a.js(x, "got"); if (g) got[x] = g; }
+      ok(`${title}: the next letters are there, and nowhere else`, !!asked && left && JSON.stringify(got) === JSON.stringify({ [ends]: "two" }) && Object.keys(w).every((k) => k === ends || w[k] === before[k]) && before[where] === "one" && (where !== "phone" || page_ || w.cases === "old"), `${asked} ${left} ${JSON.stringify([got, before, w])}`);
+      if (/wide/.test(name)) ok(`${title}: and the phone is as wide as it was`, await had());
+    } finally { await a.done(); }
+  };
+}
 tests["Quit asks while somebody types on the phone"] = async function () {
   if (!HANDS) return info("no real mouse and keyboard to press here (brew install cliclick)");
   const a = await typingIn("quit-asks-keys", "phone");

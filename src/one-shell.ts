@@ -165,6 +165,8 @@ export class OneShell {
   /** It has been the sign-in page for longer than a moment. */
   private signinSeen = false;
   private lastFocused: "cases" | "phone" = "cases";
+  /** The window the person was in when the question on the bar was asked. null: they went on in the main one themselves. */
+  private askedIn: BrowserWindow | null = null;
   private casesUrl = CASES_ORIGIN;
   private loadTimer: NodeJS.Timeout | null = null;
   private slideTimer: NodeJS.Timeout | null = null;
@@ -465,6 +467,13 @@ export class OneShell {
     if (wc && !wc.isDestroyed() && !wc.isFocused()) wc.focus();
   }
 
+  /** A question brought `here` to the front: it is over, and the keyboard goes back to the window the person was in. */
+  giveBack(to: BrowserWindow | null, here = this.win): void {
+    if (!to || to === here || here.isDestroyed() || !here.isFocused()) return; // they are in another program by now
+    if ((to !== this.win && to !== this.lifted && !this.caseWindows.has(to)) || to.isDestroyed() || !to.isVisible() || to.isMinimized()) return;
+    to.focus();
+  }
+
   /** The page every shortcut and menu item is for: the one with the keyboard, in
       whichever window has it. null = no window of ours has it: nothing happens. */
   private shortcutPage(): { is: "cases" | "phone" | "second"; page: Page } | null {
@@ -603,6 +612,7 @@ export class OneShell {
       // A window another page wrote into has no address, and typing-preload.ts starts there with the first word it gets from here.
       if (p.wc.mainFrame.url === "") p.wc.send("typing:hear");
       if (!["mouseDown", "rawKeyDown", "keyDown", "char", "touchStart"].includes(input.type)) return;
+      if (own && input.type === "mouseDown") this.askedIn = null;
       p.used = true;
       if (p === this.phonePage && !this.casesShown) this.phoneUsed = true;
     });
@@ -846,9 +856,9 @@ export class OneShell {
     return this.phonePage.mayGo;
   }
 
-  /** One page is closed or replaced: `act` does it. */
-  private async leave(p: Page, yes: string, act: () => void): Promise<void> {
-    if (p.wc.isDestroyed()) return;
+  /** One page is closed or replaced: `act` does it. false = it stays: they said no, or the question went by itself. */
+  private async leave(p: Page, yes: string, act: () => void): Promise<boolean> {
+    if (p.wc.isDestroyed()) return false;
     const where = p === this.casesPage ? "Cases" : p === this.phonePage ? "Phone" : "The second Cases window";
     const held: Held = new Map();
     const g: Going = {
@@ -864,7 +874,9 @@ export class OneShell {
           return now.typed ? `${where} has something that isn't saved.` : `Nothing in ${where} is unsaved any more.`;
         }, yes, "Keep it"),
     };
-    if ((await this.go(g)) === true) this.replace(p, g.words, act);
+    if ((await this.go(g)) !== true) return false;
+    this.replace(p, g.words, act);
+    return true;
   }
 
   private stillHeld(held: Held): { typed: boolean; silent: boolean } {
@@ -987,10 +999,11 @@ export class OneShell {
     const now = Date.now();
     if (this.lastOpened.url === url && now - this.lastOpened.at < 1500) return;
     this.lastOpened = { url, at: now };
-    if (this.panel === "wide") this.setPanel("open");
-    if (wc.getURL() !== url) {
-      await this.leave(this.casesPage!, "Open the other case", () => this.loadCases(url));
-      if (wc !== this.cases?.webContents || !this.casesShown) return;
+    const wide = this.panel === "wide";
+    if (wide) this.setPanel("open"); // the question is about what is typed there: they see it
+    if (wc.getURL() !== url && !(await this.leave(this.casesPage!, "Open the other case", () => this.loadCases(url)))) {
+      if (wide && this.panel === "open") this.setPanel("wide");
+      return; // all is as it was when they pressed, the keyboard too
     }
     this.lastFocused = "cases";
     this.focusLast();
@@ -1371,6 +1384,7 @@ export class OneShell {
 
   /** A call rings or is answered: the phone is free at once, and the app stays. */
   callCameIn(): void {
+    this.askedIn = null; // what rings is in the main window: no other one comes to lie over it
     if (this.going?.page === this.phonePage) this.stop();
     if (this.phonePage.why.has("load")) this.phone.webContents.stop(); // the page that rings is the one that stays
     this.phonePage.mayGo = false;
@@ -1387,6 +1401,7 @@ export class OneShell {
       was taken away unanswered (another question, or the cases went). */
   askInBar(text: Notice["text"], yes: string, no: string): Promise<boolean | null> {
     this.ask?.done(null);
+    this.askedIn = BrowserWindow.getFocusedWindow();
     this.deps.showWindow();
     return new Promise((resolve) => {
       this.ask = { n: ++this.notices, text, yes, no, tone: "ask", done: resolve };
@@ -1399,6 +1414,7 @@ export class OneShell {
     this.ask = null;
     this.push();
     a?.done(yes);
+    if (a && !yes) this.giveBack(this.askedIn);
   }
 
   tell(text: string, yes?: string, onYes?: () => void, forMs = 9000): void {
@@ -1438,6 +1454,7 @@ export class OneShell {
   press(id: string, n?: unknown): void {
     const name = ({ back: "bar-back", forward: "bar-forward", reload: "bar-reload" } as Record<string, string>)[id] ?? id;
     if (!BAR_BUTTONS.has(name)) return;
+    if (name !== "no") this.askedIn = null;
     this.command(name as Command, n);
     if (id !== "wide") this.focusLast();
   }
@@ -1495,7 +1512,7 @@ export class OneShell {
   pageAsks(from: WebContents, asks: boolean, text: string, answer: (yes: boolean) => void): void {
     const p = this.allPages().find((x) => x.wc === from);
     if (!p || p.question || !this.may("case-box")) return answer(false);
-    const win = this.windowOf(p), off = new AbortController();
+    const win = this.windowOf(p), off = new AbortController(), had = BrowserWindow.getFocusedWindow();
     const end = (yes: boolean): void => {
       if (p.question !== mine) return; // answered already
       p.question = null;
@@ -1511,7 +1528,8 @@ export class OneShell {
     p.question = mine;
     dialog
       .showMessageBox(win, { message: text, signal: off.signal, ...(asks ? { buttons: ["OK", "Cancel"], defaultId: 0, cancelId: 1 } : { buttons: ["OK"], defaultId: -1, cancelId: 0 }) })
-      .then((r) => end(r.response === 0 && this.may("case-box")), () => end(false));
+      .then((r) => end(r.response === 0 && this.may("case-box")), () => end(false))
+      .then(() => this.giveBack(had, win)); // it came by itself while they typed in another window
   }
 
   /** A case page is about to open its print window: may it? It says when that is over. */

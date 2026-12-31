@@ -874,6 +874,7 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
   page.on("will-prevent-unload", (event) => {
     if (win.isDestroyed()) return;
     if (one?.phoneMayGo) return event.preventDefault(); // they were just asked in the bar
+    const had = BrowserWindow.getFocusedWindow();
     // A sheet on a hidden or minimized window is never seen.
     if (win.isMinimized()) win.restore();
     win.show();
@@ -904,6 +905,7 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
     // The page stays put, so the load we may have started will never finish —
     // don't let the hang backstop read that as a stuck load and reload.
     clearLoadHangTimer();
+    one?.giveBack(had);
   });
 
   // Right-click Cut/Copy/Paste. Electron ships no default context menu, so
