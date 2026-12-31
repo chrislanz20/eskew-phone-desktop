@@ -29,7 +29,15 @@
       let left = 15;
       const wait = document.getElementById("wait");
       const tick = () => {
-        if (left <= 0) { wait.textContent = "Trying now"; location.href = "eskewapp://retry"; return; }
+        if (left <= 0) {
+          wait.textContent = "Trying now";
+          location.href = "eskewapp://retry";
+          // A try that starts takes this page away within 25 seconds. Still here
+          // after 30: it was refused (a sign-out was up), so count again.
+          left = 15;
+          setTimeout(tick, 30000);
+          return;
+        }
         wait.textContent = "Trying again in " + left-- + " seconds";
         setTimeout(tick, 1000);
       };
