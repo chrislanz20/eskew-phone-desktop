@@ -920,6 +920,54 @@ tests["a crashed phone behind Cases"] = async function () {
   ok("the phone crashes with the panel closed, four times: back each time, and the app never closes itself", back.length === 4 && back.every(Boolean) && !a.gone && (await a.shut().catch(() => false)) && (await a.caseKept().catch(() => false)), back.join());
   if (!a.gone) await a.quit().catch(() => {});
 };
+// Review 30: every word, light and button of the bar is about something that can go away on its own. What it says
+// afterwards is what is so. (check-cover.js, rule W, does the same in every order.)
+tests["the bar says what is so"] = async function () {
+  const a = await behindCases("true-bar"), PHONE = `page("https://eskewphone.info")`;
+  const says = () => a.in("bar", "document.getElementById('phone-label').textContent"), is = (what, ms = 12000) => until(async () => (await says()) === what, ms);
+  const js = (code) => a.main(`${PHONE}.mainFrame.executeJavaScript(${JSON.stringify(code)}, true)`);
+  const calls = async (answered) => { await js("ring(false); 1"); await is("Ringing", 4000); if (answered) { await a.click("phone", "#answer"); await is("On a call", 4000); } const was = await says(); await a.click("bar", '[data-id="close"]'); await sleep(400); return was; };
+  // It crashes, and is mended. LIVE_MENDS_IN: each one is a first crash, see the test above.
+  const crash = async () => { const was = await a.born(), seen = []; a.main(`${PHONE}.forcefullyCrashRenderer()`).catch(() => {}); await until(async () => { seen.push(await says()); const b = await a.born(); return b && b !== was; }, 15000); await sleep(1500); return seen; };
+  for (const [name, answered, word] of [["a call", true, "On a call"], ["ringing", false, "Ringing"]]) {
+    const before = await calls(answered), seen = await crash(), after = await says();
+    await js("eskewDesktop.setCallActive(false); 1"); await sleep(300);
+    ok(`${name}, the panel closed, the phone page crashes: the button no longer says it`, before === word && seen.at(-1) !== word && after === "Phone" && (await says()) === "Phone", JSON.stringify([before, seen, after, await says()]));
+    await sleep(LIVE_MENDS_IN);
+  }
+  let was = await a.born(), before = await calls(true);
+  await js("removeEventListener('beforeunload', guard); setTimeout(() => location.reload(), 50); 1"); await until(async () => { const b = await a.born(); return b && b !== was; }, 12000); await sleep(1500);
+  ok("a call, the panel closed, the phone page is loaded again: the button says Phone", before === "On a call" && (await says()) === "Phone", JSON.stringify([before, await says()]));
+
+  // The clock of a computer that slept: the page said nothing for longer than a call can go without. (Waking itself loads the page again.)
+  before = await calls(true); await js("clearInterval(beat); 1");
+  await a.main("globalThis.realNow = Date.now; Date.now = () => realNow() + 91000; 1"); const lapsed = await is("Phone", 3000); await a.main("Date.now = realNow; 1");
+  ok("a call, then a night asleep: the button no longer says it", before === "On a call" && !!lapsed, JSON.stringify([before, await says()]));
+  await js("document.getElementById('end').click(); 1"); await sleep(500);
+
+  // What a question says, once what it is about is over.
+  await calls(true); a.main("E.app.quit()").catch(() => {});
+  const words = async () => (await a.bar()).words, asked = await until(async () => /on a call/.test(await words()) && (await words()), 6000);
+  await js("document.getElementById('end').click(); 1"); await sleep(500); const then = await words();
+  ok("Quit asks about a call, and it ends: the question is still there, and says so", /on a call/.test(asked) && !!then && !/on a call/.test(then), JSON.stringify([asked, then]));
+  await a.shot("57-the-call-ended-while-it-asked");
+  if (then) await a.click("bar", "#no"); await sleep(500);
+  ok("Keep it open: it is open, and nothing is asked any more", !a.gone && !(await words()) && (await a.caseKept()), JSON.stringify(await a.bar()));
+
+  // Cases: the loading line goes with the page that was loading, and Back is a case page.
+  state.casesHeld = []; const free = () => { const held = state.casesHeld || []; state.casesHeld = null; held.forEach((f) => f()); };
+  const line = () => a.in("bar", "document.body.classList.contains('loading')");
+  await a.in("cases", "note.value = ''; setTimeout(() => (location.href = '/tasks'), 50); 1"); const runs = await until(line, 5000); free();
+  await until(async () => (await a.in("cases", "location.pathname")) === "/tasks", 12000); await sleep(500); const goes = !(await line());
+  state.casesDown = true; await a.click("bar", '[data-id="reload"]');
+  const message = () => a.main(`pages().some((w) => w.getURL().includes("cases-message"))`); const down = await until(message, 12000); await sleep(500);
+  const off = [await line(), ...(await a.in("bar", `["back", "forward"].map((n) => document.querySelector('[data-id="' + n + '"]').disabled)`))];
+  state.casesDown = false; await until(async () => (await a.in("cases", "location.pathname").catch(() => "")) === "/tasks", 25000); await sleep(800);
+  ok("Cases loads, is offline, and is back: the loading line and Back are there only when they can be", !!runs && goes && !!down && off.join() === "false,true,true", JSON.stringify([runs, goes, down, off]));
+  const trail = []; for (let i = 0; i < 3; i++) { await a.click("bar", '[data-id="back"]'); await sleep(1500); trail.push(await a.main(`pages().map((w) => w.getURL()).find((u) => /eskew-os|cases-message/.test(u))`)); if (!/\/tasks$/.test(trail.at(-1))) break; }
+  ok("Cases was offline: Back is the page before it, never the app's own message", trail.every((u) => u.startsWith("https:")) && !/\/tasks$/.test(trail.at(-1)), trail.join(" "));
+  await a.shot("58-back-after-offline"); await a.stop();
+};
 tests["a stuck phone behind Cases"] = async function () {
   const a = await behindCases("stuck");
   const first = await a.born();
@@ -1901,7 +1949,11 @@ tests["signed out, nothing a case page left open can be pressed"] = async functi
   const seen = async () => (await a.cases()).seen;
   const back = async () => { await onScreen(a, { shut: true }); await sleep(300); await onScreen(a, { shut: true }); await a.in("phone", "eskewDesktop.phonePerson('ana', true)"); await until(seen, 6000);
     for (const wc of [FIRST, SECOND]) await until(() => js(wc, "document.readyState === 'complete' && location.protocol === 'https:' && !!document.getElementById('note')"), 12000); await sleep(500); };
-  const front = (wc) => a.main(`(() => { const w = ${wc === FIRST ? "main_()" : "E.BrowserWindow.getAllWindows().find((w) => w !== main_())"}; w.show(); w.focus(); ${wc}.focus(); return 1; })()`).then(() => sleep(300));
+  const front = (wc) => a.main(`(() => { const w = ${wc === FIRST ? "main_()" : "E.BrowserWindow.getAllWindows().find((w) => w !== main_())"}; w.show(); w.focus(); ${wc}.focus(); return 1; })()`).then(() => sleep(300)).then(async () => {
+    // And a real click of the mouse on its title: Windows gives the keyboard to a new window only after one. An earlier test that used the
+    // keyboard leaves its own (hidden) app in front, and then every key pressed here went to that one.
+    const at = await a.main(`(() => { const w = ${wc === FIRST ? "main_()" : "E.BrowserWindow.getAllWindows().find((w) => w !== main_())"}, b = w.getBounds(); return E.screen.dipToScreenPoint({ x: Math.round(b.x + b.width / 2), y: b.y + 16 }); })()`);
+    winClick(at.x, at.y); await sleep(300); await a.main(`${wc}.focus()`); await sleep(200); });
   const rightClick = async (wc, sel) => {
     const at = await js(wc, `(() => { const e = document.querySelector("${sel}"); e.scrollIntoView({ block: "nearest" }); const r = e.getClientRects()[0]; return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`);
     await a.main(`(() => { globalThis.M = null; for (const type of ["mouseDown", "mouseUp"]) ${wc}.sendInputEvent({ type, x: ${at.x}, y: ${at.y}, button: "right", clickCount: 1 }); return 1; })()`);

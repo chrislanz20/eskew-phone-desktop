@@ -23,7 +23,9 @@
 //      the screen: its right-click menu is closed and a press in it does nothing, and its own question,
 //      Print and file picker are nobody's to answer
 //   S  somebody who only ever says yes gets there
-// Fifty days are written out: the orders the reviews found, and what a sweep for more like them did. Then every
+//   W  the bar says what is true: ringing, on a call, offline, loading, "isn't saved", "not responding", each for
+//      exactly as long as it is so, whatever becomes of the page it is about
+// A hundred days are written out: the orders the reviews found, and what a sweep for more like them did. Then every
 // command in src/commands.ts is pressed under every cover there is.
 "use strict";
 const path = require("path"), Module = require("module"), { EventEmitter } = require("events");
@@ -59,7 +61,7 @@ class Contents extends EventEmitter {
     this.ipc = new EventEmitter(); this.url = ""; this.words = []; this.times = this.presses = 0; this.loading = false; this.pictures = false; this.hung = false; this.waiting = []; this.nav = 0; this.guard = false;
     this.cover = /shell-preload/.test(prefs.preload || "") && !!prefs.sandbox; this.loads = 0;
     this.session = { setPreloads() {} }; this.zoomLevel = 0;
-    this.navigationHistory = { canGoBack: () => false, canGoForward: () => false };
+    this.navigationHistory = { canGoBack: () => false, canGoForward: () => false, length: () => 0 };
     this.mainFrame = { get url() { return this.of.url; }, of: this, executeJavaScript: (js) => (/window\.open/.test(js) ? this.mainScript(js) : new Promise((r) => this.whenAwake(() => r(/hasChildNodes/.test(js) && !this.url && !this.written)))) };
   }
   setAudioMuted(on) { this.muted = on; }
@@ -75,7 +77,7 @@ class Contents extends EventEmitter {
   /** Cut or Paste in its right-click menu: words of this person, like typing. (The app's own message page has no box.) */
   changed() { if (this.cover || this.gone || this.crashed || !this.holds) return; if (day.covered(this)) day.failed = new Broken("D", `pasted on ${day.name(this)} under its cover`); this.words.push({ id: `pasted ${++day.word}`, shown: new Set() }); this.times++; this.presses++; }
   isDestroyed() { return !!this.gone; } isCrashed() { return !!this.crashed; } isFocused() { return focused === this; }
-  isLoadingMainFrame() { return this.loading; }
+  isLoadingMainFrame() { return this.loading; } isLoading() { return this.loading; }
   getURL() { return this.url; } getUserAgent() { return "test"; } setUserAgent() {} setWindowOpenHandler(f) { this.opens = f; } insertCSS() { return Promise.resolve(); }
   focus() { if (this.gone || focused === this) return; focused = this; this.emit("focus"); }
   whenAwake(f) { if (this.hung) this.waiting.push(f); else f(); }
@@ -184,7 +186,7 @@ class Day {
   async open(off) {
     this.win = focusedWindow = new Window({});
     this.shell = new OneShell(this.win, {
-      isCallActive: () => this.call !== null, retryPhone: () => { this.phone.reload(); }, callNow: () => (this.call ? this.call.moves : null), closing: () => this.approved, dial: () => { this.dials = (this.dials || 0) + 1; }, showWindow() {}, bringToFront() {}, installUpdate: () => this.end("Restart now"),
+      isCallActive: () => this.call !== null, phoneCall: () => (this.call ? (this.call.answered ? "call" : "ringing") : null), retryPhone: () => { this.phone.reload(); }, callNow: () => (this.call ? this.call.moves : null), closing: () => this.approved, dial: () => { this.dials = (this.dials || 0) + 1; }, showWindow() {}, bringToFront() {}, installUpdate: () => this.end("Restart now"),
       stay: () => { this.approved = false; this.leaving = null; },
       used: () => { if (this.approved && !this.goingDown) { this.approved = false; this.leaving = null; } },
       askInBox: (text) => new Promise((r) => { this.box = r; this.asks(text, "box"); }),
@@ -192,6 +194,10 @@ class Day {
     this.phone = this.shell.phone.webContents; this.phone.url = PHONE + "/calls"; this.phone.nav = 1;
     this.phone.guard = this.r() < 0.6;
     this.phone.on("will-prevent-unload", (e) => this.shell.phoneMayGo && e.preventDefault()); // main.ts; else today's box about the call, and they stay
+    // main.ts: a phone page that crashed, or that another one replaced, has no call any more. (Up to d2ac74d it cleared its own flag at a crash, and told the bar nothing.)
+    const gone = () => { this.call = null; this.untold = false; this.shell.callChanged?.(); };
+    this.phone.on("render-process-gone", gone); if (this.shell.callChanged) this.phone.on("did-navigate", gone);
+    this.phone.on("did-fail-load", (_e, code) => code !== -3 && this.shell.setPhoneStatus?.("offline"));
     if (!off) { this.shell.showCases("show"); this.found(); this.arrives(); } if (this.r() < 0.7) this.shell.setPanel("open");
     if (!off && this.r() < 0.6) this.second();
     await pass(100); this.trail = [];
@@ -251,7 +257,7 @@ class Day {
   holds(p) { const b = this.box_; return !!b && b.kind !== "picker" && !b.dead && p !== this.phone && this.pages().includes(p); }
   locksOne() { return this.win.boxed || !!this.box_; }
   /** Its page is gone. The browser engine takes its question away; Print and the picker stay until somebody shuts them. */
-  boxLoses(p) { const b = this.box_; if (!b || b.p !== p) return; b.dead = true; if (!this.shell.casesShown) seen.boxesCutOff++;
+  boxLoses(p) { const b = this.box_; if (!b || b.p !== p) return; b.dead = true; setTimeout(() => this.pages().forEach((x) => x !== this.phone && x !== p && !x.hung && x.waiting.splice(0).forEach((f) => f())), 5); if (!this.shell.casesShown) seen.boxesCutOff++;
     if (b.kind === "question" && b.on && !b.press) p.deaf = true; // Electron 33 takes it away and never answers it: no page in there takes a click or a key again (measured on Windows)
     if (b.kind === "question" || !b.on || b.on.webContents === p) this.box_ = null; }
   /** OK, Print or Open is pressed in it. */
@@ -310,7 +316,7 @@ class Day {
   // ---- what the person sees and presses
   saysStopped() { if (!this.doubled) this.failed = new Broken("E", "Cases stopped working, it says, and nothing crashed twice"); }
   sees(state) {
-    const n = state.notice; this.notice = n; if (/stopped working/.test(n?.text || "")) this.saysStopped();
+    const n = state.notice; this.notice = n; this.bar = state; if (/stopped working/.test(n?.text || "")) this.saysStopped();
     if (n?.tone === "ask" ? n.n === this.drawn : !this.drawn) return;
     if (this.drawn && !this.pressing) this.unsay(this.drawn); // taken away without an answer
     this.drawn = n?.tone === "ask" ? n.n : 0;
@@ -393,6 +399,7 @@ class Day {
     const was = this.approved;
     if (answered) { if (!this.call || this.call.answered) return; this.call = { ...this.call, answered: true, moves: ++this.calls, told: false }; }
     else { if (this.call) return; this.call = { answered: false, moves: ++this.calls, told: false }; this.shell.onRing(); }
+    if (answered) this.shell.callChanged ? this.shell.callChanged() : this.shell.onRingOver();
     if (was) this.approved = false, this.leaving = null; // main.ts callMoved (df408b8)
     this.shell.callCameIn();
     if (was) this.forget();
@@ -433,7 +440,7 @@ class Day {
       boxOpens: () => { this.win.boxed = true; }, boxCloses: () => { this.win.boxed = false; },
       rightClick: () => this.rightClick(typed, this.one([{}, { linkURL: "https://example.com/x" }, { selectionText: "some words" }, { isEditable: true, misspelledWord: "teh", dictionarySuggestions: ["the"] }])), pick: () => this.pick(),
       opensBox: () => this.opensBox(typed, this.one(["question", "print", "viewer", "picker"]), this.one([0, 0, 5, 40])), boxPress: () => this.boxPress(), records: () => typed.records(), stopsRecording: () => typed.stopsRecording(), shutsSmall: () => this.shell.lifted?.close(),
-      ring: () => this.rings(false), answer: () => this.rings(true), hangUp: () => { this.call = null; this.untold = false; this.shell.onCallActive(false); },
+      ring: () => this.rings(false), answer: () => this.rings(true), hangUp: () => { const was = this.call; this.call = null; this.untold = false; this.shell.callChanged ? this.shell.callChanged() : was && this.shell.onCallActive(false); },
       yes: () => this.press(true), no: () => this.press(false),
       back: () => this.goBack(typed), panel: () => this.shell.press("phone"), barCrash: () => this.shell.ready(),
     };
@@ -445,8 +452,23 @@ class Day {
     this.pages().forEach((x) => this.covered(x) || x.words.forEach((w) => w.shown.clear()));
     if (this.coverOf(p) === cover && !p.crashed) this.failed = new Broken("B", `"Go back" was pressed and ${this.name(p)} is still covered`);
   }
+  /** What the bar says of the phone page and of Cases, against what is so. */
+  honest() {
+    if (this.over || !this.bar) return;
+    this.found();
+    const { phone, loading, notice: n } = this.bar, wrong = (what) => { throw new Broken("W", what); };
+    const is = this.phone.crashed || !this.phone.url.startsWith(PHONE) ? "offline" : this.call ? (this.call.answered ? "call" : "ringing") : new URL(this.phone.url).pathname === "/login" ? "signin" : "ok";
+    if (phone !== is && !this.untold && !(is === "signin" && phone === "ok")) wrong(`the button says "${phone}", and it is "${is}"`); // a sign-in page counts after a second and a half
+    if (loading !== (!!this.shell.casesShown && !!this.cases?.loading)) wrong(`the loading line is ${loading ? "there, and nothing loads" : "gone, and Cases still loads"}`);
+    if (/on a call/.test(n?.text) && !this.call && !this.untold) wrong(`"${n.text}" and there is no call`);
+    if (/ has something that isn't saved/.test(n?.text) && this.shell.going?.page?.wc.crashed) wrong(`"${n.text}" and that page crashed`);
+    if (/isn't answering/.test(n?.text) && !this.pages().some((p) => p.hung)) this.slowSince ??= T.now; else this.slowSince = null;
+    if (this.slowSince !== null && T.now - this.slowSince > 200) wrong(`"${n.text}" and every page answers`);
+    if (/not responding/.test(n?.text) && this.cases && !this.cases.hung) wrong(`"${n.text}" and it answers again`);
+  }
   check() {
     if (this.failed) throw this.failed;
+    this.honest();
     // A box that locks the window never keeps anybody from Answer and End, and the phone comes home after it.
     const view = this.shell.phone, homes = Window.all.filter((w) => !w.gone && w.contentView.children.includes(view)), away = homes[0] !== this.win, should = !!this.call && !this.win.isEnabled();
     if (homes.length !== 1) throw new Broken("L", `the phone page is in ${homes.length} windows`);
@@ -481,11 +503,36 @@ class Day {
   }
 }
 
+/** Every way the phone page can go, with each thing the bar can say of it. */
+const GOES = {
+  "crashes": (d) => d.phone.dies(true), "crashes and loads again": async (d) => { d.phone.dies(true); await pass(50); d.phone.url = PHONE + "/calls"; d.phone.reload(); await pass(5000); },
+  "loads again by itself": async (d) => { d.phone.guard = false; d.phone.trip = null; d.phone.replaced(true); d.phone.url = PHONE + "/calls"; d.phone.crashed = false; d.phone.emit("did-navigate", {}, d.phone.url); await pass(100); },
+  "loads again and the site is down": async (d) => { d.phone.replaced(true); d.phone.url = "chrome-error://x"; d.phone.emit("did-fail-load", {}, -105, "", PHONE + "/calls", true); await pass(100); },
+  "is the app's own page for no connection": async (d) => { d.phone.replaced(true); d.phone.url = "file:///connection-error.html"; d.shell.setPhoneStatus?.("offline"); d.phone.emit("did-navigate", {}, d.phone.url); await pass(100); },
+};
 /** The three orders of the ninth review, two each of the tenth, eleventh and twelfth. */
 const WRITTEN = {
   "Cases hangs while quitting, words typed on the phone meanwhile": async (d) => { d.r = () => 0.9; await d.open(); d.shell.setPanel("open"); d.cases.hung = true; d.end("Close anyway"); await pass(700); d.type(d.phone); d.type(d.phone); await pass(500); d.wake(d.cases); await pass(9000); },
   "a second window reloads slowly, typing goes on before the new page is there": async (d) => { d.r = () => 0.9; await d.open(); d.second(); const w = d.children[0], p = w.webContents; p.guard = false; d.type(p); d.cmd("reload", null, () => d.shell.reloadActive(false)); await pass(200); d.press(true); await pass(300); d.type(p); d.type(p); await pass(14000); },
   "a picture is still loading, words typed after the question": async (d) => { d.r = () => 0.3; await d.open(); d.phone.loading = d.phone.pictures = true; d.type(d.phone); d.end("Close anyway"); await pass(1700); d.type(d.phone); d.press(true); await pass(4000); if (!d.over && !d.asking()) throw new Broken("K", "nothing was asked"); },
+  ...Object.fromEntries(Object.entries(GOES).flatMap(([goes, how]) => ["ringing", "a call"].map((what) => [`${what}, the phone panel closed, and the phone page ${goes}`, async (d) => {
+    d.r = () => 0.5; await d.open(); d.shell.setPanel("closed"); d.rings(false); if (what === "a call") d.rings(true); d.shell.setPanel("closed"); await pass(500); d.check();
+    await how(d); d.check(); await pass(5000); d.check(); d.steps().hangUp(); await pass(500); d.check(); d.rings(false); await pass(500); d.check(); }]))),
+  ...Object.fromEntries([["ends", (d) => d.steps().hangUp()], ["dies with its page", (d) => d.phone.dies(true)]].map(([goes, how]) => [`Quit asks about the call, and the call ${goes}`, async (d) => {
+    d.r = () => 0.5; await d.open(); d.rings(false); d.rings(true); await pass(300); d.end("Close anyway"); await pass(3000); if (!/on a call/.test(d.notice?.text)) throw new Broken("W", "it never asked");
+    how(d); await pass(1000); d.check(); if (!d.asking()) throw new Broken("W", "the question went by itself"); d.press(true); await pass(5000); d.check(); if (!d.over) throw new Broken("S", "yes, and the app is still there"); }])),
+  "Reload asks about words on the phone, and the phone page crashes": async (d) => {
+    d.r = () => 0.5; await d.open(); d.shell.setPanel("open"); d.type(d.phone); d.trayReload(); await pass(3000); if (!/^Phone has something/.test(d.notice?.text)) throw new Broken("W", "it never asked"); d.phone.dies(true); await pass(10); d.check(); },
+  "Quit asks about words in Cases, and Cases crashes": async (d) => {
+    d.r = () => 0.5; await d.open(); d.phone.guard = false; d.type(d.cases); d.end("Close anyway"); await pass(3000); if (!/isn't saved/.test(d.notice?.text)) throw new Broken("W", "it never asked"); d.cases.dies(true); await pass(3000); d.check();
+    if (/isn't saved/.test(d.notice?.text)) throw new Broken("W", `it still says: ${d.notice.text}`); },
+  "Quit asks about a page that isn't answering, and it was only slow": async (d) => {
+    d.r = () => 0.5; await d.open(); const c = d.cases; c.hung = true; d.end("Close anyway"); await pass(4000); if (!/isn't answering/.test(d.notice?.text)) throw new Broken("W", "it never asked"); d.wake(c); await pass(300);
+    if (/isn't answering/.test(d.notice?.text)) throw new Broken("W", `it still says: ${d.notice.text}`); },
+  "Cases is loading, and crashes": async (d) => { d.r = () => 0.9; await d.open(); d.shell.loadCases(CASES + "/b"); await pass(1000); d.check(); d.cases.dies(true); d.check(); await pass(100); d.check(); },
+  "Cases hangs, Reload, and it answers again before anybody says yes": async (d) => {
+    d.r = () => 0.5; await d.open(); const c = d.cases; c.hung = true; c.emit("unresponsive"); await pass(3000); d.press(false); await pass(100); d.cmd("bar-reload", null, () => d.shell.press("reload")); await pass(3000); if (!/not responding/.test(d.notice?.text)) throw new Broken("W", "it never asked");
+    d.wake(c); await pass(100); d.check(); },
   "a switch in the phone, nothing typed, then quit": async (d) => { d.r = () => 0.5; await d.open(); d.shell.setPanel("open"); d.flip(d.phone); d.end("Close anyway"); await pass(4000); if (!d.over && !d.asking()) throw new Broken("K", "nothing was asked"); },
   "Reset, Cases is turned on while the cache clears, a note is typed there": async (d) => { d.r = () => 0.5; await d.open(true); d.end("Reset now", () => new Promise((r) => setTimeout(r, 9000))); await pass(1000); d.wants(() => d.shell.showCases("show")); await pass(4000); if (d.cases) { d.type(d.cases); d.type(d.cases); } await pass(9000); },
   "Sign out asks, Reload on the phone, a call is answered, Sign out is cancelled": async (d) => {
@@ -517,7 +564,7 @@ const WRITTEN = {
     d.r = () => 0.5; await d.open(); d.cases.hung = true; d.end("Close anyway"); await pass(300); const g = d.shell.going; const go = d.pressSignOut(); await pass(10);
     if (d.shell.going !== g || (await go) !== false) throw new Broken("D", "it took the place of Quit"); },
   "a file picker is open in Cases, a call rings, is answered, and ends": async (d) => {
-    d.r = () => 0.5; await d.open(); d.win.boxed = true; d.rings(false); await pass(1500); d.check(); d.rings(true); await pass(1500); d.check(); d.win.boxed = false; await pass(1500); d.check(); d.win.boxed = true; await pass(1500); d.check(); d.call = null; d.shell.onCallActive(false); await pass(1500); d.check(); },
+    d.r = () => 0.5; await d.open(); d.win.boxed = true; d.rings(false); await pass(1500); d.check(); d.rings(true); await pass(1500); d.check(); d.win.boxed = false; await pass(1500); d.check(); d.win.boxed = true; await pass(1500); d.check(); d.steps().hangUp(); await pass(1500); d.check(); },
   "a third window opened from the second, a note in it, and the second is closed": async (d) => {
     d.r = () => 0.5; await d.open(); if (!d.children.length) d.second(); const two = d.children[0]; d.second(false, two.webContents); const three = d.children.at(-1); if (three === two) throw new Broken("K", "no third window"); d.type(three.webContents);
     two.close(); await pass(3000); d.check(); if (!two.gone || three.gone || !three.webContents.words.length) throw new Broken("K", "closing one closed another");

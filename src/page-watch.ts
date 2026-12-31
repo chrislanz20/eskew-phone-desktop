@@ -50,16 +50,19 @@ export function neverFilled(wc: WebContents): Promise<boolean> {
 let looks = 0;
 /** Is there something on the page that isn't saved, typed or by the page's own "leave
     without saving?" (typing-preload.ts)? "" = no. Anything done later is another answer. */
-export function unsaved(wc: WebContents): Promise<string> {
+export function unsaved(wc: WebContents, later?: (text: string) => void): Promise<string> {
   if (wc.isDestroyed() || wc.isCrashed()) return Promise.resolve("");
   const answerTo = `typing:is-${++looks}`;
   const look = new Promise<string>((done) => {
+    let tooLate = false;
     const late = setTimeout(() => {
-      if (!wc.isDestroyed()) wc.ipc.removeAllListeners(answerTo);
+      tooLate = true;
+      if (!later && !wc.isDestroyed()) wc.ipc.removeAllListeners(answerTo);
       done(SILENT);
     }, 1500);
     wc.ipc.once(answerTo, (_e, text: unknown) => {
       clearTimeout(late);
+      if (tooLate && typeof text === "string") later?.(text); // it was only slow: what is on the bar about it can be put right
       done(typeof text === "string" ? text : SILENT);
     });
     // A key pressed just before the cover came down gets there first.

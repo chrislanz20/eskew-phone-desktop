@@ -10,7 +10,7 @@ const out = path.resolve(process.argv[2] || "shots/rules");
 const some = process.argv[3]?.split(","); // "11,12": only those
 const RULES = [
   ["1 one ringer", "one-shell.js", /cancel: d\.resourceType === "mainFrame" \|\| d\.resourceType === "subFrame"/, "cancel: false", "one ringer, and dialing only in the phone", "and never inside a case page"],
-  ["2 the keyboard stays", "one-shell.js", /this\.phoneStatus = "ringing";/, 'this.phoneStatus = "ringing"; this.setPanel("open", { focus: true });', "a ring never takes the keyboard", "ring: every letter landed in the case box"],
+  ["2 the keyboard stays", "one-shell.js", /onRing\(\) \{(?=\s+if)/, 'onRing() { this.setPanel("open", { focus: true });', "a ring never takes the keyboard", "ring: every letter landed in the case box"],
   ["3 waking comes before a draft", "main.js", /(?<=reloading window"\);\s+if \(mainWindow && !mainWindow\.isDestroyed\(\)\) \{\s+)phonePage\(mainWindow\)\.reloadIgnoringCache\(\);/, "", "a ring never takes the keyboard|sound and wake during a call", "wake with a half-typed text: the phone gets its fresh start at once"],
   ["4 ask before closing", "main.js", /if \(one && !closeApproved\) \{/, "if (false) {", "closing and updating ask first", "quit asks first"],
   ["5 dialing only in the phone", "one-shell.js", /case "cannot-dial":/, 'case "cannot-dial": electron_1.shell.openExternal(url);', "one ringer, and dialing only in the phone", "911 from a case link is never dialed or handed to the computer"],
@@ -63,6 +63,9 @@ const RULES = [
   ["54 every page is asked, whatever its address is", "page-watch.js", /if \(wc\.mainFrame\.url !== ""\)/, 'if (!wc.mainFrame.url.startsWith("https:")) return Promise.resolve(true); if (wc.mainFrame.url !== "")', "a second window is asked, whatever its address is", "its X: it asks, and the words are still there"],
   ["52 a page that records is ended at Sign out", "one-shell.js", /p\.mic \|\| (?=p\.box)/, "", "signed out, nobody is listening", "a voice note is being recorded in Cases, Sign out: nothing is recorded any more, and the other window keeps its words"],
   ["51 an end the app made itself is no crash", "one-shell.js", /const ours = !!p\?\.ended;/, "const ours = false;", "the app ends the Cases pages itself: no crash", "the same twice within 30 seconds, then one real crash: both are open every time, and nobody says that Cases stopped working"],
+  ["55 a call ends with its page", "main.js", /phoneCall\.gone\(\);(?= \/\/)/, "", "the bar says what is so", "a call, the panel closed, the phone page is loaded again: the button says Phone"],
+  ["56 the bar asks when the page last said so", "phone-call.js", /this\.clock\(\) - this\.saidAt < this\.ttl/, "true", "the bar says what is so", "a call, then a night asleep: the button no longer says it"],
+  ["57 Back never leads to the app's own message", "one-shell.js", /this\.forgetMessages\(\);/, "", "the bar says what is so", "Cases was offline: Back is the page before it, never the app's own message"],
   // Last: without the rule the app closes and opens itself, and that copy is nobody's to stop.
   ["18 a crash mended long ago is over", "case-rules.js", /return f\.read \? "later" : "page";/, 'return "later";', "a crashed phone behind Cases", "the phone crashes with the panel closed, four times: back each time, and the app never closes itself"],
 ];

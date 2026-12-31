@@ -48,6 +48,7 @@ import {
 } from "./one-window";
 import { CASES_PARTITION } from "./one-switch";
 import { isEmptyPage, neverFilled, unsaved } from "./page-watch";
+import type { Call } from "./phone-call";
 
 const ASSETS = path.join(__dirname, "..", "assets");
 const CASES_MESSAGE = path.join(ASSETS, "cases-message.html");
@@ -68,6 +69,8 @@ export type PhoneStatus = "ok" | "ringing" | "call" | "signin" | "offline";
 
 export interface ShellDeps {
   isCallActive(): boolean;
+  /** What the phone page does now (phone-call.ts). */
+  phoneCall(): Call;
   /** The app was told to close, and stays open after all. */
   stay(): void;
   /** The app is closing for good, and the person has already been asked. */
@@ -84,8 +87,10 @@ export interface ShellDeps {
   askInBox(text: string, yes: string, no: string): Promise<boolean>;
 }
 
-/** `n` is its own number: a press counts only for the one it was made on. */
-type Notice = { n: number; text: string; yes?: string; no?: string; tone: "ask" | "info"; done: (yes: boolean | null) => void };
+type Held = Map<Page, { born: number; silent: boolean }>;
+/** `n` is its own number: a press counts only for the one it was made on. `text`: words about a call or a page
+    that can change while they are on the bar are worked out each time they are drawn. */
+type Notice = { n: number; text: string | (() => string); yes?: string; no?: string; tone: "ask" | "info"; done: (yes: boolean | null) => void };
 
 /** A page somebody can type on: the phone, Cases, or a second Cases window. */
 interface Page {
@@ -98,6 +103,8 @@ interface Page {
   readonly why: Set<unknown>;
   /** Somebody used it since the last question. */
   used: boolean;
+  /** Goes up when what was on it is gone: it crashed, or another page came. */
+  born: number;
   /** The address on its way to it. */
   next: string;
   /** The person said yes: it may go without asking again. */
@@ -128,6 +135,8 @@ interface Going {
   readonly pages: () => Page[];
   readonly words: string;
   readonly ask: (typed: boolean, silent: boolean, callActive: boolean) => Promise<boolean | null>;
+  /** The pages that had something unsaved, or didn't answer, at the last look, and which page each was then. */
+  readonly held?: Held;
   readonly last?: () => Promise<void>;
   /** Yes to everything: the pages stay covered until they are gone. */
   done?: boolean;
@@ -140,11 +149,13 @@ export class OneShell {
   private casesShown = false;
   private page: CasePage = NO_PAGE;
   private panel: Panel = "closed";
-  private phoneStatus: PhoneStatus = "ok";
-  private phoneArrived = false;
+  /** Is the phone site's own page there? null = none has come yet. false = the last one failed, crashed, or
+      is the app's own "can't connect" page. */
+  private phoneUp: boolean | null = null;
+  /** It has been the sign-in page for longer than a moment. */
+  private signinSeen = false;
   private lastFocused: "cases" | "phone" = "cases";
   private casesUrl = CASES_ORIGIN;
-  private casesLoading = false;
   private showingMessage = false;
   private loadTimer: NodeJS.Timeout | null = null;
   private slideTimer: NodeJS.Timeout | null = null;
@@ -282,7 +293,6 @@ export class OneShell {
     this.cases = this.casesPage = null;
     this.page = NO_PAGE;
     this.lastOpened = { url: "", at: 0 };
-    this.casesLoading = false;
     v.setVisible(false);
     if (!this.win.isDestroyed()) this.win.contentView.removeChildView(v);
     for (const w of this.caseWindows.keys()) if (!w.isDestroyed()) w.destroy();
@@ -329,10 +339,13 @@ export class OneShell {
       is closed, Answer and End with it. In a call the phone page then moves, as it is, to a
       small window on top, right where its panel was, and comes back when the box is closed. */
   private keepCallInReach(): void {
-    const inCall = !this.win.isDestroyed() && (this.phoneStatus === "ringing" || this.deps.isCallActive());
-    if (!inCall && this.callTimer) clearInterval(this.callTimer);
-    if (!inCall) this.callTimer = null;
-    else this.callTimer ??= setInterval(() => this.keepCallInReach(), 300);
+    const inCall = !this.win.isDestroyed() && this.deps.phoneCall() !== null;
+    if (inCall) this.callTimer ??= setInterval(() => this.keepCallInReach(), 300);
+    else if (this.callTimer) {
+      clearInterval(this.callTimer);
+      this.callTimer = null;
+      this.push(); // over, maybe only because the page said nothing for too long
+    }
     const stuck = inCall && !this.win.isEnabled() && this.win.isVisible() && !this.win.isMinimized();
     if (stuck === !!this.lifted) return;
     log.info(`[one] the window is ${stuck ? "locked in a call: the phone moves to its own" : "free: the phone is back"}`);
@@ -505,6 +518,7 @@ export class OneShell {
       p.stuck = false;
       // Its own question goes. Once they pressed Reload on it, it is theirs: see endCasesProcess.
       if (mine && this.going === mine && (this.ask || p !== this.casesPage)) this.stop();
+      this.push();
     });
   }
 
@@ -524,7 +538,7 @@ export class OneShell {
       words: "Loading...",
       ask: async () => {
         if (!p.stuck) return false; // it came back: nothing will be killed
-        const yes = await this.askInBar("Cases is not responding. Reloading restarts every Cases window, and anything typed there and not saved will be lost.", "Reload", "Keep waiting");
+        const yes = await this.askInBar(() => (p.stuck ? "Cases is not responding. Reloading restarts every Cases window, and anything typed there and not saved will be lost." : "Cases is answering again. Reload it anyway?"), "Reload", "Keep waiting");
         pressed = yes === true;
         return yes;
       },
@@ -546,6 +560,7 @@ export class OneShell {
       cover: null,
       why: new Set(),
       used: false,
+      born: 0,
       next: "",
       mayGo: false,
       trip: { go: () => undefined, at: 0 },
@@ -583,9 +598,14 @@ export class OneShell {
     const fresh = (): void => {
       p.stuck = p.box = false;
       p.mic = "";
+      p.born++;
       p.question?.close();
+      this.push(); // a question may be about what was there
     };
-    p.wc.on("render-process-gone", fresh);
+    p.wc.on("render-process-gone", () => {
+      fresh();
+      if (this.going?.page === p) this.stop(); // the page that was asked about is gone
+    });
     p.wc.on("did-navigate", () => {
       fresh();
       p.mend = null;
@@ -595,6 +615,13 @@ export class OneShell {
     p.wc.on("did-stop-loading", () => p.wc.isLoadingMainFrame() || settle());
     p.wc.on("did-navigate-in-page", () => p.wc.isLoadingMainFrame() || settle());
     p.wc.on("did-fail-load", (_e, _code, _desc, url, main) => main && url === p.next && settle());
+    p.wc.on("did-fail-load", (_e, code, _desc, _url, main) => {
+      if (!main || code === -3) return;
+      p.stuck = false; // the browser engine's error page took its place
+      p.born++;
+      if (this.going?.page === p) this.stop();
+      this.push();
+    });
     return p;
   }
 
@@ -684,8 +711,18 @@ export class OneShell {
         this.unlock();
       },
       unsaved: async (p) => {
-        const text = await unsaved(p.wc);
+        const born = p.born;
+        const hold = (text: string): void => {
+          if (text === "" || (g.kind === "end" && p === this.phonePage && this.deps.isCallActive())) g.held?.delete(p); // a call has words of its own
+          else g.held?.set(p, { born, silent: text === SILENT });
+        };
+        const text = await unsaved(p.wc, (late) => {
+          if (this.going !== g || p.born !== born) return;
+          hold(late);
+          this.push();
+        });
         if (text !== SILENT) p.stuck = false; // it answers
+        hold(text);
         return text;
       },
       used: (p) => p.used,
@@ -785,15 +822,33 @@ export class OneShell {
   private async leave(p: Page, yes: string, act: () => void): Promise<void> {
     if (p.wc.isDestroyed()) return;
     const where = p === this.casesPage ? "Cases" : p === this.phonePage ? "Phone" : "The second Cases window";
+    const held: Held = new Map();
     const g: Going = {
       kind: "leave",
+      held,
       page: p,
       pages: () => [p],
       words: "Loading...",
-      ask: (_typed, silent) =>
-        this.askInBar(silent ? `${where} isn't answering. Something typed there may not be saved.` : `${where} has something that isn't saved.`, yes, "Keep it"),
+      ask: () =>
+        this.askInBar(() => {
+          const now = this.stillHeld(held);
+          if (now.silent) return `${where} isn't answering. Something typed there may not be saved.`;
+          return now.typed ? `${where} has something that isn't saved.` : `Nothing in ${where} is unsaved any more.`;
+        }, yes, "Keep it"),
     };
     if ((await this.go(g)) === true) this.replace(p, g.words, act);
+  }
+
+  private stillHeld(held: Held): { typed: boolean; silent: boolean } {
+    const there = [...held].filter(([p, was]) => !p.wc.isDestroyed() && p.born === was.born);
+    return { typed: there.length > 0, silent: there.some(([, was]) => was.silent) };
+  }
+
+  /** The words of a question about the end of everything, for as long as it is on the bar: the call may end
+      or die meanwhile, a page that crashes takes its unsaved words with it, and one that was only slow
+      answers after all. A yes looks again anyway. */
+  private endWords(onCall: boolean, held: Held): string {
+    return leaveQuestion({ callActive: onCall && this.deps.isCallActive(), ...this.stillHeld(held) }) ?? (onCall ? "The call has ended. Anything not saved will be lost." : "Nothing is unsaved any more.");
   }
 
   private replace(p: Page, words: string, act: () => void): void {
@@ -808,25 +863,30 @@ export class OneShell {
 
   /** A call is ringing: the panel opens by itself. The keyboard stays put. */
   onRing(): void {
-    this.phoneStatus = "ringing";
     if (this.panel === "closed") this.setPanel("open");
     else this.push();
     this.keepCallInReach();
   }
 
-  onRingOver(): void {
-    if (this.phoneStatus === "ringing") this.setPhoneStatus(this.deps.isCallActive() ? "call" : "ok");
-  }
-
-  onCallActive(active: boolean): void {
-    if (active && this.phoneStatus !== "ringing") this.setPhoneStatus("call");
-    if (!active) this.setPhoneStatus("ok");
-  }
-
-  setPhoneStatus(s: PhoneStatus): void {
-    this.phoneStatus = s;
+  /** Something about the call is another way now, whatever it is: draw what is so. */
+  callChanged(): void {
     this.push();
     this.keepCallInReach();
+  }
+
+  /** What the Phone button says. Worked out from what is so each time it is drawn, and kept nowhere. */
+  private phoneStatus(): PhoneStatus {
+    if (this.phoneUp === false) return "offline";
+    return this.deps.phoneCall() ?? (this.signinSeen && this.onSignIn() ? "signin" : "ok");
+  }
+
+  private onSignIn(): boolean {
+    try {
+      const u = new URL(this.phone.webContents.getURL());
+      return u.origin === PHONE_ORIGIN && u.pathname.split("/")[1] === "login";
+    } catch {
+      return false;
+    }
   }
 
   // ---- The phone site -----------------------------------------------------
@@ -846,13 +906,15 @@ export class OneShell {
     });
     // A failed load still "finishes", under the phone site's own address. Only a
     // page that really arrived may clear "Phone is offline".
-    wc.on("did-fail-load", (_e, code, _desc, _url, main) => {
-      if (main && code !== -3) this.phoneArrived = false;
-    });
+    const there = (up: boolean): void => {
+      this.phoneUp = up;
+      this.push();
+    };
+    wc.on("did-fail-load", (_e, code, _desc, _url, main) => main && code !== -3 && there(false));
+    wc.on("render-process-gone", () => there(false));
     wc.on("did-navigate", (_e, url) => {
-      this.phoneArrived = isPhoneUrl(url);
+      there(isPhoneUrl(url));
       this.signOutOver(); // the page that asked is gone
-      this.onRingOver(); // and the one that rang
     });
     // The bar is the handle that moves the window. A page's own drag areas would
     // swallow clicks, and its top bar no longer needs room for the Mac's buttons.
@@ -867,23 +929,16 @@ export class OneShell {
 
   /** Signed out of the phone means no calls ring here, so it must be seen. */
   private checkSignIn(): void {
-    const signedOut = (): boolean => {
-      try {
-        const u = new URL(this.phone.webContents.getURL());
-        return u.origin === PHONE_ORIGIN && u.pathname.split("/")[1] === "login";
-      } catch {
-        return false;
-      }
-    };
-    if (!this.phoneArrived) return;
+    if (!this.phoneUp) return;
     if (this.signinTimer) clearTimeout(this.signinTimer);
-    if (!signedOut()) {
-      if (this.phoneStatus === "signin" || this.phoneStatus === "offline") this.setPhoneStatus("ok");
-      return;
+    if (!this.onSignIn()) {
+      this.signinSeen = false;
+      return this.push();
     }
     this.signinTimer = setTimeout(() => {
-      if (this.win.isDestroyed() || !signedOut()) return;
-      this.setPhoneStatus("signin");
+      if (this.win.isDestroyed() || !this.onSignIn()) return;
+      this.signinSeen = true;
+      this.push();
       if (this.panel === "closed") this.setPanel("open");
     }, 1500);
   }
@@ -920,12 +975,13 @@ export class OneShell {
     wc.on("focus", () => (this.lastFocused = "cases"));
     this.applyCaseRules(p, this.win);
 
-    wc.on("did-start-loading", () => this.setLoading(true));
+    wc.on("did-start-loading", () => this.push());
+    wc.on("render-process-gone", () => this.push());
     wc.on("did-stop-loading", () => {
       if (wc !== this.cases?.webContents) return;
       this.stopLoadTimer();
       this.page = settled(this.page);
-      this.setLoading(false);
+      this.push();
     });
     wc.on("did-navigate", (_e, url) => {
       if (wc !== this.cases?.webContents) return;
@@ -1082,8 +1138,21 @@ export class OneShell {
     if (isCasesUrl(url)) {
       this.casesUrl = url;
       this.showingMessage = false;
+      this.forgetMessages();
+    } else if (url.startsWith("file:")) {
+      this.showingMessage = true;
+      this.page = NO_PAGE;
     }
     this.push();
+  }
+
+  /** Back and Forward go from case page to case page: "Cases didn't load" was never one of them. */
+  private forgetMessages(): void {
+    const h = this.cases?.webContents.navigationHistory;
+    if (!h) return;
+    for (let i = h.length() - 1; i >= 0; i--) {
+      if (i !== h.getActiveIndex() && h.getEntryAtIndex(i)?.url.startsWith("file:")) h.removeEntryAtIndex(i);
+    }
   }
 
   private loadCases(url: string): void {
@@ -1133,11 +1202,6 @@ export class OneShell {
     this.showingMessage = true;
     this.casesPage!.mayGo = true;
     this.cases.webContents.loadFile(CASES_MESSAGE, { search: why }).catch(() => log.error("[one] cases message did not load"));
-    this.push();
-  }
-
-  private setLoading(on: boolean): void {
-    this.casesLoading = on;
     this.push();
   }
 
@@ -1200,11 +1264,13 @@ export class OneShell {
       question left the bar with no answer: the phone page is still asking it. */
   async okToSignOut(): Promise<boolean | null> {
     if (!this.casePages().length) return true; // nothing to ask about, cover or hold
+    const held: Held = new Map();
     return this.go({
       kind: "out",
+      held,
       pages: () => this.casePages(),
       words: "Signing out...",
-      ask: (typed, silent) => this.askInBar(leaveQuestion({ callActive: false, typed, silent })!, "Sign out anyway", "Keep it open"),
+      ask: () => this.askInBar(() => this.endWords(false, held), "Sign out anyway", "Keep it open"),
     });
   }
 
@@ -1227,15 +1293,16 @@ export class OneShell {
   async okToEnd(yes: string, last?: () => Promise<void>): Promise<boolean> {
     if (this.boxOpen) return false;
     const inBox = this.going?.kind === "end" && !this.going.done;
+    const held: Held = new Map();
     const ok = await this.go({
       kind: "end",
+      held,
       pages: () => [this.phonePage, ...this.casePages()],
       words: "Closing...",
       ask: (typed, silent, callActive) => {
-        const q = leaveQuestion({ callActive, typed, silent })!;
-        if (!inBox) return this.askInBar(q, yes, "Keep it open");
+        if (!inBox) return this.askInBar(() => this.endWords(callActive, held), yes, "Keep it open");
         this.boxOpen = true;
-        return this.deps.askInBox(q, yes, "Keep it open").finally(() => (this.boxOpen = false));
+        return this.deps.askInBox(leaveQuestion({ callActive, typed, silent })!, yes, "Keep it open").finally(() => (this.boxOpen = false));
       },
       last,
     });
@@ -1258,7 +1325,7 @@ export class OneShell {
 
   /** A question in the bar. Nothing is covered or locked while it waits. null = it
       was taken away unanswered (another question, or the cases went). */
-  askInBar(text: string, yes: string, no: string): Promise<boolean | null> {
+  askInBar(text: Notice["text"], yes: string, no: string): Promise<boolean | null> {
     this.ask?.done(null);
     this.deps.showWindow();
     return new Promise((resolve) => {
@@ -1442,11 +1509,11 @@ export class OneShell {
       panel,
       cases: this.casesShown,
       panelW: layout(w, 0, "open").phone.width,
-      phone: this.phoneStatus,
-      loading: this.casesShown && this.casesLoading,
+      phone: this.phoneStatus(),
+      loading: this.casesShown && !!this.cases?.webContents.isLoading(),
       canBack: !!h?.canGoBack() && !this.showingMessage,
       canForward: !!h?.canGoForward() && !this.showingMessage,
-      notice: n ? { n: n.n, text: n.text, yes: n.yes, no: n.no, tone: n.tone } : null,
+      notice: n ? { n: n.n, text: typeof n.text === "string" ? n.text : n.text(), yes: n.yes, no: n.no, tone: n.tone } : null,
     });
   }
 

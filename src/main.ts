@@ -26,6 +26,7 @@ import { CallWaiting, caseView, isPerson, NOBODY, ownerAtStart, ownerGone, owner
 import { clearCaseLogin, readOwner, sameOnDisk, saveOwner } from "./one-switch";
 import { attachContextMenu, installApplicationMenu } from "./edit-menu";
 import { showsNothing } from "./page-watch";
+import { PhoneCall } from "./phone-call";
 import {
   DIAL_SCHEME,
   dialLinkFromArgv,
@@ -116,15 +117,14 @@ let isShowingErrorPage = false;
 // and behaves exactly as before.
 // ---------------------------------------------------------------------------
 const CALL_ACTIVE_TTL_MS = 90000; // 3 missed heartbeats == call presumed dead
-let callActiveFlag = false;
-let callActiveAt = 0;
+const phoneCall = new PhoneCall(CALL_ACTIVE_TTL_MS);
 // Set whenever a recovery action was suppressed/deferred because of a live
 // call — the call-ended transition uses it to re-run the health check so a
 // genuinely broken window still gets fixed right after the call.
 let suppressedDuringCall = false;
 
 function isCallActive(): boolean {
-  return callActiveFlag && Date.now() - callActiveAt < CALL_ACTIVE_TTL_MS;
+  return phoneCall.active;
 }
 
 function loadConnectionError(
@@ -138,7 +138,6 @@ function loadConnectionError(
   const qs = params.toString();
   const fileUrl = `file://${ERROR_PAGE}${qs ? `?${qs}` : ""}`;
   isShowingErrorPage = true;
-  one?.setPhoneStatus("offline");
   phonePage(win).loadURL(fileUrl).catch(() => {
     // If we can't even load the local error file, the install is broken;
     // there's nothing useful left to do from this process.
@@ -567,6 +566,7 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
   one = casesOn
     ? new OneShell(win, {
         isCallActive,
+        phoneCall: () => phoneCall.now,
         stay: () => {
           isQuitting = closeApproved = false;
         },
@@ -690,6 +690,10 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
     phoneLeaving = false;
   };
   page.on("did-navigate", stays);
+  if (one) page.on("did-navigate", () => {
+    phoneCall.gone(); // the page that rang or talked is not there any more
+    one?.callChanged();
+  });
   page.on("did-stop-loading", stays);
   page.on("did-finish-load", () => {
     log.info(`[main] did-finish-load: ${stripQuery(page.getURL())}`);
@@ -804,7 +808,8 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
     // The flag was set by a renderer that no longer exists — clear it so a
     // stale "call active" can't suppress the recovery reload (or anything
     // else) for up to a TTL after the crash.
-    callActiveFlag = false;
+    phoneCall.gone();
+    one?.callChanged();
     clearUnresponsiveDeferral();
     if (details.reason === "clean-exit") return;
     recover(win, `App crashed (${details.reason})`);
@@ -1232,6 +1237,7 @@ app.whenReady().then(() => {
     (_event, said: unknown) => {
       const win = mainWindow;
       if (!win || win.isDestroyed()) return;
+      phoneCall.ring();
       callMoved();
       one?.onRing();
       // Already on top in its own small window: the keyboard stays in the box that is open.
@@ -1250,7 +1256,8 @@ app.whenReady().then(() => {
   // also stops flashing on its own once the window gains focus.)
   ipcMain.on("eskew:call-ended", () => {
     if (isCallActive()) callMoved(); // answered
-    one?.onRingOver();
+    phoneCall.ringOver();
+    one?.callChanged();
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.flashFrame(false);
     }
@@ -1265,11 +1272,9 @@ app.whenReady().then(() => {
   // call/caller detail).
   ipcMain.on("eskew:call-active", (_event, active: unknown) => {
     const next = active === true;
-    const wasActive = callActiveFlag;
-    callActiveFlag = next;
-    if (next) callActiveAt = Date.now();
+    const wasActive = phoneCall.heard(next);
     if (next && !wasActive) callMoved();
-    if (next !== wasActive) one?.onCallActive(next);
+    one?.callChanged();
     if (wasActive === next) return;
     log.info(`[main] call-active: ${next}`);
     // Call just ended: if any soft recovery was held back while it was live,

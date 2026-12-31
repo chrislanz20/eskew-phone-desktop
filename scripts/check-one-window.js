@@ -105,9 +105,22 @@ eq(r.freeName("a.pdf", (x) => have.has(x)), "a (2).pdf");
 eq(r.freeName("b", (x) => have.has(x)), "b (1)");
 eq(r.freeName("..\\..\\x.exe", () => false).includes("\\"), false);
 
+const src0 = (f) => fs.readFileSync(path.join(__dirname, "../src", f), "utf8");
+// ONE CALL STATE (phone-call.ts): what the page said last, and when.
+{
+  const { PhoneCall } = require("../dist/phone-call.js"); let t = 1e6; const c = new PhoneCall(90000, () => t), says = () => `${c.now} ${c.active}`;
+  eq(says(), "null false"); c.heard(true); c.ring(); eq(says(), "ringing true"); c.ringOver(); eq(says(), "call true", "answered");
+  c.gone(); eq(says(), "null false", "its page is gone"); eq(c.heard(false), false, "and a late no changes nothing"); eq(says(), "null false");
+  c.heard(true); t += 60000; eq(c.heard(true), true, "still"); t += 60000; eq(says(), "call true", "the page said so a minute ago"); t += 30000; eq(says(), "null false", "nothing for 90 seconds, or a night asleep");
+  c.ring(); eq(says(), "ringing false", "a ring from a page that never says it talks: it rings, and holds nothing back"); t += 90000; eq(says(), "null false");
+  c.heard(true); c.ring(); c.heard(false); eq(says(), "null false", "over is over, for the ring too");
+}
+// And nobody has a copy of it: the shell asks, main.ts tells it only that something is another way now.
+eq([/phoneStatus =|casesLoading|callActiveFlag/.test(src0("one-shell.ts") + src0("main.ts")), src0("main.ts").split("new PhoneCall(").length - 1], [false, 1]);
+
 // RULE 2: the ring path never moves the keyboard.
 const src = fs.readFileSync(path.join(__dirname, "../src/one-shell.ts"), "utf8");
-const ring = src.slice(src.indexOf("  onRing(): void {"), src.indexOf("  onRingOver(): void {"));
+const ring = src.slice(src.indexOf("  onRing(): void {"), src.indexOf("  /** Something about the call"));
 assert(ring.length > 50 && !/focus/.test(ring), "onRing must not touch focus"); n++;
 // Both sites keep the locks today's app has.
 const main = fs.readFileSync(path.join(__dirname, "../src/main.ts"), "utf8");
@@ -152,7 +165,7 @@ eq(/getOSProcessId\(\);\s+if \(!pid\) return;\s+for \(const x of this\.allPages\
 eq(/const ours = !!p\?\.ended;\s+if \(p\) p\.ended = false;[\s\S]{0,250}= !ours && Date\.now\(\) - last < 30000 \? again : open;\s+if \(!ours\) last = Date\.now\(\);/.test(S), true, "the mark counts once, always opens again, and starts no clock; a real crash keeps the 30 seconds");
 // Ended with a question of Electron's own open, a page never takes a click or a key again: there are none of those.
 eq([/disableDialogs: true/.test(S), (S.match(/webPreferences: this\.casesPrefs\(\)/g) || []).length, /own\.apply|window\.(alert|confirm)\b(?! = )/.test(read("cases-preload.ts"))], [true, 2, false], "a case page's alert and question are the app's own, in every Cases window");
-eq(/end\(r\.response === 0 && this\.may\("case-box"\)\)/.test(S) && /p\.question\?\.close\(\);\s+\};\s+p\.wc\.on\("render-process-gone", fresh\)/.test(S), true, "OK asks again when it is pressed, and a page that is gone leaves no question behind");
+eq(/end\(r\.response === 0 && this\.may\("case-box"\)\)/.test(S) && /p\.question\?\.close\(\);[^\n]*\n[^\n]*\n\s+\};\s+p\.wc\.on\("render-process-gone", \(\) => \{\s+fresh\(\)/.test(S), true, "OK asks again when it is pressed, and a page that is gone leaves no question behind");
 eq([/up: \(menu\) => \(this\.caseMenu = menu\)/.test(S), /"notifications"/.test(S)], [true, false], "the window knows the menu of a case page, and Cases has no pop-ups to leave behind");
 eq(/one\?\.command\(name, about\)/.test(M), true, "the app menu ends in the gate");
 
