@@ -88,6 +88,7 @@ export const NO_GATE: Record<string, string> = {
   // What the pages report. Nothing on a page moves for these.
   "eskew:set-badge": "a number on the icon",
   "eskew:person": "who is signed in",
+  "eskew:sign-out-stands": "a question about the yes it already got",
   "eskew:stay-signed-in": "the answer to Sign out, given on the phone page",
   "shell:ready": "the bar has loaded",
   "cases:going-to": "remembered for the page's own question",

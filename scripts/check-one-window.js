@@ -223,6 +223,8 @@ eq(/if \(first && one\) offerInPanel\(first\.req\);/.test(M), true, "a phone lin
 eq(M.split("offerInPanel(").length - 1, 2, "a Call goes through the gate: only the one that opened the app doesn't");
 
 eq([/disableBlinkFeatures: "ScriptedSpeechRecognition,ScriptedSpeechSynthesis,DocumentPictureInPictureAPI"/.test(S), /onHeadersReceived\(\{ urls: \[`\$\{CASES_ORIGIN\}\/\*`\], types: \["mainFrame"\] \}[\s\S]{0,300}"picture-in-picture=\(\)"/.test(S), S.split("webPreferences: this.casesPrefs()").length], [true, true, 3], "no case page listens for speech, speaks aloud, or puts a video in a window of its own");
+// A yes to Sign out counts only if it still stands when the phone page hears it.
+eq([/invoke\("eskew:before-sign-out"\)\.then\(\(yes\) => \(yes === true \? ipcRenderer\.sendSync\("eskew:sign-out-stands"\) : yes\)\)/.test(read("preload.ts")), /event\.returnValue = !one \|\| !fromPhone\(event\) \|\| one\.signOutStands\(\);/.test(M)], [true, true], "Go back takes the yes back");
 // The microphone at Sign out: a page that has it is ended. The app marks it, and the page takes the mark off when every track is stopped.
 eq(/if \(yes && permission === "media"\) current\?\.micGiven\(wc, details\.isMainFrame\);\s+callback\(yes\);/.test(S), true, "marked before the page has it");
 eq(/if \(p\?\.mic === "page"\) p\.mic = "";/.test(S) && /p\.stuck = p\.box = false;\s+p\.mic = "";/.test(S), true, "only the page itself takes it off, or another page in its place");

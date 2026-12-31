@@ -1299,6 +1299,9 @@ app.whenReady().then(() => {
     if (left) waitingCall.drop();
   });
   ipcMain.handle("eskew:before-sign-out", (event) => (one && fromPhone(event) ? one.may("sign-out") && one.okToSignOut() : true));
+  ipcMain.on("eskew:sign-out-stands", (event) => {
+    event.returnValue = !one || !fromPhone(event) || one.signOutStands();
+  });
   ipcMain.on("eskew:stay-signed-in", (event) => {
     if (fromPhone(event)) one?.signOutOver();
   });

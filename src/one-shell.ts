@@ -1206,6 +1206,13 @@ export class OneShell {
     });
   }
 
+  /** The phone page has heard the yes and signs out now. Does it still count? Only while the case pages
+      are covered: once a cover is off ("Go back", or Quit and then "Keep it open"), somebody may have typed
+      there, and nobody asked about that. */
+  signOutStands(): boolean {
+    return !this.casePages().length || (this.going?.kind === "out" && this.going.done === true);
+  }
+
   /** The phone page has its answer, or is gone, or somebody else signed in: nobody
       waits for one from the bar, and a yes pressed there now is nobody's. */
   signOutOver(): void {

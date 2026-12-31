@@ -29,6 +29,7 @@
 const path = require("path"), Module = require("module"), { EventEmitter } = require("events");
 const arg = (n, d) => { const i = process.argv.indexOf("--" + n); return i > 0 ? process.argv[i + 1] : d; };
 const NO_TABLE = !require("fs").existsSync(path.join(path.resolve(arg("dist", path.join(__dirname, "..", "dist"))), "commands.js"));
+let finished = false; process.on("exit", () => { if (!finished) { console.log("BROKEN it stopped before the end"); process.exitCode = 1; } }); // a day that waits for ever ends node, and node says 0
 const DIST = path.resolve(arg("dist", path.join(__dirname, "..", "dist"))), DAYS = +arg("days", 4000), FIRST = +arg("seed", 1), STEPS = 45;
 
 // ---- a clock of our own ------------------------------------------------------
@@ -347,6 +348,13 @@ class Day {
   cmd(name, about, old) { if (this.shell.command) this.shell.command(name, about); else old(); }
   /** main.ts "eskew:before-sign-out". */
   pressSignOut() { return !this.shell.may || this.shell.may("sign-out") ? this.shell.okToSignOut() : Promise.resolve(false); }
+  /** Sign out, the whole way. The yes reaches the phone page `stall` ms late: it hangs. preload.ts then asks whether that yes still stands. */
+  async signsOut(stall = 0) {
+    const nav = this.phone.nav, ok = await this.pressSignOut(); if (stall) await new Promise((r) => setTimeout(r, stall));
+    if (!ok || this.over || nav !== this.phone.nav || this.phone.crashed || (this.shell.signOutStands && !this.shell.signOutStands())) return false;
+    try { this.pages().slice(1).forEach((p) => this.lost(p, p.words)); } catch { return false; }
+    this.shell.showCases("hide"); this.shell.signOutOver(); return true;
+  }
   trayReload() { this.cmd("tray-reload", null, () => this.phone.reload()); }
   /** All that a press could have moved, on any page and off them. Where the keyboard is may change: a cover has it. */
   moved() {
@@ -399,7 +407,7 @@ class Day {
       save: () => { if (!typed.hung) typed.words = []; },
       quit: () => this.end("Close anyway", () => new Promise((r) => setTimeout(r, this.one([0, 700, 3000])))),
       restart: () => this.end("Restart now"), reset: () => this.end("Reset now", () => new Promise((r) => setTimeout(r, 400))),
-      signOut: () => { const go = this.pressSignOut(); void go.then((ok) => { if (!ok || this.over) return; try { this.pages().slice(1).forEach((p) => this.lost(p, p.words)); } catch { return; } this.shell.showCases("hide"); this.pages().slice(1).forEach((p) => (p.words = [])); this.shell.signOutOver(); if (this.wantsCases !== false && this.r() < 0.6) this.shell.showCases("show"); }); },
+      signOut: () => { void this.signsOut(this.one([0, 0, 0, 6000, 12000])).then((out) => { if (!out) return; this.pages().slice(1).forEach((p) => (p.words = [])); if (this.wantsCases !== false && this.r() < 0.6) this.shell.showCases("show"); }); },
       openLate: () => { const from = this.one(this.pages().filter((p) => p !== this.phone && !p.crashed && p.url.startsWith("https:"))), how = from && this.asksForWindow(from); if (how) setTimeout(() => this.over || from.gone || from.crashed || this.windowComes(from, how), this.one([5, 300, 3000])); }, // frozen meanwhile, it still comes: it was allowed before
       reload: () => { focusedWindow = this.win; this.pressedUnder("the bar's Reload", () => this.shell.press("reload")); },
       trayReload: () => this.pressedUnder("the tray's Reload", () => this.trayReload()),
@@ -439,6 +447,7 @@ class Day {
     const view = this.shell.phone, homes = Window.all.filter((w) => !w.gone && w.contentView.children.includes(view)), away = homes[0] !== this.win, should = !!this.call && !this.win.isEnabled();
     if (homes.length !== 1) throw new Broken("L", `the phone page is in ${homes.length} windows`);
     if (away === should || (away && this.untold)) this.awry = 0;
+    if (away !== this.wasAway) { this.wasAway = away; this.awry = 0; } // it moved since: not out yet, and not home yet, are two waits
     else if (T.now - (this.awry ||= T.now) > 1000) throw new Broken("L", should ? "a call, the window is locked, and nobody can press Answer or End" : "the phone page never came back");
     if (away) seen.lifted++;
     this.lock(); this.found(); this.hidden();
@@ -496,7 +505,8 @@ const WRITTEN = {
   "Sign out with no case page open, the phone's own sign-out fails, pressed again": async (d) => {
     d.r = () => 0.5; await d.open(true); if ((await d.pressSignOut()) !== true) throw new Broken("D", "the first press got no yes");
     if (d.shell.locked) throw new Broken("D", "nothing is covered, and everything pressed is dropped");
-    if ((await d.pressSignOut()) !== true) throw new Broken("D", "the second press does nothing"); },
+    if ((await d.pressSignOut()) !== true) throw new Broken("D", "the second press does nothing");
+    const late = d.signsOut(6000); await pass(7000); if (!(await late)) throw new Broken("D", "nothing was ever covered, and the yes counts for nothing"); },
   "Sign out over a case page, the phone's own sign-out fails, pressed again": async (d) => {
     d.r = () => 0.5; await d.open(); for (const n of ["first", "second"]) { const go = d.pressSignOut(); await pass(3000); if ((await go) !== true) throw new Broken("D", `the ${n} press got no yes`); } },
   "Quit, and a Sign out pressed before the cover is heard late": async (d) => {
@@ -602,6 +612,19 @@ const WRITTEN = {
     all.forEach((p, i) => { if (p.crashed || p.gone) throw new Broken("M", `${d.name(p)} is not open again`); if (how[i] === "was" && (p.nav !== was[i] || !p.words.length)) throw new Broken("K", `${d.name(p)} isn't as it was`); if (how[i] === "is" && p.nav === was[i]) throw new Broken("H", `${d.name(p)} still has its recording`); }); }])),
   "a frame inside a case page got the microphone, and the page itself let go of its own: Sign out ends it": async (d) => {
     d.r = () => 0.5; await d.open(); d.cases.records(false); d.cases.records(); d.cases.stopsRecording(); d.cases.listening = true; d.shell.showCases("hide"); await pass(3000); d.check(); },
+  // Sign out is allowed, the phone page hangs before it hears so, "Go back" is pressed and a note typed: they stay, and so does the note.
+  ...Object.fromEntries(["a recording", "a recording begun after it", "a file picker", "a file picker opened after it", "Print", "Print in the PDF viewer", "a question", "nothing"].map((what) => [`Sign out is allowed, the phone hangs, Go back, a note, ${what} open: the note stays`, async (d) => {
+    d.r = () => 0.5; await d.open(); const c = d.cases, nav = c.nav; if (what === "a recording") c.records(); if (what === "a file picker") d.opensBox(c, "picker");
+    const out = d.signsOut(9000); await pass(5000); if (!d.covered(c)) throw new Broken("O", "it isn't covered"); d.goBack(c); await pass(100); d.type(c); const note = c.words.at(-1); if (!note) throw new Broken("B", "nothing can be typed after Go back");
+    if (what === "a recording begun after it") c.records(); const box = { "a file picker opened after it": "picker", Print: "print", "Print in the PDF viewer": "viewer", "a question": "question" }[what]; if (box) d.opensBox(c, box);
+    await pass(9000); d.check(); if (await out) throw new Broken("O", "Go back was pressed, and they are signed out"); if (c.nav !== nav || c.crashed || !c.words.includes(note) || !d.shell.casesShown) throw new Broken("K", "the note is gone");
+    d.boxPress(); c.stopsRecording(); c.words = []; await pass(1000); if (!(await Promise.race([d.signsOut(), pass(3000).then(() => false)]))) throw new Broken("D", "Sign out pressed again does nothing"); await pass(3000); d.check(); }])),
+  "Sign out is allowed over a recording, the phone hangs, nobody goes back: it is still signed out": async (d) => {
+    d.r = () => 0.5; await d.open(); d.cases.records(); const out = d.signsOut(12000); await pass(20000); if (!(await out) || d.shell.casesShown) throw new Broken("O", "they are still signed in"); d.check(); },
+  "Sign out is allowed, the phone hangs, Go back, a note, Sign out again: the first yes is not the answer to the second question": async (d) => {
+    d.r = () => 0.5; await d.open(); d.cases.records(); const first = d.signsOut(9000), nav = d.cases.nav; await pass(5000); d.goBack(d.cases); await pass(100); d.type(d.cases); void d.pressSignOut(); await pass(1000); if (!d.asking()) throw new Broken("D", "the note was not asked about"); await pass(6000); d.check(); if ((await first) || d.cases.nav !== nav || !d.asking()) throw new Broken("K", "the note is gone, and the question was still open"); },
+  "Sign out is allowed, the phone hangs, Quit and Keep it open, a note: it stays": async (d) => {
+    d.r = () => 0.5; await d.open(); d.type(d.phone); d.cases.records(); const out = d.signsOut(9000), nav = d.cases.nav; await pass(3000); d.end("Close anyway"); await pass(1000); if (!d.asking()) throw new Broken("D", "Quit never asked"); d.press(false); await pass(300); d.type(d.cases); await pass(9000); d.check(); if ((await out) || d.cases.nav !== nav) throw new Broken("K", "the note is gone"); },
   "nothing is open on a case page, Sign out: the pages stay as they are": async (d) => {
     d.r = () => 0.5; await d.open(); const was = [d.cases.nav, d.children[0].webContents.nav].join(); d.opensBox(d.cases, "question"); await pass(100); d.boxPress(); await pass(100); d.shell.showCases("hide"); await pass(3000); d.shell.showCases("show"); await pass(3000); d.check(); if ([d.cases.nav, d.children[0].webContents.nav].join() !== was) throw new Broken("R", "they were loaded again for nothing"); },
   "Calls to file, Cases is too busy to hear it, Sign out, signed in again, and only then it wakes": async (d) => {
@@ -660,5 +683,6 @@ async function table(run) {
   const n = Object.values(broke).reduce((a, b) => a + b.length, 0) + (NO_TABLE ? 1 : 0);
   for (const [rule, list] of Object.entries(broke).sort()) console.log(`BROKEN ${rule}, ${list.length} days. First: ${list[0]}`);
   console.log(`check-cover: ${Object.keys(WRITTEN).length} written days and ${DAYS} days of ${STEPS} steps, ${n} broken. ${JSON.stringify(seen)}`);
+  finished = true;
   process.exit(n ? 1 : 0);
 })();

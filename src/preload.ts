@@ -27,7 +27,10 @@ contextBridge.exposeInMainWorld("eskewDesktop", {
   phonePerson: (person: string | null, cases: boolean | null) => ipcRenderer.send("eskew:person", person, cases),
   // Asked before Sign out does anything. true = go ahead, false = "Keep it open",
   // null = the question left the bar unanswered (the page still has its own).
-  beforeSignOut: (): Promise<boolean | null> => ipcRenderer.invoke("eskew:before-sign-out"),
+  // This page may have hung before it heard the yes, and "Go back" was pressed meanwhile: so it asks
+  // whether the yes still stands, and signs out in the same breath or not at all.
+  beforeSignOut: (): Promise<boolean | null> =>
+    ipcRenderer.invoke("eskew:before-sign-out").then((yes) => (yes === true ? ipcRenderer.sendSync("eskew:sign-out-stands") : yes)),
   // They answered on the page itself, or somebody else signed in: the bar stops asking.
   staySignedIn: () => ipcRenderer.send("eskew:stay-signed-in"),
   retryConnect: () => ipcRenderer.send("eskew:retry-connect"),
