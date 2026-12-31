@@ -834,8 +834,9 @@ const tests = {
     await until(async () => (await a.in("phone", "document.readyState")) === "complete"); await sleep(500);
     await a.main(`(() => { globalThis.boxes = []; E.dialog.showMessageBox = async (b) => { boxes.push(b.message); return { response: 0 }; };
       E.app.relaunch = () => req("fs").appendFileSync(${JSON.stringify(mark)}, "x"); })()`);
-    await a.in("phone", "ring(true)"); await a.click("phone", "#answer");
-    await a.in("phone", "eskewDesktop.phonePerson('ana', true)"); await sleep(1000);
+    await a.in("phone", "eskewDesktop.incomingCall({ from: '+13175550100', bringToFront: false }); eskewDesktop.phonePerson('ana', false); eskewDesktop.phonePerson('ana', true)"); await sleep(500);
+    ok("off and on again while it rings: nothing is asked yet", (await a.main("boxes.length")) === 0 && !a.gone);
+    await a.in("phone", "ring(true)"); await a.click("phone", "#answer"); await sleep(1000);
     ok("switched on in a call: nothing is asked and the call goes on", (await a.main("boxes.length")) === 0 && !a.gone);
     a.in("phone", "document.getElementById('end').click()").catch(() => {});
     ok("the call is over, one press on Open my cases: the app closes by itself", (await Promise.race([a.exited, sleep(8000).then(() => "still open")])) === 0);

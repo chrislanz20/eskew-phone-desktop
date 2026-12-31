@@ -1056,8 +1056,9 @@ let casesOffered = false;
 /** Their cases were switched on, or they signed in, while the phone-only window was open. Which window there is
     is decided as the app starts: so it says the cases are ready, and one press opens it again by itself. */
 async function offerCases(): Promise<void> {
-  const theirs = (): boolean => !oneWindow && owner.win && owner.live;
-  if (casesOffered || !theirs() || isCallActive()) return; // in a call: asked when it is over
+  // `win` is only ever true here because the phone site said so since this start, for the person who is in.
+  const theirs = (): boolean => !oneWindow && owner.win && owner.who !== null && !owner.out;
+  if (casesOffered || !theirs() || phoneCall.now !== null) return; // ringing or in a call: asked when it is over
   casesOffered = true;
   const { response } = await dialog.showMessageBox({
     type: "info",
@@ -1071,7 +1072,7 @@ async function offerCases(): Promise<void> {
   });
   if (response !== 0) return;
   casesOffered = false; // whatever stops it now, it is offered again
-  if (!theirs() || isCallActive()) return;
+  if (!theirs() || phoneCall.now !== null) return;
   log.info("[main] opening again to show the cases");
   reopening = true;
   quitApp();
@@ -1309,6 +1310,7 @@ app.whenReady().then(() => {
     if (isCallActive()) callMoved(); // answered
     phoneCall.ringOver();
     one?.callChanged();
+    void offerCases();
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.flashFrame(false);
     }
