@@ -1004,6 +1004,7 @@ tests["Cases didn't load is never a dead end"] = async function () {
   slow(); const covered = await m.reloadAndBack(), still = !!(await m.up(1000)), line = await a.in("bar", "document.body.classList.contains('loading')"); let had = tries(); await m.press(); const pressed = tries() - had, words = await m.says();
   ok("offline, Reload, Go back: the message is there, and Try again tries", covered && still && !line && pressed === 1, JSON.stringify({ covered, still, line, pressed, words }));
   await a.shot("59-message-trying");
+  await sleep(3500); // Electron 45 itself drops a second load of the same address for about 3 s: only after that is it the app that leaves it alone
   had = tries(); await m.press(); await sleep(2500); const again = tries() - had, now = await m.says(); free();
   ok("Try again pressed twice: the first try is left alone, and it is Cases that comes", again === 0 && now === "Trying now" && !!(await m.is("/tasks", 8000)), JSON.stringify({ again, now }));
 
