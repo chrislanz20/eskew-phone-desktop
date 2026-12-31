@@ -526,6 +526,11 @@ const WRITTEN = {
   "Quit asks about words in Cases, and Cases crashes": async (d) => {
     d.r = () => 0.5; await d.open(); d.phone.guard = false; d.type(d.cases); d.end("Close anyway"); await pass(3000); if (!/isn't saved/.test(d.notice?.text)) throw new Broken("W", "it never asked"); d.cases.dies(true); await pass(3000); d.check();
     if (/isn't saved/.test(d.notice?.text)) throw new Broken("W", `it still says: ${d.notice.text}`); },
+  "Cases hangs, Reload, it answers, yes to that, and it hangs again: it asks again before anything is lost": async (d) => {
+    d.r = () => 0.5; await d.open(); d.type(d.cases); const c = d.cases; c.hung = true; c.emit("unresponsive"); await pass(3000); d.press(false); await pass(100); d.cmd("bar-reload", null, () => d.shell.press("reload")); await pass(3000);
+    d.wake(c); await pass(100); if (!/answering again/.test(d.notice?.text)) throw new Broken("W", `it says: ${d.notice?.text}`);
+    const mild = d.notice.n; c.hung = true; c.emit("unresponsive"); d.shell.press("yes", mild); await pass(100); if (!/not responding/.test(d.notice?.text) || d.notice.n === mild) throw new Broken("K", "a press on the words before counts for the new ones");
+    d.wake(c); await pass(100); c.hung = true; d.press(true); c.emit("unresponsive"); await pass(6000); d.check(); if (c.crashed || !/not responding/.test(d.notice?.text)) throw new Broken("K", `every Cases window restarted, or it never asked: ${d.notice?.text}`); },
   "Quit asks about a page that isn't answering, and it was only slow": async (d) => {
     d.r = () => 0.5; await d.open(); const c = d.cases; c.hung = true; d.end("Close anyway"); await pass(4000); if (!/isn't answering/.test(d.notice?.text)) throw new Broken("W", "it never asked"); d.wake(c); await pass(300);
     if (/isn't answering/.test(d.notice?.text)) throw new Broken("W", `it still says: ${d.notice.text}`); },

@@ -14,7 +14,7 @@ export class PhoneCall {
   private saidAt = 0;
 
   /** `ttl`: after so long without a word from the page, the call is over. */
-  constructor(private readonly ttl: number, private readonly clock: () => number = Date.now) {}
+  constructor(private readonly ttl: number, private readonly clock: () => number = () => Date.now()) {}
 
   ring(): void {
     this.rings = true;

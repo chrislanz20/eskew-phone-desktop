@@ -85,11 +85,11 @@
       // notice that is gone by the time it is let go presses nothing on the next one.
       let drawn = null;
       function draw(notice) {
-        if (notice && $("words").textContent !== notice.text) $("words").textContent = notice.text; // the same question can have other words now: a call that ended
         if (drawn === (notice && notice.n)) return;
         drawn = notice && notice.n;
         for (const b of document.querySelectorAll("#notice button")) b.remove();
         if (!notice) return;
+        $("words").textContent = notice.text;
         $("notice").className = notice.tone;
         for (const id of ["no", "yes"]) {
           if (!notice[id]) continue;

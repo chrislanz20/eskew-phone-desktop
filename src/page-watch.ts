@@ -39,11 +39,18 @@ export async function showsNothing(wc: WebContents): Promise<boolean> {
 
 /** Did nothing ever arrive in this window? A window without an address still waits for its page,
     unless the page that opened it wrote into it. No answer is not a yes. */
-export function neverFilled(wc: WebContents): Promise<boolean> {
+export function neverFilled(wc: WebContents, later?: () => void): Promise<boolean> {
   if (wc.isDestroyed() || wc.isCrashed()) return Promise.resolve(true);
   if (wc.mainFrame.url !== "") return Promise.resolve(false);
-  const late = new Promise<boolean>((r) => setTimeout(() => r(false), 1500));
+  let tooLate = false;
+  const late = new Promise<boolean>((r) =>
+    setTimeout(() => {
+      tooLate = true;
+      r(false);
+    }, 1500)
+  );
   const answer = wc.mainFrame.executeJavaScript("!document.body?.hasChildNodes()").then((v: unknown) => v === true, () => true); // refused: there is no page yet
+  void answer.then((nothing) => tooLate && nothing && later?.()); // held up, and empty after all
   return Promise.race([answer, late]);
 }
 
@@ -69,5 +76,5 @@ export function unsaved(wc: WebContents, later?: (text: string) => void): Promis
     setTimeout(() => !wc.isDestroyed() && wc.send("typing:look", answerTo), 50);
   });
   // Whatever its address is, every page is asked. Only a page still on its way holds nothing.
-  return neverFilled(wc).then((nothing) => (nothing ? "" : look));
+  return neverFilled(wc, () => later?.("")).then((nothing) => (nothing ? "" : look));
 }

@@ -89,8 +89,9 @@ export interface ShellDeps {
 
 type Held = Map<Page, { born: number; silent: boolean }>;
 /** `n` is its own number: a press counts only for the one it was made on. `text`: words about a call or a page
-    that can change while they are on the bar are worked out each time they are drawn. */
-type Notice = { n: number; text: string | (() => string); yes?: string; no?: string; tone: "ask" | "info"; done: (yes: boolean | null) => void };
+    that can change while they are on the bar are worked out each time they are drawn, and other words are
+    another question: it gets a new number, so a press on its way to the old words counts for nothing. */
+type Notice = { said?: string; n: number; text: string | (() => string); yes?: string; no?: string; tone: "ask" | "info"; done: (yes: boolean | null) => void };
 
 /** A page somebody can type on: the phone, Cases, or a second Cases window. */
 interface Page {
@@ -510,6 +511,7 @@ export class OneShell {
       if (this.allPages().some((x) => x.question)) return;
       log.warn("[one] a case page is not answering");
       p.stuck = true;
+      this.push();
       if (this.going || !this.may("case-stuck")) return;
       end();
       mine = this.going;
@@ -531,6 +533,7 @@ export class OneShell {
   private async endCasesProcess(pressed: boolean): Promise<void> {
     const p = this.casesPage;
     if (!p) return;
+    let warned = false;
     const ok = await this.go({
       kind: "leave",
       page: p,
@@ -538,13 +541,16 @@ export class OneShell {
       words: "Loading...",
       ask: async () => {
         if (!p.stuck) return false; // it came back: nothing will be killed
-        const yes = await this.askInBar(() => (p.stuck ? "Cases is not responding. Reloading restarts every Cases window, and anything typed there and not saved will be lost." : "Cases is answering again. Reload it anyway?"), "Reload", "Keep waiting");
+        const yes = await this.askInBar(() => {
+          warned = p.stuck; // the words they read are the ones they say yes to
+          return warned ? "Cases is not responding. Reloading restarts every Cases window, and anything typed there and not saved will be lost." : "Cases is answering again. Reload it anyway?";
+        }, "Reload", "Keep waiting");
         pressed = yes === true;
         return yes;
       },
     });
     if (ok === null) return;
-    if (p.stuck) return ok ? this.replace(p, "Loading...", () => this.endCases(p)) : undefined;
+    if (p.stuck && warned) return ok ? this.replace(p, "Loading...", () => this.endCases(p)) : undefined;
     if (ok) this.stop();
     if (pressed) this.command("bar-reload"); // pressed again, now that it answers
   }
@@ -718,6 +724,7 @@ export class OneShell {
         };
         const text = await unsaved(p.wc, (late) => {
           if (this.going !== g || p.born !== born) return;
+          p.stuck = false;
           hold(late);
           this.push();
         });
@@ -1497,6 +1504,11 @@ export class OneShell {
     const panel = this.panelNow();
     const [w] = this.win.getContentSize();
     const n = this.notice();
+    if (n) {
+      const text = typeof n.text === "string" ? n.text : n.text();
+      if (n.said !== undefined && n.said !== text) n.n = ++this.notices;
+      n.said = text;
+    }
     if (process.platform === "win32") {
       const color = n ? (n.tone === "ask" ? "#771605" : "#241f1b") : panel === "closed" ? PAPER : "#171b22";
       if (color !== this.buttonsColor) {
@@ -1513,7 +1525,7 @@ export class OneShell {
       loading: this.casesShown && !!this.cases?.webContents.isLoading(),
       canBack: !!h?.canGoBack() && !this.showingMessage,
       canForward: !!h?.canGoForward() && !this.showingMessage,
-      notice: n ? { n: n.n, text: typeof n.text === "string" ? n.text : n.text(), yes: n.yes, no: n.no, tone: n.tone } : null,
+      notice: n ? { n: n.n, text: n.said, yes: n.yes, no: n.no, tone: n.tone } : null,
     });
   }
 
