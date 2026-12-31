@@ -93,9 +93,11 @@ type Held = Map<Page, { born: number; silent: boolean }>;
     another question: it gets a new number, so a press on its way to the old words counts for nothing. */
 type Notice = { said?: string; n: number; text: string | (() => string); yes?: string; no?: string; tone: "ask" | "info"; done: (yes: boolean | null) => void };
 
-/** A page that loads leaves the keyboard where the person has it. Electron gives it to every page that loads, even
-    one nobody can see, but not to a view of this type (its ReadyToCommitNavigation; for the rest it is the same view).
-    From Electron 40.6 this has a name of its own: use focusOnNavigation: false when Electron is updated. */
+/** A page that loads leaves the keyboard where the person has it. Without this Electron gives it to every page that
+    loads, even one nobody can see. This name is NOT in Electron's docs for our kind of view: it was read in the source
+    of 33.4.11, the version we ship, which leaves this type out (ReadyToCommitNavigation) and is the same view otherwise.
+    From 40.6 and 41 on use focusOnNavigation: false instead, which is in the docs. An update that breaks this turns the
+    tests with real keys red ("typing in ... while ...", test/one-window/run.js). */
 export const LEAVES_THE_KEYBOARD = { type: "browserView" } as Electron.WebPreferences;
 
 /** A page somebody can type on: the phone, Cases, or a second Cases window. */
@@ -826,7 +828,7 @@ export class OneShell {
     no: (n) => this.pressNotice(false, n),
     "go-back": (cover: WebContents) => this.goBackFrom(cover),
     // Closes it only when they can see it: in a window that is minimized or hidden, this asks for it.
-    phone: () => (this.panel !== "closed" && this.win.isVisible() ? this.setPanel("closed") : this.showPhone(false)),
+    phone: () => (this.panel !== "closed" && this.win.isVisible() ? this.setPanel("closed") : this.showPhone()),
     close: () => this.setPanel("closed"),
     wide: () => this.setPanel("wide", { focus: true }),
     narrow: () => {
@@ -1305,10 +1307,10 @@ export class OneShell {
   /** THE way a person who asks for the phone gets to see it, from anywhere: the window is
       restored, shown and brought to the front, as in today's app, with the panel open.
       Nothing else opens the panel for a person. What nobody asked for (a ring, a load, a
-      sign-in that ended) never comes here. `keys`: the keyboard goes to the phone too. */
-  private showPhone(keys = true): void {
+      sign-in that ended) never comes here. The keyboard goes to the phone too: they pressed for it. */
+  private showPhone(): void {
     this.deps.bringToFront();
-    this.setPanel(this.isWide() ? "wide" : "open", { focus: keys });
+    this.setPanel(this.isWide() ? "wide" : "open", { focus: true });
   }
 
   private reloadCases(): void {

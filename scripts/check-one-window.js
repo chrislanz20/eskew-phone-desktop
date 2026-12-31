@@ -244,13 +244,13 @@ const NOBODY_ASKED = [
   /^if \(this\.panel === "closed"\) this\.setPanel\("open"\);$/, // a ring; the phone was signed out
   /^if \(this\.panel === "wide"\) this\.setPanel\("open"\);$/, // smaller: a case is wanted, or Calls to file
   /^wide: /, /^this\.setPanel\("open"\);$/, // bigger and smaller, pressed on the open panel (wide, narrow)
-  /^this\.setPanel\(this\.isWide\(\) \? "wide" : "open", \{ focus: keys \}\);$/, // showPhone itself
+  /^this\.setPanel\(this\.isWide\(\) \? "wide" : "open", \{ focus: true \}\);$/, // showPhone itself
 ];
 eq(NOBODY_ASKED.map((x) => opens.filter((l) => x.test(l)).length).join(), "2,2,1,1,1", "who opens the panel");
 eq(opens.some((l) => !NOBODY_ASKED.some((x) => x.test(l))), false, "a person's way to the phone goes past showPhone");
 eq((M.match(/\.setPanel\(/g) || []).length, 0, "main.ts opens the panel by itself");
 eq((M.match(/(?<![\w.])showWindow\(\)/g) || []).length, 3, "main.ts: showWindow itself, bringToFront, and the Dock icon with the window there");
-eq(/private showPhone\(keys = true\): void \{\s+this\.deps\.bringToFront\(\);\s+this\.setPanel/.test(S), true, "showPhone brings the window, then opens the panel");
+eq(/private showPhone\(\): void \{\s+this\.deps\.bringToFront\(\);\s+this\.setPanel/.test(S), true, "showPhone brings the window, then opens the panel");
 eq(/if \(first && one\) offerInPanel\(first\.req\);/.test(M), true, "a phone link that started the app opens Phone, with or without a number");
 eq(M.split("offerInPanel(").length - 1, 2, "a Call goes through the gate: only the one that opened the app doesn't");
 

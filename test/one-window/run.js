@@ -2442,7 +2442,9 @@ tests["the page they come to has the keyboard, with no click first"] = async fun
   };
   try {
     await front(); await has("the app is opened, Cases", "cases");
-    await a.click("bar", '[data-id="phone"]'); await sleep(700); await has("the Phone button only shows the phone, Cases as always", "cases");
+    await a.click("bar", '[data-id="phone"]'); await sleep(700); await has("the Phone button, the phone", "phone");
+    await a.click("bar", '[data-id="phone"]').catch(() => a.click("bar", '[data-id="close"]')); await sleep(700); await has("the phone closed with its button, Cases", "cases");
+    await a.click("bar", '[data-id="phone"]'); await sleep(700);
     await a.click("bar", '[data-id="wide"]'); await sleep(700); await has("the phone made wide, the phone", "phone");
     await a.in("phone", "location.reload(); 1").catch(() => {}); await sleep(1500); await has("the phone they are on loads again", "phone");
     await a.main(`${PHONEPAGE}.forcefullyCrashRenderer()`); await sleep(3000); await has("the phone they are on crashes and is opened again", "phone");
