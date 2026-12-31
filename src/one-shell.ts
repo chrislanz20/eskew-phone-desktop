@@ -47,7 +47,7 @@ import {
   type Panel,
 } from "./one-window";
 import { CASES_PARTITION } from "./one-switch";
-import { isEmptyPage, unsaved } from "./page-watch";
+import { isEmptyPage, neverFilled, unsaved } from "./page-watch";
 
 const ASSETS = path.join(__dirname, "..", "assets");
 const CASES_MESSAGE = path.join(ASSETS, "cases-message.html");
@@ -969,7 +969,7 @@ export class OneShell {
         // pages). Refused, it falls back to a plain link, which lands below.
         return { action: "deny" };
       }
-      if (isCasesUrl(url) || url.startsWith(`blob:${CASES_ORIGIN}/`)) {
+      if (isCasesUrl(url)) {
         if (!this.may("new-window")) return { action: "deny" };
         return {
           action: "allow",
@@ -1543,7 +1543,7 @@ function configureCasesSession(ses: Session, shellNow: OneShell): void {
     item.setSavePath(file);
     // A download opened in its own window leaves that window empty: close it.
     const owner = wc ? BrowserWindow.fromWebContents(wc) : null;
-    if (owner && owner !== current?.win && !wc.getURL().startsWith("https:")) owner.close();
+    if (owner && owner !== current?.win) void neverFilled(wc).then((nothing) => nothing && !owner.isDestroyed() && owner.close());
     const shellThen = current, turn = shellThen?.turn ?? 0;
     item.once("done", (_ev, state) => {
       if (state === "cancelled") return;

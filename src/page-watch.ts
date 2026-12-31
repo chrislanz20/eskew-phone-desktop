@@ -37,14 +37,23 @@ export async function showsNothing(wc: WebContents): Promise<boolean> {
   return Promise.race([answer, busy]).finally(() => clearTimeout(timer));
 }
 
+/** Did nothing ever arrive in this window? A window without an address still waits for its page,
+    unless the page that opened it wrote into it. No answer is not a yes. */
+export function neverFilled(wc: WebContents): Promise<boolean> {
+  if (wc.isDestroyed() || wc.isCrashed()) return Promise.resolve(true);
+  if (wc.mainFrame.url !== "") return Promise.resolve(false);
+  const late = new Promise<boolean>((r) => setTimeout(() => r(false), 1500));
+  const answer = wc.mainFrame.executeJavaScript("!document.body?.hasChildNodes()").then((v: unknown) => v === true, () => true); // refused: there is no page yet
+  return Promise.race([answer, late]);
+}
+
 let looks = 0;
 /** Is there something on the page that isn't saved, typed or by the page's own "leave
     without saving?" (typing-preload.ts)? "" = no. Anything done later is another answer. */
 export function unsaved(wc: WebContents): Promise<string> {
-  // The address of what is on the screen now: a page still on its way holds nothing.
-  if (wc.isDestroyed() || wc.isCrashed() || !wc.mainFrame.url.startsWith("https:")) return Promise.resolve("");
+  if (wc.isDestroyed() || wc.isCrashed()) return Promise.resolve("");
   const answerTo = `typing:is-${++looks}`;
-  return new Promise((done) => {
+  const look = new Promise<string>((done) => {
     const late = setTimeout(() => {
       if (!wc.isDestroyed()) wc.ipc.removeAllListeners(answerTo);
       done(SILENT);
@@ -56,4 +65,6 @@ export function unsaved(wc: WebContents): Promise<string> {
     // A key pressed just before the cover came down gets there first.
     setTimeout(() => !wc.isDestroyed() && wc.send("typing:look", answerTo), 50);
   });
+  // Whatever its address is, every page is asked. Only a page still on its way holds nothing.
+  return neverFilled(wc).then((nothing) => (nothing ? "" : look));
 }

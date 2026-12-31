@@ -169,6 +169,11 @@ for (const deed of new Set([...deeds.matchAll(/this\.(?!deps|setPanel|isWide|not
 }
 // "Unsaved" is asked about in one place, for what a person pressed. What the app does by itself for the phone never looks.
 eq([(S.match(/\bunsaved\(/g) || []).length, /unsaved\(|typing:look/.test(M)], [1, false], "unsaved words never hold up the phone's own upkeep");
+// Who is asked never depends on how an address starts, and a window opens only for what its own page may then be.
+const W = fs.readFileSync(path.join(__dirname, "..", "src", "page-watch.ts"), "utf8");
+eq([...W.matchAll(/startsWith\(|isCasesUrl|https?:|blob:/g)].map((m) => m[0]), [], "every page is asked about unsaved words, whatever its address is");
+eq([...(S + M).matchAll(/["'`](blob|data|about|filesystem|javascript):/g)].map((m) => m[1]), ["about"], "one place names another kind of address: the empty tab that is refused");
+eq((S.match(/if \(isCasesUrl\((?:e\.)?url\)\) \{/g) || []).length, 3, "a window opens, goes on and is remembered by the same test");
 for (const side of ["cases", "phone"]) eq(S.includes(`browserLink("${side}", url)`), true, `the ${side} right-click menu asks where a link goes`);
 eq((E.match(/openExternal\(/g) || []).length, 1, "the right-click menu opens a link in one place");
 eq((S.match(/openExternal\(/g) || []).length, 1, "and the window in one place, which refuses a phone page by itself");

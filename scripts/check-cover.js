@@ -60,9 +60,11 @@ class Contents extends EventEmitter {
     this.cover = /shell-preload/.test(prefs.preload || "") && !!prefs.sandbox; this.loads = 0;
     this.session = { setPreloads() {} }; this.zoomLevel = 0;
     this.navigationHistory = { canGoBack: () => false, canGoForward: () => false };
-    this.mainFrame = { get url() { return this.of.url; }, of: this, executeJavaScript: (js) => (/window\.open/.test(js) ? this.mainScript(js) : new Promise((r) => this.whenAwake(() => r(false)))) };
+    this.mainFrame = { get url() { return this.of.url; }, of: this, executeJavaScript: (js) => (/window\.open/.test(js) ? this.mainScript(js) : new Promise((r) => this.whenAwake(() => r(/hasChildNodes/.test(js) && !this.url && !this.written)))) };
   }
   setAudioMuted(on) { this.muted = on; }
+  /** Something a person can work on: a page of the case site, or a window another page wrote into, which has no address (seen on Windows). */
+  get holds() { return this.url.startsWith("https:") || !!this.written; }
   /** A voice note. The app gives the microphone (one-shell.ts), and the page says when it let go of it (cases-preload.ts). */
   records(itself = true) { if (this === day.phone || this.gone || this.crashed || this.hung || !this.url.startsWith("https:") || (day.shell.may && !day.shell.may("case-permission"))) return; seen.recorded++; this.listening = true; day.shell.micGiven?.(this, itself); }
   stopsRecording() { if (!this.listening || this.hung) return; this.listening = false; day.shell.micOver?.(this); }
@@ -71,7 +73,7 @@ class Contents extends EventEmitter {
   executeJavaScript() { return new Promise((r) => this.whenAwake(() => r(`the words on ${day.name(this)}`))); } // edit-menu.ts reads what is under the mouse
   copy() { day.copied++; } cut() { this.changed(); day.copied++; } selectAll() {} paste() { this.changed(); }
   /** Cut or Paste in its right-click menu: words of this person, like typing. (The app's own message page has no box.) */
-  changed() { if (this.cover || this.gone || this.crashed || !this.url.startsWith("https:")) return; if (day.covered(this)) day.failed = new Broken("D", `pasted on ${day.name(this)} under its cover`); this.words.push({ id: `pasted ${++day.word}`, shown: new Set() }); this.times++; this.presses++; }
+  changed() { if (this.cover || this.gone || this.crashed || !this.holds) return; if (day.covered(this)) day.failed = new Broken("D", `pasted on ${day.name(this)} under its cover`); this.words.push({ id: `pasted ${++day.word}`, shown: new Set() }); this.times++; this.presses++; }
   isDestroyed() { return !!this.gone; } isCrashed() { return !!this.crashed; } isFocused() { return focused === this; }
   isLoadingMainFrame() { return this.loading; }
   getURL() { return this.url; } getUserAgent() { return "test"; } setUserAgent() {} setWindowOpenHandler(f) { this.opens = f; } insertCSS() { return Promise.resolve(); }
@@ -82,7 +84,7 @@ class Contents extends EventEmitter {
     if (this.gone || this.crashed) return;
     if (channel === "shell:state") return day.sees(a[0]);
     if (channel === "cases:calls-to-file") return this.whenAwake(() => (day.shell.mayFile ? day.shell.mayFile() : !day.shell.may || day.shell.may("calls-to-file")) && this.clicked()); // cases-preload.ts
-    if (channel !== "typing:look") return;
+    if (channel !== "typing:look" || (!this.url && !this.written)) return; // a window still waiting for its page has nobody in it to answer (seen on Windows)
     const nav = this.nav;
     setTimeout(() => this.whenAwake(() => nav === this.nav && !this.gone && this.ipc.emit(a[0], {}, this.answer(a.length < 2 || a[1]))), day.r() * 40);
   }
@@ -132,7 +134,7 @@ class Contents extends EventEmitter {
   stop() { if (this.trip) { this.trip = null; this.loading = false; this.emit("did-fail-load", {}, -3, "", this.to, true); } this.stopped(); }
   stopped() { this.emit("did-stop-loading"); }
   /** Everything on the page is gone. */
-  replaced(own) { own ||= this.asToday; if (this === day.phone && day.call && !own) throw (day.failed = new Broken("C", "the phone page is loaded again and the call is gone")); const by = this.leftByPage || []; this.leftByPage = null; this.asToday = false; if (!own) day.lost(this, this.words.filter((w) => !by.includes(w))); this.words = []; if (this.listening && !day.shell.casesShown) seen.cutOff++; this.listening = this.marked = false; this.times = this.presses = 0; this.nav++; this.hung = false; this.waiting = []; }
+  replaced(own) { own ||= this.asToday; if (this === day.phone && day.call && !own) throw (day.failed = new Broken("C", "the phone page is loaded again and the call is gone")); const by = this.leftByPage || []; this.leftByPage = null; this.asToday = false; if (!own) day.lost(this, this.words.filter((w) => !by.includes(w))); this.words = []; this.written = false; if (this.listening && !day.shell.casesShown) seen.cutOff++; this.listening = this.marked = false; this.times = this.presses = 0; this.nav++; this.hung = false; this.waiting = []; }
   /** A Cases window that a script opened shares the process: ending it ends them all. A link's has its own (`apart`). */
   forcefullyCrashRenderer() { if (this === day.phone || this.cover) return this.dies(); if (!this.hung && (day.shell.casesShown || !(day.locksOne() || day.pages().some((p) => (p.listening || p.marked) && p.apart === this.apart)))) throw (day.failed = new Broken("R", "every Cases window is restarted, and Cases was answering again")); seen.killed++; for (const p of day.pages()) if (p !== day.phone && !p.crashed && p.apart === this.apart) p.dies(false, true); }
   getOSProcessId() { return this.gone || this.crashed ? 0 : this === day.phone ? 1 : this.cover ? 2 : this.apart ? 4 : 3; }
@@ -207,7 +209,7 @@ class Day {
   }
   /** Electron makes the window after the page's process has answered: a moment later than it was allowed. */
   windowComes(from, how) {
-    const w = new Window(how.overrideBrowserWindowOptions); w.webContents.url = CASES + "/second"; w.webContents.nav = 1; w.webContents.guard = this.r() < 0.6;
+    const w = new Window(how.overrideBrowserWindowOptions); w.webContents.url = CASES + "/second"; w.webContents.nav = 1; w.webContents.guard = this.r() < 0.6; if (this.r() < 0.15) { w.webContents.url = ""; w.webContents.written = true; seen.written = (seen.written || 0) + 1; }
     if (this.away(from)) seen.windowsWhileUnseen++;
     if (from.stuck) { w.webContents.hung = true; seen.windowsFromAFrozenPage++; } // the same process
     w.from = how.outlivesOpener ? null : from; this.children.push(w); from.emit("did-create-window", w); if (w.gone || !w.up) return; focusedWindow = w; w.webContents.focus(); w.emit("focus");
@@ -215,7 +217,7 @@ class Day {
   // ---- what a page leaves on the screen
   /** The right mouse button: the menu comes up once the page has said what is under it. */
   rightClick(p, params = {}) {
-    if (this.away(p) || this.covered(p) || p.gone || p.crashed || !p.url.startsWith("https:") || this.windowOf(p).isEnabled() === false || T.now - (this.clickedAt ?? 0) < 200) return;
+    if (this.away(p) || this.covered(p) || p.gone || p.crashed || !p.holds || this.windowOf(p).isEnabled() === false || T.now - (this.clickedAt ?? 0) < 200) return;
     focusedWindow = this.windowOf(p); p.focus(); p.emit("input-event", {}, { type: "mouseDown" }); this.clickedOn = p; this.clickedAt = T.now; seen.menus++;
     p.emit("context-menu", {}, { editFlags: { canCut: true, canCopy: true, canPaste: true, canSelectAll: true }, selectionText: "", isEditable: false, misspelledWord: "", dictionarySuggestions: [], linkURL: "", x: 1, y: 1, ...params });
   }
@@ -228,7 +230,7 @@ class Day {
   }
   /** A page's own question or Print asks the app first; Print in the PDF viewer and a file picker don't. It is up `late` ms later. */
   opensBox(p, kind, late = 0) {
-    if (!p || p === this.phone || p.gone || p.crashed || p.hung || this.box_ || !p.url.startsWith("https:")) return;
+    if (!p || p === this.phone || p.gone || p.crashed || p.hung || this.box_ || !p.holds) return;
     if (/^(viewer|picker)$/.test(kind) && (this.away(p) || this.covered(p))) return; // those take a click on the page
     if (kind === "question" && this.shell.pageAsks) { // the app draws it, and answers the page itself
       const b = (this.box_ = { p, kind, nav: p.nav, on: null, late }), wakes = () => this.pages().forEach((x) => x !== this.phone && !x.hung && x.waiting.splice(0).forEach((f) => f()));
@@ -287,7 +289,7 @@ class Day {
   }
   /** Keys go where the keyboard is; the page may have taken it for itself. */
   key(p) {
-    if (this.away(p) || focused !== p || p.gone || p.crashed || !p.url.startsWith("https:")) { seen.keysOnACover++; return; }
+    if (this.away(p) || focused !== p || p.gone || p.crashed || !p.holds) { seen.keysOnACover++; return; }
     let no = false; p.emit("before-input-event", { preventDefault: () => (no = true) }, {}); if (no) { seen.keysOnACover++; return; }
     p.emit("input-event", {}, { type: "keyDown" });
     seen.typed++;
@@ -296,7 +298,7 @@ class Day {
   }
   /** A switch pressed with the mouse: nothing is typed, only the page itself knows. */
   flip(p) {
-    if (this.away(p) || !p.guard || this.covered(p) || p.gone || p.crashed || p.hung || !p.url.startsWith("https:")) return;
+    if (this.away(p) || !p.guard || this.covered(p) || p.gone || p.crashed || p.hung || !p.holds) return;
     focusedWindow = this.windowOf(p); p.focus(); p.emit("input-event", {}, { type: "mouseDown" });
     seen.switched++; p.presses++; p.words.push({ id: `switch ${++this.word}`, press: true, shown: new Set() });
   }
@@ -447,7 +449,7 @@ class Day {
     const view = this.shell.phone, homes = Window.all.filter((w) => !w.gone && w.contentView.children.includes(view)), away = homes[0] !== this.win, should = !!this.call && !this.win.isEnabled();
     if (homes.length !== 1) throw new Broken("L", `the phone page is in ${homes.length} windows`);
     if (away === should || (away && this.untold)) this.awry = 0;
-    if (away !== this.wasAway) { this.wasAway = away; this.awry = 0; } // it moved since: not out yet, and not home yet, are two waits
+    if (away !== this.wasAway || should !== this.wasLocked) { this.wasAway = away; this.wasLocked = should; this.awry = 0; } // it moved, or the box went, since: each is a new wait
     else if (T.now - (this.awry ||= T.now) > 1000) throw new Broken("L", should ? "a call, the window is locked, and nobody can press Answer or End" : "the phone page never came back");
     if (away) seen.lifted++;
     this.lock(); this.found(); this.hidden();
@@ -518,6 +520,15 @@ const WRITTEN = {
     d.r = () => 0.5; await d.open(); if (!d.children.length) d.second(); const two = d.children[0]; d.second(false, two.webContents); const three = d.children.at(-1); if (three === two) throw new Broken("K", "no third window"); d.type(three.webContents);
     two.close(); await pass(3000); d.check(); if (!two.gone || three.gone || !three.webContents.words.length) throw new Broken("K", "closing one closed another");
     three.close(); await pass(1000); if (!d.asking()) throw new Broken("K", "it didn't ask about its own words"); d.press(false); await pass(1000); d.end("Close anyway"); await pass(3000); if (!d.asking()) throw new Broken("K", "quit didn't ask"); d.press(false); await pass(1000); if (three.gone) throw new Broken("K", "Keep didn't keep it"); },
+  // The window has no address of its own: another page opened it and wrote into it.
+  ...Object.fromEntries([["its own X", (d, w) => w.close()], ["Quit", (d) => d.end("Close anyway")], ["the restart for an update", (d) => d.end("Restart now")], ["Sign out", (d) => void d.pressSignOut()], ["Reload", (d, w) => { focusedWindow = w; w.webContents.focus(); d.cmd("reload", null, () => d.shell.reloadActive(false)); }]].map(([how, go]) => [`a note in a window another page wrote into, and ${how}: it asks`, async (d) => {
+    d.r = () => 0.5; await d.open(); if (!d.children.length) d.second(); const w = d.children[0], p = w.webContents; p.url = ""; p.written = true; p.guard = false; await pass(300); d.type(p); if (!p.words.length) throw new Broken("K", "nothing was typed: this proves nothing");
+    go(d, w); await pass(3000); if (!d.asking()) throw new Broken("K", "nothing was asked"); d.press(false); await pass(1500); d.check(); if (w.gone || !p.words.length) throw new Broken("K", "it stays, and its words are gone"); }])),
+  "a second window still waits for its page: its X closes it at once, and Quit asks nothing": async (d) => {
+    d.r = () => 0.5; await d.open(); if (!d.children.length) d.second(); d.second(); const [one, two] = d.children; one.webContents.url = two.webContents.url = ""; await pass(300);
+    one.close(); await pass(300); if (!one.gone || d.asking()) throw new Broken("K", "an empty window doesn't close at once"); let went = null; void d.shell.okToSignOut().then((ok) => (went = ok)); await pass(1000); if (went !== true || d.asking()) throw new Broken("K", "an empty window holds up Sign out"); },
+  "a second window is asked for by an address that isn't the case site's own": async (d) => {
+    d.r = () => 0.5; await d.open(); for (const url of [`blob:${CASES}/1`, "blob:https://example.com/1", "blob:null/1", "about:blank", "", "data:text/html,x", "javascript:1", "file:///x", "about:srcdoc", `view-source:${CASES}/`]) if (d.cases.opens({ url }).action !== "deny") throw new Broken("K", `it opens a window for ${url}, and then refuses its page`); },
   "Cases stops answering while a second window has a note: Keep waiting, then Reload": async (d) => {
     d.r = () => 0.5; await d.open(); if (!d.children.length) d.second(); const two = d.children[0]; two.webContents.guard = false; d.type(two.webContents);
     d.cases.hung = true; d.cases.emit("unresponsive"); await pass(3000); if (!d.asking()) throw new Broken("K", "nothing was asked");
