@@ -560,6 +560,8 @@ export class OneShell {
     if (own) on.on("bounds-changed", fit);
     else on.on("resize", fit);
     p.wc.on("input-event", (_e, input) => {
+      // A window another page wrote into has no address, and typing-preload.ts starts there with the first word it gets from here.
+      if (p.wc.mainFrame.url === "") p.wc.send("typing:hear");
       if (!["mouseDown", "rawKeyDown", "keyDown", "char", "touchStart"].includes(input.type)) return;
       p.used = true;
       if (p === this.phonePage && !this.casesShown) this.phoneUsed = true;
