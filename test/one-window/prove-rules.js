@@ -7,7 +7,8 @@ const fs = require("fs");
 const path = require("path");
 const dist = path.join(__dirname, "..", "..", "dist");
 const out = path.resolve(process.argv[2] || "shots/rules");
-const some = process.argv[3]?.split(","); // "11,12": only those
+const part = /^(\d+)of(\d+)$/.exec(process.argv[3] ?? ""); // "1of4": the first, the fifth, the ninth...
+const some = part ? null : process.argv[3]?.split(","); // "11,12": only those
 const RULES = [
   ["1 one ringer", "one-shell.js", /cancel: d\.resourceType === "mainFrame" \|\| d\.resourceType === "subFrame"/, "cancel: false", "one ringer, and dialing only in the phone", "and never inside a case page"],
   ["2 the keyboard stays", "one-shell.js", /onRing\(\) \{(?=\s+if)/, 'onRing() { this.setPanel("open", { focus: true });', "a ring never takes the keyboard", "ring: every letter landed in the case box"],
@@ -68,14 +69,20 @@ const RULES = [
   ["57 Back never leads to the app's own message", "one-shell.js", /this\.forgetMessages\(\);/, "", "the bar says what is so", "Cases was offline: Back is the page before it, never the app's own message"],
   ["58 a try that is on its way is left alone", "one-shell.js", /if \(start && !this\.loadTimer && /, "if (start && ", "Cases didn't load is never a dead end", "Try again pressed twice: the first try is left alone, and it is Cases that comes"],
   ["59 Go back never leaves a white page", "one-shell.js", /neverWhite\(stopped = false\) \{/, "neverWhite(stopped = false) { return;", "Cases is slow at the first start, and Go back", "just started, Cases is slow, Reload, Go back: the message, never a white page, and Cases comes by itself"],
-  ["60 a cover lies on its page", "one-shell.js", /p\.host\.children\.findIndex\(\(v\) => v === p\.view\) \+ 1/, "undefined", "the first cover there is: Closing, before an update, somebody types in Cases", "the first cover there is: Closing, before an update, somebody types in Cases: covered, and no real click and no real key reaches the page"],
-  ["61 a load never keeps the keyboard", "one-shell.js", /!crashed && Date\.now\(\) >= takenUntil/, "true", "typing in the phone while Cases goes to another page by itself", "typing in the phone while Cases goes to another page by itself: every letter stays where it was typed, then and afterwards"],
+  ["60 a cover lies on its page", "one-shell.js", /p\.host\.children\.findIndex\(\(v\) => v === p\.view\) \+ 1/, "undefined", "the first cover there is: Closing, before an update, somebody types in Cases", "the first cover there is: Closing, before an update, somebody types in Cases: covered, and no real click and no real key reaches the page", "darwin"], // Windows never put it under its page (run 52908618145)
+  ["61 a load never takes the keyboard", "one-shell.js", /type: "browserView"/, 'type: "window"', "typing in the phone while Cases goes to another page by itself", "typing in the phone while Cases goes to another page by itself: every letter stays where it was typed, then and afterwards"],
+  ["62 nor does a crashed page that is opened again", "one-shell.js", /has !== wc && !has\.isDestroyed\(\) && !has\.isFocused\(\)/, "false", "typing in the phone while Cases crashes and is opened again", "typing in the phone while Cases crashes and is opened again: every letter stays where it was typed, then and afterwards"],
   // Last: without the rule the app closes and opens itself, and that copy is nobody's to stop.
   ["18 a crash mended long ago is over", "case-rules.js", /return f\.read \? "later" : "page";/, 'return "later";', "a crashed phone behind Cases", "the phone crashes with the panel closed, four times: back each time, and the app never closes itself"],
 ];
+for (const r of RULES.filter((r) => r[6] && r[6] !== process.platform)) { console.log(`NOT HERE  rule ${r[0]}: that fault is only on ${r[6]}`); RULES.splice(RULES.indexOf(r), 1); }
+const all = RULES.map(([rule]) => rule), ran = [], red = [];
+// Written after every rule, so a run that is cut off says itself how far it came: all-ran.js.
+const say = (finished) => fs.writeFileSync(path.join(out, "ran.json"), JSON.stringify({ all, ran, finished, red }, null, 1));
+fs.mkdirSync(out, { recursive: true }); say(false);
 let bad = 0;
 RULES.forEach(([rule, file, from, to, only, mustFail], i) => {
-  if (some && !some.includes(rule.split(" ")[0])) return;
+  if (part ? i % part[2] !== part[1] - 1 : some && !some.includes(rule.split(" ")[0])) return;
   const f = path.join(dist, file);
   const good = fs.readFileSync(f, "utf8");
   if ([...good.matchAll(new RegExp(from.source, "g"))].length !== 1) throw new Error("not found once: " + from);
@@ -90,5 +97,7 @@ RULES.forEach(([rule, file, from, to, only, mustFail], i) => {
   const caught = r && !r.pass;
   if (!caught) bad++;
   console.log(`${caught ? "CAUGHT" : "MISSED"}  rule ${rule} removed -> "${mustFail}" ${r ? (r.pass ? "still passed" : "failed") : "never ran"}`);
+  ran.push(rule); if (!caught) red.push(rule); say(false);
 });
+say(true);
 process.exit(bad ? 1 : 0);

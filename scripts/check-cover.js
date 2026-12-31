@@ -64,7 +64,7 @@ class Contents extends EventEmitter {
     super(); this.setMaxListeners(0);
     this.on("unresponsive", () => (this.told = true)); this.on("responsive", () => (this.told = false)); // Electron says both
     this.ipc = new EventEmitter(); this.url = ""; this.words = []; this.times = this.presses = 0; this.loading = false; this.pictures = false; this.hung = false; this.waiting = []; this.nav = 0; this.guard = false;
-    this.cover = /shell-preload/.test(prefs.preload || "") && !!prefs.sandbox; this.loads = 0;
+    this.leaves = prefs.type === "browserView"; this.cover = /shell-preload/.test(prefs.preload || "") && !!prefs.sandbox; this.loads = 0;
     this.session = { setPreloads() {} }; this.zoomLevel = 0;
     this.list = []; this.at = -1; // where it has been, as Electron keeps it: an address that failed is in it too
     this.navigationHistory = { canGoBack: () => this.at > 0, canGoForward: () => this.at < this.list.length - 1, length: () => this.list.length, getActiveIndex: () => this.at, getEntryAtIndex: (i) => this.list[i], goBack: () => this.travels(-1), goForward: () => this.travels(1),
@@ -101,9 +101,10 @@ class Contents extends EventEmitter {
   }
   getUserAgent() { return "test"; } setUserAgent() {} setWindowOpenHandler(f) { this.opens = f; } insertCSS() { return Promise.resolve(); }
   focus() { if (this.gone || focused === this) return; focused = this; this.emit("focus"); }
-  /** What starts loading gets the keyboard, seen or not, if its window is in front (measured on a Mac, Dec 30). */
+  /** The page that arrives gets the keyboard, seen or not, if its window is in front (measured on a Mac and on Windows,
+      Dec 31; Electron's ReadyToCommitNavigation). A view of the type "browserView" is left out. */
   takesKeys() {
-    const w = focusedWindow; if (!day || this.gone || !w || w.gone || focused === this || !(w.webContents === this || w.contentView.children.some((v) => v.webContents === this))) return;
+    const w = focusedWindow; if (this.leaves || !day || this.gone || !w || w.gone || focused === this || !(w.webContents === this || w.contentView.children.some((v) => v.webContents === this))) return;
     const pageOf = (c) => (!c?.cover ? c : day.pages().find((p) => day.coverOf(p) === c)), had = focused, from = pageOf(had), to = pageOf(this), meant = day.shell?.lastFocused === "phone" ? day.phone : day.cases;
     seen.tookKeys++; this.focus();
     if (focused === this && had && !had.gone && from && from !== to && w === day.win && day.windowOf(from) === w && to !== meant && (from !== day.phone || day.shell.isPhoneOnScreen())) // nobody types on a phone panel that is closed
@@ -148,7 +149,7 @@ class Contents extends EventEmitter {
       if (!byApp || to) this.leftByPage = this.words.slice(); // a link on the page itself, as in any browser
       const dead = this.isCrashed(); this.loading = mine.sent = true; this.again = !!this.crashed; // the one before is off without a word
       if (dead) this.takesKeys(); // then it takes it first
-      this.emit("did-start-loading"); this.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, url }); this.takesKeys();
+      this.emit("did-start-loading"); this.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, url });
       const file = url.startsWith("file:"), how = file ? 0.5 : day.online ? 0.9 : day.offline ? 0.25 : this.crashed ? 0.5 : day.r();
       if ((day.neverArrives && !file) || how < 0.1) return; // the app's own page is on the disk: it always comes // the site never answers
       setTimeout(() => {
@@ -156,7 +157,7 @@ class Contents extends EventEmitter {
         if (how < 0.2) { this.loading = false; this.trip = null; this.emit("did-fail-load", {}, -3, "", url, true); return this.stopped(); } // it was a download
         if (how < 0.27) { const mark = this.listening || this.marked; this.replaced(); this.marked = mark; this.lands(url, to); this.url = "chrome-error://x"; // the error page can't say that it let go of the microphone: it is still taken for recording
           this.crashed = false; this.loading = false; this.trip = null; this.emit("did-fail-load", {}, -105, "", url, true); return this.stopped(); }
-        this.replaced(); this.lands(url, to); this.url = url; this.crashed = false; this.trip = null; this.loading = this.pictures = true; this.emit("did-navigate", {}, url); if (url.includes("cases-message")) this.runsMessage();
+        this.takesKeys(); this.replaced(); this.lands(url, to); this.url = url; this.crashed = false; this.trip = null; this.loading = this.pictures = true; this.emit("did-navigate", {}, url); if (url.includes("cases-message")) this.runsMessage();
         this.emit("dom-ready");
         setTimeout(() => { if (this.trip || this.gone) return; this.loading = this.pictures = false; (this.whenLoaded || []).splice(0).forEach((f) => f()); this.stopped(); }, day.r() < 0.4 ? 20000 : 50);
       }, file ? 20 : day.slow());

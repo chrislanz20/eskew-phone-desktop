@@ -21,7 +21,7 @@ import {
 } from "./recovery";
 import { log } from "./logger";
 import { handleIncomingCall } from "./incoming-call";
-import { OneShell, PHONE_PRELOAD, TYPING_PRELOAD, WINDOW_BUTTONS } from "./one-shell";
+import { LEAVES_THE_KEYBOARD, OneShell, PHONE_PRELOAD, TYPING_PRELOAD, WINDOW_BUTTONS } from "./one-shell";
 import { CallWaiting, caseView, isPerson, NOBODY, ownerAtStart, ownerGone, ownerHears, ownerWiped, personLeft, phoneLook, type Owner } from "./case-rules";
 import { clearCaseLogin, readOwner, sameOnDisk, saveOwner } from "./one-switch";
 import { attachContextMenu, installApplicationMenu } from "./edit-menu";
@@ -317,7 +317,7 @@ function recover(win: BrowserWindow, reason: string): void {
     // case this reload itself never finishes (isShowingErrorPage is already
     // false here, since we only reach recover() while the real app is loaded).
     armLoadHangTimer(win);
-    phonePage(win).reloadIgnoringCache();
+    openPhone(win, () => phonePage(win).reloadIgnoringCache());
     recovering = false;
     return;
   }
@@ -330,7 +330,7 @@ function recover(win: BrowserWindow, reason: string): void {
       .catch(() => undefined)
       .then(() => ses.clearCache().catch(() => undefined))
       .then(() => {
-        if (!win.isDestroyed()) loadAppUrl(win);
+        if (!win.isDestroyed()) openPhone(win, () => loadAppUrl(win));
         recovering = false;
       });
     return;
@@ -347,8 +347,14 @@ function recover(win: BrowserWindow, reason: string): void {
     return; // process is restarting
   }
   // Out of automatic options — hand the user the manual recovery page.
-  loadConnectionError(win, { desc: reason });
+  openPhone(win, () => loadConnectionError(win, { desc: reason }));
   recovering = false;
+}
+
+/** With Cases in the window, somebody may be typing there: a phone page that is mended leaves the keyboard alone. */
+function openPhone(win: BrowserWindow, open: () => void): void {
+  if (one) one.openLeavingKeys(phonePage(win), open);
+  else open();
 }
 
 // ---------------------------------------------------------------------------
@@ -552,6 +558,7 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
       nodeIntegration: false,
       sandbox: true,
       preload: path.join(__dirname, "shell-preload.js"),
+      ...LEAVES_THE_KEYBOARD,
     } : {
       contextIsolation: true,
       nodeIntegration: false,

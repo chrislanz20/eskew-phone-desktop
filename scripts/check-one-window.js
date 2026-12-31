@@ -133,11 +133,12 @@ assert(ring.length > 50 && !/focus/.test(ring), "onRing must not touch focus"); 
 // Electron takes "undefined" for place 0, the very bottom: a view is put at a place that is counted, or at none at all (the top).
 const puts = [...src.matchAll(/\.addChildView\(([^;]*)\);/g)].map((m) => m[1]);
 assert(puts.length >= 4 && puts.every((p) => /^[\w.]+(, (0|p\.host\.children\.findIndex\(\(v\) => v === p\.view\) \+ 1))?$/.test(p)), "a view may be put under everything: " + puts.join(" | ")); n++;
-// And whoever hears that a page of the main window has the keyboard asks first whether a load took it.
-assert(!/wc\.on\("focus", \(\) => \(this\.lastFocused/.test(src) && (src.match(/this\.whenGivenKeys\(/g) || []).length === 3, "a page can take the keyboard by loading"); n++;
 // Both sites keep the locks today's app has.
 const main = fs.readFileSync(path.join(__dirname, "../src/main.ts"), "utf8");
 for (const s of [src, main]) assert(!/nodeIntegration: true|contextIsolation: false|sandbox: false|webSecurity: false|allowRunningInsecureContent/.test(s)); n++;
+// And no view takes the keyboard because it loads. Electron 40.6 and newer has its own name for that: focusOnNavigation.
+assert((src.match(/new WebContentsView\(/g) || []).length === 3 && (src.match(/\.\.\.LEAVES_THE_KEYBOARD/g) || []).length === 3 && (main.match(/\.\.\.LEAVES_THE_KEYBOARD/g) || []).length === 1, "the phone, Cases with its second windows, the covers and the bar: none takes the keyboard by loading"); n++;
+assert(/^33\./.test(require("electron/package.json").version), "Electron was updated: use focusOnNavigation: false in LEAVES_THE_KEYBOARD, and drop this line"); n++;
 
 // ONE GATE: every way to press something asks it, by a name in the table (commands.ts).
 // scripts/check-cover.js presses every name under every cover; this finds a way around it.

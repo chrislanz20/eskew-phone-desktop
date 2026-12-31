@@ -2427,6 +2427,36 @@ tests["a page the person opened or clicked gets the keyboard, loading or not"] =
     ok("Cases loads while another program is in front: back in the app, the phone still has it", away && w.phone.length === 2 && w.cases === "", `${away} ${await has()} ${JSON.stringify(w)}`);
   } finally { await a.done(); }
 };
+// A page that loads no longer takes the keyboard by itself, so here is every way a person gets to one: it is there, with no click first.
+tests["the page they come to has the keyboard, with no click first"] = async function () {
+  if (!HANDS) return info("no real mouse and keyboard to press here (brew install cliclick)");
+  const others = apps.filter((x) => !x.gone); for (const o of others) await o.main("main_().hide()");
+  state.on = true; state.who = "ana"; const a = await launch("comes-to", { saved: true }); await until(async () => (await a.cases()).seen, 20000); await settle(a); const on = { cases: CASEPAGE, phone: PHONEPAGE, second: `${SECOND}.webContents` };
+  const front = (w = "main_()") => until(() => a.main(`(() => { E.app.focus({ steal: true }); ${w}.show(); ${w}.focus(); return ${w}.isFocused(); })()`));
+  const run = (w, code) => a.main(`${on[w]}.mainFrame.executeJavaScript(${JSON.stringify(code)}, true)`).catch(() => null);
+  const has = async (what, w) => {
+    await until(() => run(w, "document.readyState === 'complete'")); await sleep(700);
+    for (const x of Object.keys(on)) await run(x, "window.got = ''; if (!window.ear) { window.ear = 1; addEventListener('keydown', (e) => (got += e.key), true); } 1");
+    await keyPresses("q"); await sleep(400); const got = {}; for (const x of Object.keys(on)) { const g = await run(x, "window.got"); if (g) got[x] = g; }
+    ok(`${what}: it has the keyboard`, JSON.stringify(got) === JSON.stringify({ [w]: "q" }), JSON.stringify(got));
+  };
+  try {
+    await front(); await has("the app is opened, Cases", "cases");
+    await a.click("bar", '[data-id="phone"]'); await sleep(700); await has("the Phone button only shows the phone, Cases as always", "cases");
+    await a.click("bar", '[data-id="wide"]'); await sleep(700); await has("the phone made wide, the phone", "phone");
+    await a.in("phone", "location.reload(); 1").catch(() => {}); await sleep(1500); await has("the phone they are on loads again", "phone");
+    await a.main(`${PHONEPAGE}.forcefullyCrashRenderer()`); await sleep(3000); await has("the phone they are on crashes and is opened again", "phone");
+    await a.click("bar", '[data-id="narrow"]'); await sleep(700); await has("the phone back beside the case, Cases", "cases");
+    await a.click("bar", '[data-id="close"]'); await sleep(700); await has("the phone closed, Cases", "cases");
+    await a.in("cases", "location.href = '/matters/TEST-3'; 1").catch(() => {}); await sleep(1500); await has("a link in Cases, the next page", "cases");
+    await a.click("bar", '[data-id="reload"]'); await sleep(1500); await has("Reload in the bar, Cases", "cases");
+    await a.click("bar", '[data-id="back"]'); await sleep(1500); await has("Back in the bar, Cases", "cases");
+    await a.main(`${CASEPAGE}.forcefullyCrashRenderer()`); await sleep(3000); await has("Cases, where they are, crashes and is opened again", "cases");
+    await a.in("cases", 'window.open("/", "_blank"); 1'); await until(() => a.main("E.BrowserWindow.getAllWindows().length === 2")); await sleep(1500); await front(SECOND); await has("a second Cases window", "second");
+    await a.main(`${SECOND}.close(); 1`); await sleep(800); await front(); await has("the second window is closed, Cases", "cases");
+    await a.main("main_().hide(); 1"); await sleep(500); await front(); await has("from the tray, Cases", "cases");
+  } finally { await a.stop(); for (const o of others) if (!o.gone) await o.main("main_().showInactive()"); }
+};
 tests["Quit asks while somebody types on the phone"] = async function () {
   if (!HANDS) return info("no real mouse and keyboard to press here (brew install cliclick)");
   const a = await typingIn("quit-asks-keys", "phone");
@@ -2440,13 +2470,17 @@ for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(130)
 process.on("exit", () => apps.forEach((a) => a.gone || a.proc?.kill("SIGKILL"))); // never leave an app running
 (async () => {
   server = await sites.start(cert(), state);
-  const ctx = {};
+  const ctx = {}, ran = [], all = Object.keys(tests);
+  // Written after every test, so a run that is cut off says itself how far it came: all-ran.js.
+  const say = (finished) => fs.writeFileSync(path.join(OUT, "ran.json"), JSON.stringify({ all, ran, finished, red: results.filter((r) => !r.pass).map((r) => r.name) }, null, 1));
+  say(false);
   try {
     for (const [name, fn] of Object.entries(tests)) {
       if (ONLY && ![...(ONLY === "opens every time" ? [] : ["layout"]), ...ONLY.split("|")].includes(name)) continue;
       console.log(`\n${name}`);
       try { await Promise.race([fn.call(ctx), new Promise((_, no) => setTimeout(() => no(new Error("took too long")), Math.max(/^whoever asks|left open can be pressed$/.test(name) ? 900000 : 200000, STARTS * 15000)).unref())]); } catch (e) { ok(name + ": ran to the end", false, e.message.split("\n")[0]); }
       const held = [...(state.phoneSlow || []), ...(state.casesHeld || [])]; Object.assign(state, { phoneSlow: null, slowPicture: false, casesSlow: false, casesHeld: null, casesDown: false, phoneDown: false, phoneBlank: false, readFails: false, on: true }); held.forEach((f) => f());
+      ran.push(name); say(false);
     }
   } finally {
     for (const a of apps) await a.stop();
@@ -2454,6 +2488,7 @@ process.on("exit", () => apps.forEach((a) => a.gone || a.proc?.kill("SIGKILL")))
   }
   const bad = results.filter((r) => !r.pass);
   fs.writeFileSync(path.join(OUT, "results.json"), JSON.stringify(results, null, 1));
+  say(true);
   console.log(`\n${results.length - bad.length} of ${results.length} passed${bad.length ? "\nFAILED:\n  " + bad.map((b) => b.name).join("\n  ") : ""}\npictures and logs: ${OUT}`);
   process.exit(bad.length ? 1 : 0);
 })();
