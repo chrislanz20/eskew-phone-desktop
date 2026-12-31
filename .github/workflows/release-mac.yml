@@ -72,6 +72,10 @@ jobs:
           # The default GITHUB_TOKEN can edit releases in this repo (contents: write).
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: A Mac that is too old is not offered this version
+        # scripts/mac-minimum.js writes this line. Red here: take the release down.
+        run: grep -E '^minimumSystemVersion: ' out/latest-mac.yml
+
       - name: Clean up API key and keychain
         if: always()
         run: |

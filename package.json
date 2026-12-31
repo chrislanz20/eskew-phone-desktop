@@ -46,6 +46,7 @@
       "buildResources": "build",
       "output": "out"
     },
+    "afterPack": "scripts/mac-minimum.js",
     "afterSign": "scripts/notarize.js",
     "protocols": [
       {
