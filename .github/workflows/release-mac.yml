@@ -73,7 +73,8 @@ jobs:
 
       - name: A Mac that is too old is not offered this version
         # scripts/mac-minimum.js writes this line. Red here: take the release down.
-        run: grep -E '^minimumSystemVersion: ' out/latest-mac.yml
+        run: |
+          grep -E '^minimumSystemVersion: ' out/latest-mac.yml
 
       - name: Keep the trial installer with this run only
         uses: actions/upload-artifact@v4
