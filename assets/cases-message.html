@@ -9,9 +9,9 @@
       main { min-height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 32px; box-sizing: border-box; }
       h1 { font-size: 20px; margin: 0 0 6px; font-weight: 600; }
       p { margin: 0 0 20px; color: #4d453e; max-width: 400px; }
-      a { background: #771605; color: #fff; text-decoration: none; padding: 9px 18px; border-radius: 8px; font-weight: 600; font-size: 14px; }
-      a:hover { background: #9a2a16; }
-      a:focus-visible { outline: 2px solid #771605; outline-offset: 2px; }
+      button { background: #771605; color: #fff; border: 0; padding: 9px 18px; border-radius: 8px; font: inherit; font-weight: 600; font-size: 14px; cursor: pointer; }
+      button:hover { background: #9a2a16; }
+      button:focus-visible { outline: 2px solid #771605; outline-offset: 2px; }
       small { margin-top: 16px; color: #675e56; font-size: 13px; }
     </style>
   </head>
@@ -19,7 +19,7 @@
     <main>
       <h1 id="title">Cases isn't loading</h1>
       <p id="words">It could be the internet or the case system.</p>
-      <a href="eskewapp://retry" id="retry">Try again</a>
+      <button type="button" id="retry">Try again</button>
       <small id="wait"></small>
     </main>
     <script>
@@ -28,20 +28,20 @@
       if (why === "stopped") document.getElementById("title").textContent = "Cases stopped working";
       let left = 15;
       const wait = document.getElementById("wait");
-      const tick = () => {
-        if (left <= 0) {
-          wait.textContent = "Trying now";
-          location.href = "eskewapp://retry";
-          // A try that starts takes this page away within 25 seconds. Still here
-          // after 30: it was refused (a sign-out was up), so count again.
+      // Is a try on its way? Only the app knows, so it is asked every second (cases-preload.ts). true = start one.
+      const ask = (start) => !window.dispatchEvent(new CustomEvent("eskew:try", { cancelable: true, detail: start }));
+      const tick = (start) => {
+        const now = left <= 0;
+        if (now) left = 15;
+        if (ask(start === true || now)) {
           left = 15;
-          setTimeout(tick, 30000);
-          return;
-        }
-        wait.textContent = "Trying again in " + left-- + " seconds";
-        setTimeout(tick, 1000);
+          wait.textContent = "Trying now";
+        } else if (why === "stopped") wait.textContent = "";
+        else wait.textContent = "Trying again in " + left + (left-- === 1 ? " second" : " seconds");
       };
-      if (why !== "stopped") tick();
+      document.getElementById("retry").addEventListener("click", () => tick(true));
+      tick();
+      setInterval(() => tick(), 1000);
     </script>
   </body>
 </html>

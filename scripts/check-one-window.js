@@ -106,6 +106,14 @@ eq(r.freeName("b", (x) => have.has(x)), "b (1)");
 eq(r.freeName("..\\..\\x.exe", () => false).includes("\\"), false);
 
 const src0 = (f) => fs.readFileSync(path.join(__dirname, "../src", f), "utf8");
+// "CASES DIDN'T LOAD": the page is asked whether it is there, nobody remembers it; and Try again is not a link, which
+// would stop a load that is on its way (measured on Windows).
+{
+  const s = src0("one-shell.ts"), page = fs.readFileSync(path.join(__dirname, "../assets/cases-message.html"), "utf8"), pre = src0("cases-preload.ts");
+  eq([/showingMessage|onMessage\s*=|messageUp\s*=/.test(s), (s.match(/casesFrame\(\)\?\.startsWith\("file:"\)/g) || []).length], [false, 1], "one question, asked of the page");
+  eq([/href|eskewapp:/.test(page), /eskewapp:\/\/retry/.test(s)], [false, false], "Try again is no link");
+  eq((pre.match(/cases:try/g) || []).length, 1); eq(/if \(location\.protocol === "file:"\) \{[^}]*"eskew:try"/.test(pre), true, "only the app's own page can ask for a try");
+}
 // ONE CALL STATE (phone-call.ts): what the page said last, and when.
 {
   const { PhoneCall } = require("../dist/phone-call.js"); let t = 1e6; const c = new PhoneCall(90000, () => t), says = () => `${c.now} ${c.active}`;
@@ -257,8 +265,8 @@ eq(/window\.addEventListener\(MIC_OVER, \(\) => ipcRenderer\.sendSync\("cases:mi
   class MediaDevices { async getUserMedia() { if (no) throw no; return new MediaStream([new MediaStreamTrack()]); } }
   class Navigator { get mediaDevices() { return devices; } webkitGetUserMedia() { throw new Error("goes past the count"); } } const devices = new MediaDevices(), nav = new Navigator();
   const vm = require("vm"), room = { window: win, CustomEvent, MediaStreamTrack, MediaStream, MediaDevices, Navigator, WeakSet, String };
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../dist/cases-preload.js"), "utf8"), { window: win, CustomEvent, exports: {}, require: () => ({ ipcRenderer: { on() {}, send() {}, sendSync: (c) => { if (c === "cases:mic-over") over++; return true; } }, webFrame: { executeJavaScript: (js) => (code = js) } }) });
-  vm.runInNewContext(code, room);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../dist/cases-preload.js"), "utf8"), { window: win, location: { protocol: "https:" }, CustomEvent, exports: {}, require: () => ({ ipcRenderer: { on() {}, send() {}, sendSync: (c) => { if (c === "cases:mic-over") over++; return true; } }, webFrame: { executeJavaScript: (js) => (code = js) } }) });
+  vm.runInNewContext(code, room); eq("eskew:try" in heard, false, "a case page can't ask for a try");
   const one = await devices.getUserMedia({ audio: true }); eq(over, 0, "recording: it says nothing");
   const [t] = one.getTracks(); t.stop(); t.stop(); eq(over, 1, "stopped: once, however often it is stopped");
   const a = await devices.getUserMedia({}), b = await devices.getUserMedia({}); a.getTracks()[0].stop(); eq(over, 1, "two notes, one stopped"); b.getTracks()[0].stop(); eq(over, 2, "and the other");

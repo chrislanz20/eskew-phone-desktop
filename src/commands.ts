@@ -94,4 +94,5 @@ export const NO_GATE: Record<string, string> = {
   "cases:going-to": "remembered for the page's own question",
   "cases:box-over": "its own print window is closed",
   "cases:mic-over": "it let go of the microphone",
+  "cases:try": "the app's own message asks whether a try is on its way; a new one goes through \"retry\"",
 };

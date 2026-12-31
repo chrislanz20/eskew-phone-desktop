@@ -25,6 +25,9 @@
 //   S  somebody who only ever says yes gets there
 //   W  the bar says what is true: ringing, on a call, offline, loading, "isn't saved", "not responding", each for
 //      exactly as long as it is so, whatever becomes of the page it is about
+//   T  "Cases didn't load" is never a dead end: Cases, that page or a load with an end to it is always there, Try
+//      again always tries and never stops a try, its words are true, Back goes somewhere, and once the internet is
+//      back so is Cases
 // A hundred days are written out: the orders the reviews found, and what a sweep for more like them did. Then every
 // command in src/commands.ts is pressed under every cover there is.
 "use strict";
@@ -61,8 +64,12 @@ class Contents extends EventEmitter {
     this.ipc = new EventEmitter(); this.url = ""; this.words = []; this.times = this.presses = 0; this.loading = false; this.pictures = false; this.hung = false; this.waiting = []; this.nav = 0; this.guard = false;
     this.cover = /shell-preload/.test(prefs.preload || "") && !!prefs.sandbox; this.loads = 0;
     this.session = { setPreloads() {} }; this.zoomLevel = 0;
-    this.navigationHistory = { canGoBack: () => false, canGoForward: () => false, length: () => 0 };
-    this.mainFrame = { get url() { return this.of.url; }, of: this, executeJavaScript: (js) => (/window\.open/.test(js) ? this.mainScript(js) : new Promise((r) => this.whenAwake(() => r(/hasChildNodes/.test(js) && !this.url && !this.written)))) };
+    this.list = []; this.at = -1; // where it has been, as Electron keeps it: an address that failed is in it too
+    this.navigationHistory = { canGoBack: () => this.at > 0, canGoForward: () => this.at < this.list.length - 1, length: () => this.list.length, getActiveIndex: () => this.at, getEntryAtIndex: (i) => this.list[i], goBack: () => this.travels(-1), goForward: () => this.travels(1),
+      removeEntryAtIndex: (i) => { if (i === this.at || !this.list[i]) return false; this.list.splice(i, 1); if (i < this.at) this.at--; return true; } };
+    // What Electron answers (measured on Windows, Dec 30): the page that is there, while another one loads and after stop(); the
+    // address that failed, once it failed; of a page that crashed nothing, and "" as soon as it loads again.
+    this.mainFrame = { get url() { const c = this.of; if (c.crashed && !c.again) throw new Error("Render frame was disposed before WebFrameMain could be accessed"); return c.crashed ? "" : c.getURL(); }, of: this, executeJavaScript: (js) => (/window\.open/.test(js) ? this.mainScript(js) : new Promise((r) => this.whenAwake(() => r(/hasChildNodes/.test(js) && !this.mainFrame.url && !this.written)))) };
   }
   setAudioMuted(on) { this.muted = on; }
   /** Something a person can work on: a page of the case site, or a window another page wrote into, which has no address (seen on Windows). */
@@ -76,9 +83,21 @@ class Contents extends EventEmitter {
   copy() { day.copied++; } cut() { this.changed(); day.copied++; } selectAll() {} paste() { this.changed(); }
   /** Cut or Paste in its right-click menu: words of this person, like typing. (The app's own message page has no box.) */
   changed() { if (this.cover || this.gone || this.crashed || !this.holds) return; if (day.covered(this)) day.failed = new Broken("D", `pasted on ${day.name(this)} under its cover`); this.words.push({ id: `pasted ${++day.word}`, shown: new Set() }); this.times++; this.presses++; }
-  isDestroyed() { return !!this.gone; } isCrashed() { return !!this.crashed; } isFocused() { return focused === this; }
+  isDestroyed() { return !!this.gone; } isCrashed() { return !!this.crashed && !this.again; } isFocused() { return focused === this; }
   isLoadingMainFrame() { return this.loading; } isLoading() { return this.loading; }
-  getURL() { return this.url; } getUserAgent() { return "test"; } setUserAgent() {} setWindowOpenHandler(f) { this.opens = f; } insertCSS() { return Promise.resolve(); }
+  getURL() { return this.url.startsWith("chrome-error:") && this.list[this.at] ? this.list[this.at].url : this.url; }
+  /** A page arrived, or failed. `to`: the place in the list it was on, for Back and Forward. */
+  lands(url, to) { const i = to ? this.list.indexOf(to) : -1; if (i >= 0) this.at = i; else if (this.list[this.at]?.url !== url) { this.list.splice(this.at + 1, Infinity, { url }); this.at++; } }
+  travels(by) { const to = this.list[this.at + by]; if (to) void this.goes(to.url, true, to); }
+  /** The script of "Cases didn't load" itself (assets/cases-message.html), with the little of a browser it needs. */
+  runsMessage() {
+    const nav = this.nav, live = () => nav === this.nav && !this.gone && !this.crashed, on = { title: {}, words: {}, wait: {}, retry: { addEventListener: (_n, f) => (this.tries = f) } }, me = this; this.wait = on.wait;
+    this.tries = () => void this.goes("eskewapp://retry", false); // up to 94fd43c it was a link
+    const window = { dispatchEvent: (e) => { if (e.type === "eskew:try" && day.shell.casesTry?.(this, e.detail)) return false; return true; } }; // cases-preload.ts
+    new Function("document", "location", "window", "CustomEvent", "setTimeout", "setInterval", MESSAGE)({ getElementById: (id) => on[id] }, { search: "?" + this.shows, set href(u) { void me.goes(u, false); } }, window, class { constructor(type, o) { Object.assign(this, { type }, o); } },
+      (f, ms) => setTimeout(() => live() && f(), ms), (f, ms) => { const id = setInterval(() => (live() ? f() : clearInterval(id)), ms); });
+  }
+  getUserAgent() { return "test"; } setUserAgent() {} setWindowOpenHandler(f) { this.opens = f; } insertCSS() { return Promise.resolve(); }
   focus() { if (this.gone || focused === this) return; focused = this; this.emit("focus"); }
   whenAwake(f) { if (this.hung) this.waiting.push(f); else f(); }
   /** What typing-preload.ts answers: nothing about pictures still coming. */
@@ -106,36 +125,35 @@ class Contents extends EventEmitter {
   }
   loadFile(file, o = {}) { this.loads++; this.shows = o.search; if (this.cover) return Promise.resolve(); if (o.search === "stopped") day.saysStopped(); return this.goes("file://" + file, true); }
   loadURL(url) { return this.goes(url, true); }
-  reload() { return this.goes(this.url, true); } reloadIgnoringCache() { return this.reload(); }
+  reload() { return this.goes(this.getURL(), true); } reloadIgnoringCache() { return this.reload(); }
   /** One trip, as the browser engine makes it. */
-  goes(url, byApp) {
-    if (!byApp) { let no = false; this.emit("will-navigate", { url, preventDefault: () => (no = true) }); if (no) return Promise.resolve(); }
+  goes(url, byApp, to) {
+    if (!byApp) { let no = false; this.emit("will-navigate", { url, preventDefault: () => (no = true) }); if (no) { if (this.trip?.sent && this.trip.byApp) { this.trip = null; this.loading = false; this.stopped(); } return Promise.resolve(); } } // refused, and still what was on its way is off (measured on Windows)
     if (!url.startsWith("file:") && day.lock() && day.locked.has(this)) day.failed = new Broken("O", `${day.name(this)} loads ${url} while everything is covered`);
     const inCall = this === day.phone && !!day.call; // Reload pressed in a call is today's own: only the page's warning asks
-    const mine = (this.trip = {}), go = () => {
+    const mine = (this.trip = { byApp, url }), go = () => {
       if (this.trip !== mine || this.gone) return;
       if (this.warns() && !this.hung) { let ok = false; this.emit("will-prevent-unload", { preventDefault: () => (ok = true) }); if (!ok) { this.trip = null; return; } }
       if (inCall && (this.hung || !day.call)) { day.call = null; day.untold = true; /* it couldn't say so: the app is told by the next page */ this.asToday = true; } // a page that hangs has no warning
-      if (!byApp) this.leftByPage = this.words.slice(); // a link on the page itself, as in any browser
-      if (this.loading) { this.emit("did-fail-load", {}, -3, "", this.to, true); }
-      this.loading = true; this.to = url;
+      if (!byApp || to) this.leftByPage = this.words.slice(); // a link on the page itself, as in any browser
+      this.loading = mine.sent = true; this.again = !!this.crashed; // the one before is off without a word
       this.emit("did-start-loading"); this.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, url });
-      const how = this.crashed ? 0.5 : day.r();
-      if (day.neverArrives || how < 0.1) return; // the site never answers
+      const file = url.startsWith("file:"), how = file ? 0.5 : day.online ? 0.9 : day.offline ? 0.25 : this.crashed ? 0.5 : day.r();
+      if ((day.neverArrives && !file) || how < 0.1) return; // the app's own page is on the disk: it always comes // the site never answers
       setTimeout(() => {
         if (this.trip !== mine || this.gone) return;
         if (how < 0.2) { this.loading = false; this.trip = null; this.emit("did-fail-load", {}, -3, "", url, true); return this.stopped(); } // it was a download
-        if (how < 0.27) { const mark = this.listening || this.marked; this.replaced(); this.marked = mark; this.url = "chrome-error://x"; // the error page can't say that it let go of the microphone: it is still taken for recording
+        if (how < 0.27) { const mark = this.listening || this.marked; this.replaced(); this.marked = mark; this.lands(url, to); this.url = "chrome-error://x"; // the error page can't say that it let go of the microphone: it is still taken for recording
           this.crashed = false; this.loading = false; this.trip = null; this.emit("did-fail-load", {}, -105, "", url, true); return this.stopped(); }
-        this.replaced(); this.url = url; this.crashed = false; this.trip = null; this.loading = this.pictures = true; this.emit("did-navigate", {}, url);
+        this.replaced(); this.lands(url, to); this.url = url; this.crashed = false; this.trip = null; this.loading = this.pictures = true; this.emit("did-navigate", {}, url); if (url.includes("cases-message")) this.runsMessage();
         this.emit("dom-ready");
         setTimeout(() => { if (this.trip || this.gone) return; this.loading = this.pictures = false; (this.whenLoaded || []).splice(0).forEach((f) => f()); this.stopped(); }, day.r() < 0.4 ? 20000 : 50);
-      }, day.slow());
+      }, file ? 20 : day.slow());
     };
     setTimeout(go, byApp && this.hung ? 1000 : 5);
     return Promise.resolve();
   }
-  stop() { if (this.trip) { this.trip = null; this.loading = false; this.emit("did-fail-load", {}, -3, "", this.to, true); } this.stopped(); }
+  stop() { if (this.trip) { this.trip = null; this.loading = false; } this.stopped(); }
   stopped() { this.emit("did-stop-loading"); }
   /** Everything on the page is gone. */
   replaced(own) { own ||= this.asToday; if (this === day.phone && day.call && !own) throw (day.failed = new Broken("C", "the phone page is loaded again and the call is gone")); const by = this.leftByPage || []; this.leftByPage = null; this.asToday = false; if (!own) day.lost(this, this.words.filter((w) => !by.includes(w))); this.words = []; this.written = this.hears = false; if (this.listening && !day.shell.casesShown) seen.cutOff++; this.listening = this.marked = false; this.times = this.presses = 0; this.nav++; this.hung = false; this.waiting = []; }
@@ -143,7 +161,7 @@ class Contents extends EventEmitter {
   forcefullyCrashRenderer() { if (this === day.phone || this.cover) return this.dies(); if (!this.hung && (day.shell.casesShown || !(day.locksOne() || day.pages().some((p) => (p.listening || p.marked) && p.apart === this.apart)))) throw (day.failed = new Broken("R", "every Cases window is restarted, and Cases was answering again")); seen.killed++; for (const p of day.pages()) if (p !== day.phone && !p.crashed && p.apart === this.apart) p.dies(false, true); }
   getOSProcessId() { return this.gone || this.crashed ? 0 : this === day.phone ? 1 : this.cover ? 2 : this.apart ? 4 : 3; }
   endsOthers() { for (const w of day.children) if (w.from === this && !w.gone) w.destroy(); }
-  dies(own, ours) { if (!ours) { if (T.now - this.realAt < 30000) day.doubled = true; this.realAt = T.now; } this.endsOthers(); day.boxLoses(this); this.replaced(own); this.crashed = true; this.trip = null; this.loading = this.pictures = false; this.emit("render-process-gone", {}, { reason: "crashed" }); }
+  dies(own, ours) { if (!ours) { if (T.now - this.realAt < 30000) day.doubled = true; this.realAt = T.now; } this.endsOthers(); day.boxLoses(this); this.replaced(own); this.crashed = true; this.again = false; this.trip = null; this.loading = this.pictures = false; this.emit("render-process-gone", {}, { reason: "crashed" }); }
   close() { if (this.gone) return; this.endsOthers(); day?.boxLoses(this); if (!this.cover && !day.over) day.lost(this, this.words); this.gone = true; if (focused === this) focused = null; }
 }
 class View extends EventEmitter {
@@ -172,11 +190,12 @@ const electron = {
 const load = Module._load;
 Module._load = (name, ...a) => (name === "electron" ? electron : /[/\\]?logger$/.test(name) ? { log: { info() {}, warn() {}, error() {} } } : /chrome$/.test(name) ? { openInChrome() { day.outside = (day.outside || 0) + 1; } } : load(name, ...a));
 const { OneShell } = require(path.join(DIST, "one-shell.js"));
+const MESSAGE = /<script>([^]*)<\/script>/.exec(require("fs").readFileSync(path.join(DIST, "..", "assets", "cases-message.html"), "utf8"))[1];
 
 // ---- a day ---------------------------------------------------------------------
 class Broken extends Error { constructor(rule, why) { super(`${rule}: ${why}`); this.rule = rule; } }
 const random = (s) => () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-const seen = { ended: 0, replaced: 0, typed: 0, switched: 0, askedForWhileCovered: 0, keysOnACover: 0, asked: 0, askedTwice: 0, callStoppedIt: 0, wentBack: 0, yesInARow: 0, pressedUnderACover: 0, lifted: 0, killed: 0, cameBack: 0, unseenSteps: 0, windowsWhileUnseen: 0, windowsFromAFrozenPage: 0, menus: 0, picked: 0, pickedUnseen: 0, boxes: 0, boxesCutOff: 0, answered: 0, recorded: 0, cutOff: 0 };
+const seen = { ended: 0, replaced: 0, typed: 0, switched: 0, askedForWhileCovered: 0, keysOnACover: 0, asked: 0, askedTwice: 0, callStoppedIt: 0, wentBack: 0, yesInARow: 0, pressedUnderACover: 0, lifted: 0, killed: 0, cameBack: 0, unseenSteps: 0, windowsWhileUnseen: 0, windowsFromAFrozenPage: 0, menus: 0, picked: 0, pickedUnseen: 0, boxes: 0, boxesCutOff: 0, answered: 0, recorded: 0, cutOff: 0, messages: 0, triesPressed: 0, wentBackOnIt: 0, backToCases: 0 };
 const CASES = "https://eskew-os.vercel.app", PHONE = "https://eskewphone.info";
 
 class Day {
@@ -208,7 +227,7 @@ class Day {
     if (c === this.cases) return; this.cases = c; if (c) c.guard = this.r() < 0.6;
   }
   /** The first case page, without the waiting. */
-  arrives() { const c = this.cases; c.trip = null; c.url = CASES + "/a"; c.loading = false; c.emit("did-navigate", {}, c.url); c.stopped(); }
+  arrives() { const c = this.cases; c.trip = null; c.lands(CASES + "/a"); c.url = CASES + "/a"; c.loading = false; c.emit("did-navigate", {}, c.url); c.stopped(); }
   /** `from`: the case page it is opened on. Electron ends it with that page, unless told it outlives it. */
   second(asked, from) { from ||= this.cases; const how = this.asksForWindow(from, asked); if (how) this.windowComes(from, how); }
   asksForWindow(from, asked) {
@@ -217,7 +236,7 @@ class Day {
   }
   /** Electron makes the window after the page's process has answered: a moment later than it was allowed. */
   windowComes(from, how) {
-    const w = new Window(how.overrideBrowserWindowOptions); w.webContents.url = CASES + "/second"; w.webContents.nav = 1; w.webContents.guard = this.r() < 0.6; if (this.r() < 0.15) { w.webContents.url = ""; w.webContents.written = true; seen.written = (seen.written || 0) + 1; }
+    const w = new Window(how.overrideBrowserWindowOptions); w.webContents.url = CASES + "/second"; w.webContents.lands(CASES + "/second"); w.webContents.nav = 1; w.webContents.guard = this.r() < 0.6; if (this.r() < 0.15) { w.webContents.url = ""; w.webContents.written = true; seen.written = (seen.written || 0) + 1; }
     if (this.away(from)) seen.windowsWhileUnseen++;
     if (from.stuck) { w.webContents.hung = true; seen.windowsFromAFrozenPage++; } // the same process
     w.from = how.outlivesOpener ? null : from; this.children.push(w); from.emit("did-create-window", w); if (w.gone || !w.up) return; focusedWindow = w; w.webContents.focus(); w.emit("focus");
@@ -420,13 +439,15 @@ class Day {
       restart: () => this.end("Restart now"), reset: () => this.end("Reset now", () => new Promise((r) => setTimeout(r, 400))),
       signOut: () => { void this.signsOut(this.one([0, 0, 0, 6000, 12000])).then((out) => { if (!out) return; this.pages().slice(1).forEach((p) => (p.words = [])); if (this.wantsCases !== false && this.r() < 0.6) this.shell.showCases("show"); }); },
       openLate: () => { const from = this.one(this.pages().filter((p) => p !== this.phone && !p.crashed && p.url.startsWith("https:"))), how = from && this.asksForWindow(from); if (how) setTimeout(() => this.over || from.gone || from.crashed || this.windowComes(from, how), this.one([5, 300, 3000])); }, // frozen meanwhile, it still comes: it was allowed before
+      tryAgain: () => this.tryAgain(), barBack: () => this.steps_(-1), barForward: () => this.steps_(1), keyBack: () => this.steps_(-1, true), keyForward: () => this.steps_(1, true),
+      goesOffline: () => { this.offline = true; }, isBack: () => { this.offline = false; },
       reload: () => { focusedWindow = this.win; this.pressedUnder("the bar's Reload", () => this.shell.press("reload")); },
       trayReload: () => this.pressedUnder("the tray's Reload", () => this.trayReload()),
       callsToFile: () => this.pressedUnder("Calls to file", () => this.shell.press("calls-to-file")),
       reloadHere: () => { const fresh = this.r() < 0.5; this.pressedUnder("Reload", () => this.cmd(fresh ? "force-reload" : "reload", null, () => this.shell.reloadActive(fresh))); },
       openCase: () => { const to = `${CASES}/case-${++this.word}`; this.pressedUnder("Open case", () => this.cmd("open-case", to, () => void this.shell.openCase(to))); },
       link: () => this.wants(() => { // pressed the moment before the cover came down
-        const p = this.one([c, child?.webContents].filter(Boolean)); if (!p || p.hung || !p.url.startsWith("https:") || (this.covered(p) && !this.lock())) return;
+        const p = this.one([c, child?.webContents].filter(Boolean)); if (!p || p.hung || p.crashed || !p.url.startsWith("https:") || (this.covered(p) && !this.lock())) return;
         const to = `${CASES}/link-${++this.word}`; this.shell.goingTo(p, to); p.goes(to, false); }),
       openSecond: () => this.wants(() => this.second(false, this.one(this.pages().filter((p) => p !== this.phone && !p.crashed && p.url.startsWith("https:"))))), closeSecond: () => { const up = this.children.filter((w) => !w.gone); if (up.length) this.one(up).close(); },
       hangs: () => { if (typed.hung) return; typed.hung = true; const nav = typed.nav; if (typed !== this.phone) setTimeout(() => typed.hung && nav === typed.nav && typed.emit("unresponsive"), 5000); },
@@ -466,9 +487,41 @@ class Day {
     if (this.slowSince !== null && T.now - this.slowSince > 200) wrong(`"${n.text}" and every page answers`);
     if (/not responding/.test(n?.text) && this.cases && !this.cases.hung) wrong(`"${n.text}" and it answers again`);
   }
+  /** What somebody looking for Cases finds: Cases, "Cases didn't load", or neither. */
+  finds() { const c = this.cases; return !c || c.gone ? "" : c.crashed ? "white" : c.url.startsWith("https:") ? "cases" : c.url.includes("cases-message") ? "message" : "white"; }
+  /** "Cases didn't load" and everything on the way to it and from it. */
+  neverStuck() {
+    const c = this.cases, is = this.finds(), wrong = (what) => { throw new Broken("T", what); }, since = (key, on, ms, of) => { const was = this.when[key]; if (!on) return delete this.when[key], false; if (!was || was.of !== of) this.when[key] = { of, at: T.now }; return T.now - this.when[key].at > ms; };
+    this.when ??= {};
+    if (this.over || !is || this.met !== c) { this.when = {}; this.met = c; if (this.over || !is) return; }
+    const still = !this.shell.locked && !c.hung;
+    if (since("white", still && is === "white" && !c.trip, 1000)) wrong("a white page, and nothing loads");
+    if (since("endless", still && is !== "cases" && !!c.trip, 27000, c.trip)) wrong("it loads without an end, and nobody says so");
+    if (!c.trip && c.list.some((e, i) => (e.url === c.list[i + 1]?.url && !c.crashed) || (e.url.startsWith("file:") && i !== c.at))) wrong(`Back and Forward go to a page that isn't one: ${c.list.map((e) => e.url.split("/").pop())}`);
+    if (is !== "message") return;
+    if (this.saw !== c.nav) { this.saw = c.nav; seen.messages++; }
+    const says = c.wait?.textContent || "", trying = !!c.trip && c.trip.url.startsWith("https:");
+    if (since("says trying", still && /Trying now/.test(says) && !trying, 1100)) wrong("it says Trying now, and nothing is tried");
+    if (since("says wait", still && !/Trying now/.test(says) && trying, 1100)) wrong(`it says "${says}", and a try is on its way`);
+    if (since("says nothing", still && !says && c.shows !== "stopped", 1100)) wrong("it says nothing about trying again");
+  }
+  /** Try again is pressed. */
+  tryAgain() {
+    const c = this.cases; if (this.finds() !== "message" || this.covered(c) || this.away(c) || c.hung || this.shell.locked) return;
+    const was = c.trip?.sent && c.trip.url.startsWith("https:") ? c.trip : null; seen.triesPressed++; c.tries();
+    if (!c.trip) throw new Broken("T", was ? "Try again stopped the try that was on its way" : "Try again was pressed, and nothing is tried");
+    if (was && c.trip !== was) throw new Broken("T", "Try again stopped the try that was on its way, and began another");
+  }
+  /** Back and Forward in the bar, when the bar shows them; from the keyboard, always. */
+  steps_(by, key) {
+    const c = this.cases, name = by < 0 ? "back" : "forward"; if (!c || c.gone || c.crashed || c.hung || !this.shell.casesShown || (!key && !this.bar?.[by < 0 ? "canBack" : "canForward"])) return;
+    const from = c.getURL(), was = c.trip, message = this.finds() === "message"; if (key) { focusedWindow = this.win; if (this.covered(c)) return; c.focus(); this.shell.travel(by); } else this.shell.press(name);
+    if (message && c.trip !== was) throw new Broken("T", `${name} on "Cases didn't load", which the bar says can't be`);
+    if (c.trip && c.trip !== was && c.trip.url === from) throw new Broken("T", `${name} is pressed, and it is the same page again`);
+  }
   check() {
     if (this.failed) throw this.failed;
-    this.honest();
+    this.honest(); this.neverStuck();
     // A box that locks the window never keeps anybody from Answer and End, and the phone comes home after it.
     const view = this.shell.phone, homes = Window.all.filter((w) => !w.gone && w.contentView.children.includes(view)), away = homes[0] !== this.win, should = !!this.call && !this.win.isEnabled();
     if (homes.length !== 1) throw new Broken("L", `the phone page is in ${homes.length} windows`);
@@ -490,12 +543,19 @@ class Day {
   async step(name, ms) { if (process.env.SAY) console.log(T.now - 1e9, name, ms, this.pages().map((p) => `${this.name(p)}${this.covered(p) ? " covered" : ""} ${p.words.map((w) => w.id + (w.shown.size ? "+" : ""))}`).join(" | ")); this.trail.push(name); this.steps()[name](); await quiet(); this.check(); await pass(ms); this.check(); }
   async live() {
     await this.open((this.wantsCases = this.r() < 0.75) === false);
-    const OFTEN = ["type", "type", "typeAgain", "typeAgain", "flip", "quit", "restart", "reset", "ring", "answer", "hangUp", "reload", "openCase", "closeSecond", "yes", "yes", "yes", "openSecond", "openLate", "signOut", "rightClick", "pick", "opensBox", "boxPress"];
+    const OFTEN = ["type", "type", "typeAgain", "typeAgain", "flip", "quit", "restart", "reset", "ring", "answer", "hangUp", "reload", "openCase", "closeSecond", "yes", "yes", "yes", "openSecond", "openLate", "signOut", "tryAgain", "rightClick", "pick", "opensBox", "boxPress"];
     for (let i = 0; i < STEPS && !this.over; i++) await this.step(this.one([...Object.keys(this.steps()), ...OFTEN, ...OFTEN]), this.one([0, 5, 30, 55, 80, 300, 1000, 1600, 6000, 26000]));
     if (this.over) return;
     // Nobody touches anything but Yes: the app must close.
     this.steps().hangUp(); this.boxPress(); this.win.boxed = false; this.pages().forEach((p) => this.wake(p)); if (this.asking()) this.press(false);
-    await pass(30000); if (this.asking()) { this.press(false); await pass(1); } /* one of before that only came now */ this.trail.push("quits for good"); this.end("Close anyway");
+    // The internet is good from now on: Cases comes by itself, or, where the page says nothing of trying, by one press.
+    this.offline = false; this.online = true; if (this.finds() && !this.shell.casesShown) this.shell.showCases("show"); await pass(100); if (this.finds() === "message") seen.backToCases++;
+    const presses = () => { if (!this.over && this.finds() === "message" && this.cases.shows === "stopped") this.tryAgain(); };
+    for (let i = 0; i < 3; i++) { presses(); await pass(10000); this.check(); } if (this.asking()) { this.press(false); await pass(1); } /* one of before that only came now */
+    for (let i = 0; i < 4 && this.finds() && this.finds() !== "cases"; i++) { presses(); await pass(10000); this.check(); } this.online = false;
+    if (this.over) return;
+    if (this.finds() && this.finds() !== "cases") throw new Broken("T", `the internet is back for a minute, and Cases is not: ${this.finds()}`);
+    this.trail.push("quits for good"); this.end("Close anyway");
     for (let i = 0; i < 6 && !this.over; i++) { await pass(5000); this.check(); this.press(true); }
     await pass(5000); this.check();
     if (!this.over) throw new Broken("S", "yes, every time, and the app is still there");
@@ -700,6 +760,53 @@ const WRITTEN = {
     d.r = () => 0.5; await d.open(); d.second(); d.second(); d.type(d.phone); d.cases.hung = true; d.end("Close anyway"); await pass(300);
     d.children.forEach((w) => w.webContents.dies(true)); await pass(3000); d.wake(d.cases); d.press(false); await pass(100); d.check(); await pass(9000); },
 };
+/** "Cases didn't load": every way to get there, everything a person can do there, and the internet back or not. Every
+    row ends with Cases, by itself or by one press of Try again, and is looked at every second on the way (rule T). */
+const LANDS = {
+  "offline": async (d) => { await d.open(); d.offline = true; d.shell.press("reload"); },
+  "too slow": async (d) => { await d.open(); d.offline = true; d.shell.press("reload"); await pass(2000); d.neverArrives = true; await pass(45000); },
+  "stopped working": async (d) => { await d.open(); d.online = true; d.cases.dies(true); await pass(3000); d.cases.dies(true); },
+  "first start, no internet": async (d) => { await d.open(true); d.offline = true; d.shell.showCases("show"); d.found(); },
+  "first start, too slow": async (d) => { await d.open(true); d.neverArrives = true; d.shell.showCases("show"); d.found(); await pass(26000); },
+};
+/** A window that doesn't answer holds a question up long enough to press Go back on it. */
+const heldUp = async (d, asks) => { d.second(false, d.children.find((w) => !w.gone)?.webContents); const w = d.children.at(-1); if (w) w.webContents.hung = true; else d.phone.hung = true; asks(); await pass(700); d.goBack(d.cases); (w?.webContents.hung ? w.webContents : d.phone).hung = false; if (w && !w.gone) { w.webContents.words = []; w.destroy(); } await pass(100); if (d.asking()) d.press(false); };
+const THERE = {
+  "nothing, it waits": () => {}, "Try again": (d) => d.tryAgain(), "Try again, twice": async (d) => { d.tryAgain(); await pass(30); d.tryAgain(); },
+  "Reload in the bar": (d) => d.shell.press("reload"), "Reload from the keyboard": (d) => { focusedWindow = d.win; d.cases.focus(); d.shell.reloadActive(false); },
+  "Reload, it is slow, Go back": async (d) => { const was = d.neverArrives; d.neverArrives = true; d.shell.press("reload"); await pass(5000); if (!d.coverOf(d.cases)) throw new Broken("T", "no cover: this proves nothing"); d.goBack(d.cases); d.neverArrives = was; await pass(100); if (d.finds() !== "message") throw new Broken("T", `Go back, and it is ${d.finds()}`); },
+  "Reload again and again, Go back": async (d) => { const was = d.neverArrives; d.neverArrives = true; for (let i = 0; i < 3; i++) { d.shell.press("reload"); await pass(6000); d.goBack(d.cases); await pass(200); } d.neverArrives = was; },
+  "Sign out, Go back": (d) => heldUp(d, () => void d.shell.okToSignOut()), "an update restarts it, Go back": (d) => heldUp(d, () => void d.shell.okToEnd("Restart now")),
+  "Sign out, and in again": async (d) => { d.shell.showCases("hide"); await pass(40000); d.shell.showCases("show"); }, "Sign out, and somebody else signs in": async (d) => { d.shell.showCases("none"); await pass(5000); d.shell.showCases("show"); d.found(); },
+  "Back and Forward": async (d) => { for (const key of [false, true]) for (const by of [-1, 1]) { d.steps_(by, key); await pass(300); d.check(); } },
+  "the phone wide, and back": async (d) => { d.shell.press("wide"); await pass(20000); d.shell.press("narrow"); }, "a second Cases window comes and goes": async (d) => { d.windowComes(d.cases, { outlivesOpener: true }); await pass(20000); d.children.at(-1).destroy(); },
+  "a case from the phone": (d) => void d.shell.openCase(d.asked = CASES + "/case-77"), "a case from the phone, Go back": async (d) => { const was = d.neverArrives; d.neverArrives = true; void d.shell.openCase(CASES + "/case-77"); await pass(6000); d.goBack(d.cases); d.neverArrives = was; },
+  "a case from the phone, too slow": async (d) => { const was = d.neverArrives; d.neverArrives = true; void d.shell.openCase(d.asked = CASES + "/case-77"); await pass(26000); d.neverArrives = was; }, "a file from the phone": async (d) => { const r = d.r, off = d.offline, on = d.online, never = d.neverArrives; d.offline = d.online = d.neverArrives = false; d.r = () => 0.15; void d.shell.openCase(CASES + "/file.pdf"); await pass(4000); d.r = r; d.offline = off; d.online = on; d.neverArrives = never; },
+  "that page crashes": (d) => d.cases.dies(true), "that page crashes, Reload, Go back": async (d) => { const was = d.neverArrives; d.neverArrives = true; d.cases.dies(true); await pass(300); d.shell.press("reload"); await pass(6000); d.goBack(d.cases); d.neverArrives = was; await pass(200); if (!/message|cases/.test(d.finds())) throw new Broken("T", `Go back, and it is ${d.finds()}`); },
+  "Calls to file": async (d) => { d.shell.noPhoneItem(); await pass(100); if (d.finds() === "message" && /Sign in/.test(d.notice?.text)) throw new Broken("T", `it says: ${d.notice.text}`); },
+};
+async function message(run) {
+  let bad = 0, n = 0; const wrong = {};
+  for (const [way, lands] of Object.entries(LANDS)) for (const [what, does] of Object.entries(THERE)) for (const back of [true, false]) {
+    n++; const row = `${way} x ${what} x the internet is ${back ? "back" : "still gone"}`;
+    const on = (d) => { d.neverArrives = d.offline = false; d.online = true; };
+    const ok = await run(row, 1, async (d) => {
+      const looks = async (s) => { for (let i = 0; i < s; i++) { await pass(1000); d.check(); } };
+      d.r = () => 0.5; await lands(d); for (let i = 0; i < 9 && d.finds() !== "message"; i++) await looks(1); await looks(1); if (d.finds() !== "message") throw new Broken("T", `it never got there: ${d.finds()}`);
+      if (back) on(d); else { d.online = false; d.offline = !d.neverArrives; }
+      await does(d); await looks(60); if (!d.asking() || d.press(false)) await looks(1);
+      if (!back) { if (d.finds() !== "message") throw new Broken("T", `no internet, and it is ${d.finds()}`); if (!d.cases.trip) d.tryAgain(); await looks(2); on(d); await looks(60); }
+      if (d.finds() === "message" && d.cases.shows === "stopped") { d.tryAgain(); await looks(5); }
+      if (d.finds() !== "cases") throw new Broken("T", `the internet is back, and it is ${d.finds()}`);
+      if (d.asked && d.cases.url !== d.asked) throw new Broken("T", `they asked for ${d.asked}, and it is ${d.cases.url}`);
+      d.over = true;
+    });
+    if (!ok) { bad++; (wrong[day.failed?.message || Object.values(run.broke).flat().at(-1).split("\n")[0].split(": ").slice(1).join(": ")] ??= []).push(row); }
+  }
+  for (const [why, rows] of Object.entries(wrong)) console.log(`BROKEN ${rows.length} rows, ${why}\n         ${process.env.ALL ? rows.join("\n         ") : rows[0]}`);
+  console.log(`${bad ? "BROKEN" : "ok    "} "Cases didn't load", every way in, everything done there, internet or not: ${n} rows, ${bad} wrong`);
+  return bad;
+}
 /** Every command in the table, under every cover. "works" must leave the question alone too. */
 const COVERS = {
   "Sign out": async (d) => { d.cases.hung = true; void d.shell.okToSignOut(); await pass(400); },
@@ -743,10 +850,11 @@ async function table(run) {
   const run = async (name, seed, how) => { day = new Day(seed); focused = null; try { await how(day); day.check(); } catch (e) { const b = e instanceof Broken ? e : day.failed instanceof Broken ? day.failed : null; if (!b) throw e; (broke[b.rule] ??= []).push(`${name}: ${b.message}\n     ${day.trail.slice(-9).join(" > ")}`); return false; } finally { day.over = true; } return true; };
   process.on("unhandledRejection", (e) => { if (!(e instanceof Broken)) { console.error(e); process.exit(2); } });
   for (const [name, how] of Object.entries(WRITTEN)) console.log(`${(await run(name, 1, how)) ? "ok    " : "BROKEN"} ${name}`);
-  await table(run);
+  await table(run); run.broke = broke; await message(run);
   for (let s = FIRST; s < FIRST + DAYS; s++) await run(`seed ${s}`, s, (d) => d.live());
   const n = Object.values(broke).reduce((a, b) => a + b.length, 0) + (NO_TABLE ? 1 : 0);
   for (const [rule, list] of Object.entries(broke).sort()) console.log(`BROKEN ${rule}, ${list.length} days. First: ${list[0]}`);
+  if (process.env.ALL) for (const l of Object.values(broke).flat()) console.log("- " + l.split("\n")[0]);
   console.log(`check-cover: ${Object.keys(WRITTEN).length} written days and ${DAYS} days of ${STEPS} steps, ${n} broken. ${JSON.stringify(seen)}`);
   finished = true;
   process.exit(n ? 1 : 0);

@@ -66,6 +66,8 @@ const RULES = [
   ["55 a call ends with its page", "main.js", /phoneCall\.gone\(\);(?= \/\/)/, "", "the bar says what is so", "a call, the panel closed, the phone page is loaded again: the button says Phone"],
   ["56 the bar asks when the page last said so", "phone-call.js", /this\.clock\(\) - this\.saidAt < this\.ttl/, "true", "the bar says what is so", "a call, then a night asleep: the button no longer says it"],
   ["57 Back never leads to the app's own message", "one-shell.js", /this\.forgetMessages\(\);/, "", "the bar says what is so", "Cases was offline: Back is the page before it, never the app's own message"],
+  ["58 a try that is on its way is left alone", "one-shell.js", /if \(start && !this\.loadTimer && /, "if (start && ", "Cases didn't load is never a dead end", "Try again pressed twice: the first try is left alone, and it is Cases that comes"],
+  ["59 Go back never leaves a white page", "one-shell.js", /neverWhite\(stopped = false\) \{/, "neverWhite(stopped = false) { return;", "Cases is slow at the first start, and Go back", "just started, Cases is slow, Reload, Go back: the message, never a white page, and Cases comes by itself"],
   // Last: without the rule the app closes and opens itself, and that copy is nobody's to stop.
   ["18 a crash mended long ago is over", "case-rules.js", /return f\.read \? "later" : "page";/, 'return "later";', "a crashed phone behind Cases", "the phone crashes with the panel closed, four times: back each time, and the app never closes itself"],
 ];

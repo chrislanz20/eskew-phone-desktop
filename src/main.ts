@@ -1344,6 +1344,10 @@ app.whenReady().then(() => {
     one?.micOver(e.sender);
     e.returnValue = true;
   });
+  // "Cases didn't load": is a try on its way? The page waits for the answer, and says it.
+  ipcMain.on("cases:try", (e, start: unknown) => {
+    e.returnValue = !!one?.casesTry(e.sender, start === true);
+  });
   // The page may have been too busy to hear the press until now: it asks whether it still counts.
   ipcMain.handle("cases:may-file", (e) => !!one?.isCasePage(e.sender) && one.mayFile());
   ipcMain.on("cases:no-phone-item", (e) => {

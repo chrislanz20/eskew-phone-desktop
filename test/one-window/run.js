@@ -968,6 +968,74 @@ tests["the bar says what is so"] = async function () {
   ok("Cases was offline: Back is the page before it, never the app's own message", trail.every((u) => u.startsWith("https:")) && !/\/tasks$/.test(trail.at(-1)), trail.join(" "));
   await a.shot("58-back-after-offline"); await a.stop();
 };
+// Review 33, and the table in check-cover.js ("Cases didn't load") for the rows only Windows can answer: the message is
+// never a dead end. Whatever was pressed on it, Try again tries, a try that is on its way is left alone, its words are
+// true, and Cases is back when the site is.
+{
+  const CASE = "https://eskew-os.vercel.app";
+  const slow = () => (state.casesHeld = []), free = () => { const held = state.casesHeld || []; state.casesHeld = null; held.forEach((f) => f()); }, tries = () => state.casesHeld.length;
+  const over = (a) => ({
+    js: (code) => a.main(`(() => { const w = pages().find((x) => x.getURL().includes("cases-message")); return w ? w.mainFrame.executeJavaScript(${JSON.stringify(code)}, true) : null; })()`),
+    says: () => over(a).js("document.getElementById('wait').textContent"),
+    up: (ms = 12000) => until(() => over(a).js("!!document.getElementById('retry')"), ms),
+    /** Try again, with the mouse. */
+    async press() { const at = await over(a).js("(() => { const r = document.getElementById('retry').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()"); await a.main(`(() => { const w = pages().find((x) => x.getURL().includes("cases-message")); w.focus(); for (const type of ["mouseDown", "mouseUp"]) w.sendInputEvent({ type, x: ${at.x}, y: ${at.y}, button: "left", clickCount: 1 }); })()`); await sleep(400); },
+    is: (path, ms = 25000) => until(async () => (await a.in("cases", "document.body.innerText.trim() && location.pathname").catch(() => "")) === path, ms),
+    /** Reload in the bar while the site is slow, and Go back once the cover offers it. */
+    async reloadAndBack() { await a.click("bar", '[data-id="reload"]'); const cover = await until(async () => /,true/.test(await a.covers()), 9000); await a.goBack(); await sleep(700); return !!cover; },
+  });
+tests["Cases didn't load is never a dead end"] = async function () {
+  const a = await behindCases("message"), m = over(a), went = await a.in("cases", "location.pathname");
+  await a.in("cases", "note.value = ''; setTimeout(() => (location.href = '/tasks'), 50); 1"); await m.is("/tasks");
+
+  // Review 33: no internet, a slow one comes back, Reload, Go back, and then Try again.
+  state.casesDown = true; await a.click("bar", '[data-id="reload"]'); await m.up(); state.casesDown = false;
+  slow(); const covered = await m.reloadAndBack(), still = !!(await m.up(1000)), line = await a.in("bar", "document.body.classList.contains('loading')"); let had = tries(); await m.press(); const pressed = tries() - had, words = await m.says();
+  ok("offline, Reload, Go back: the message is there, and Try again tries", covered && still && !line && pressed === 1, JSON.stringify({ covered, still, line, pressed, words }));
+  await a.shot("59-message-trying");
+  had = tries(); await m.press(); await sleep(2500); const again = tries() - had, now = await m.says(); free();
+  ok("Try again pressed twice: the first try is left alone, and it is Cases that comes", again === 0 && now === "Trying now" && !!(await m.is("/tasks", 8000)), JSON.stringify({ again, now }));
+
+  // The same, and nobody presses anything.
+  state.casesDown = true; await a.click("bar", '[data-id="reload"]'); await m.up(); state.casesDown = false; slow(); await m.reloadAndBack(); const counts = await m.says(); free();
+  const alone = await m.is("/tasks", 22000);
+  ok("offline, Reload, Go back, and hands off: it says when it tries, and Cases comes by itself", !!alone && /^Trying again in \d+ seconds?$/.test(counts), JSON.stringify({ counts, alone }));
+
+  // Back on it, and what Back finds after three tries that failed.
+  state.casesDown = true; await a.click("bar", '[data-id="reload"]'); await m.up();
+  await a.main(`main_().emit("app-command", {}, "browser-backward")`); await sleep(2500); const stays = !!(await m.up(1000));
+  ok("the Back button of the mouse on the message, no internet: the message stays, never a white page", stays, JSON.stringify(await a.main("pages().map((w) => w.getURL().split('/').pop())")));
+  await a.click("bar", '[data-id="phone"]'); await a.main(`E.ipcMain.emit("cases:no-phone-item", { sender: pages().find((x) => x.getURL().includes("cases-message")) })`); await sleep(300); const file = (await a.bar()).words;
+  ok("Calls to file while Cases isn't there: it says so", /isn't loading/.test(file), file); await a.click("bar", "#yes").catch(() => {}); await a.click("bar", '[data-id="phone"]'); await sleep(300);
+  for (let i = 0; i < 3 && stays; i++) { await m.press(); await sleep(1500); await m.up(3000); }
+  state.casesDown = false; if (stays) await m.press(); await m.is("/tasks"); await sleep(800); await a.click("bar", '[data-id="back"]'); const back = await m.is(went, 8000);
+  ok("offline for a while, and back: Back is the page before it, with one press", !!back, JSON.stringify([went, await a.in("cases", "location.pathname").catch((e) => e.message)]));
+
+  // A case asked for from here that is too slow is the one Try again opens.
+  state.casesDown = true; await a.click("bar", '[data-id="reload"]'); await m.up(); state.casesDown = false; slow();
+  await a.click("bar", '[data-id="phone"]'); await a.click("phone", "#opencase"); const slowed = await until(() => m.js("/slow/.test(location.search)"), 32000); free(); if (slowed) await m.press();
+  ok("a case from the phone, asked for on the message, is too slow: Try again opens that case", !!slowed && !!(await m.is("/matters/TEST-2", 8000)), JSON.stringify([slowed, await a.in("cases", "location.pathname").catch((e) => e.message)]));
+
+  await a.stop();
+};
+tests["Cases crashed, and Go back"] = async function () {
+  const a = await behindCases("message-crash"), m = over(a), at = await a.in("cases", "location.pathname"); await a.in("cases", "note.value = ''; 1"); await sleep(300);
+  // Crashed: the first time it loads again, and then Reload and Go back. Never white.
+  slow(); await a.main(`page("${CASE}").forcefullyCrashRenderer()`); await sleep(1500); const asked = (await a.bar()).words, gave = await m.reloadAndBack(), told = !!(await m.up(3000)), question = (await a.bar()).words; free();
+  ok("Cases crashed, Reload, Go back: the message, never a white page, and nobody is asked about typing", gave && told && !asked && !question, JSON.stringify({ gave, told, asked, question }));
+  if (told) await m.press(); await m.is(at);
+  await a.main(`page("${CASE}").forcefullyCrashRenderer()`); await m.up(); await sleep(2500); const quiet = await m.says(), title = await m.js("document.getElementById('title').textContent"); if (title) await m.press();
+  ok("Cases crashed again: it says so, promises nothing, and Try again brings it back", /stopped/.test(title) && quiet === "" && !!(await m.is(at, 8000)), JSON.stringify({ title, quiet }));
+  await a.stop();
+};
+tests["Cases is slow at the first start, and Go back"] = async function () {
+  // The app has just started.
+  state.on = true; state.who = "ana"; slow(); const a = await launch("message-first", { saved: true }), m = over(a); await until(() => tries() > 0, 15000); await sleep(1000);
+  const first = await m.reloadAndBack(), white = !(await m.up(3000)); await a.shot("60-first-start-go-back"); free();
+  ok("just started, Cases is slow, Reload, Go back: the message, never a white page, and Cases comes by itself", first && !white && !!(await until(async () => (await a.cases()).seen && !(await m.up(1)), 25000)), JSON.stringify({ first, white }));
+  await a.stop();
+};
+}
 tests["a stuck phone behind Cases"] = async function () {
   const a = await behindCases("stuck");
   const first = await a.born();

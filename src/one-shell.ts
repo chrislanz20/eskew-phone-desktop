@@ -55,7 +55,6 @@ const CASES_MESSAGE = path.join(ASSETS, "cases-message.html");
 const COVER = path.join(ASSETS, "cover.html");
 export const TYPING_PRELOAD = path.join(__dirname, "typing-preload.js");
 export const PHONE_PRELOAD = path.join(__dirname, "phone-preload.js");
-const RETRY_LINK = "eskewapp://retry";
 const PAPER = "#f6f6f6"; // the case site's own page colour
 const LOAD_TIMEOUT_MS = 25000;
 const SLIDE_MS = 150;
@@ -157,7 +156,6 @@ export class OneShell {
   private signinSeen = false;
   private lastFocused: "cases" | "phone" = "cases";
   private casesUrl = CASES_ORIGIN;
-  private showingMessage = false;
   private loadTimer: NodeJS.Timeout | null = null;
   private slideTimer: NodeJS.Timeout | null = null;
   private signinTimer: NodeJS.Timeout | null = null;
@@ -690,7 +688,7 @@ export class OneShell {
     const p = this.allPages().find((x) => x.cover?.webContents === cover);
     if (!p) return;
     this.stop();
-    if (!p.why.has("load") || p.mend) return; // a page that crashed has nothing to go back to
+    if (!p.why.has("load") || (p.mend && p !== this.casesPage)) return; // a window that crashed has nothing to go back to
     if (p === this.casesPage) this.stayOnPage();
     else p.wc.stop();
     this.uncover(p, "load");
@@ -988,6 +986,7 @@ export class OneShell {
       if (wc !== this.cases?.webContents) return;
       this.stopLoadTimer();
       this.page = settled(this.page);
+      this.neverWhite();
       this.push();
     });
     wc.on("did-navigate", (_e, url) => {
@@ -998,7 +997,7 @@ export class OneShell {
     wc.on("did-navigate-in-page", (_e, url, main) => main && this.sawCaseUrl(url));
     wc.on("did-fail-load", (_e, code, desc, url, main) => {
       if (wc !== this.cases?.webContents) return;
-      if (code === -3 || !main || this.showingMessage || !isCasesUrl(url)) return;
+      if (code === -3 || !main || !isCasesUrl(url)) return;
       log.error(`[one] cases did-fail-load ${code} ${desc}`);
       this.casesUrl = url;
       this.page = NO_PAGE; // the browser engine has already taken the page away
@@ -1056,11 +1055,6 @@ export class OneShell {
 
     let startedAt = "";
     wc.on("will-navigate", (e) => {
-      if (this.showingMessage && e.url.startsWith(RETRY_LINK)) {
-        e.preventDefault();
-        if (this.may("retry")) this.loadCases(this.casesUrl);
-        return;
-      }
       if (isCasesUrl(e.url)) {
         startedAt = e.url;
         return this.may("case-page") ? undefined : e.preventDefault();
@@ -1144,45 +1138,70 @@ export class OneShell {
   private sawCaseUrl(url: string): void {
     if (isCasesUrl(url)) {
       this.casesUrl = url;
-      this.showingMessage = false;
-      this.forgetMessages();
     } else if (url.startsWith("file:")) {
-      this.showingMessage = true;
       this.page = NO_PAGE;
     }
+    this.forgetMessages();
     this.push();
   }
 
-  /** Back and Forward go from case page to case page: "Cases didn't load" was never one of them. */
+  /** The address of what is on the screen in Cases, asked of the page itself. While another one loads, and after
+      stop(), that is still the page that is there. After a load that failed it is the address that failed. "" =
+      nothing came yet; null = it crashed, there is no frame to ask. (All measured, Electron 33 on Windows.) */
+  private casesFrame(): string | null {
+    try {
+      return this.cases?.webContents.mainFrame.url ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** "Cases didn't load" is what is on the screen. Nothing remembers that. */
+  private messageUp(): boolean {
+    return !!this.casesFrame()?.startsWith("file:");
+  }
+
+  /** The message asks, every second, whether a try is on its way, and says so. `start`: somebody pressed Try again,
+      or its time is up. A try that is on its way is left alone: it has an end of its own (loadTimer). */
+  casesTry(from: WebContents, start: boolean): boolean {
+    if (from !== this.cases?.webContents || !this.messageUp()) return false;
+    if (start && !this.loadTimer && this.may("retry")) this.loadCases(this.casesUrl);
+    return !!this.loadTimer;
+  }
+
+  /** Back and Forward go from case page to case page: "Cases didn't load" was never one of them. The address that
+      failed is in the list too, and again for every try: once is enough. */
   private forgetMessages(): void {
     const h = this.cases?.webContents.navigationHistory;
     if (!h) return;
     for (let i = h.length() - 1; i >= 0; i--) {
-      if (i !== h.getActiveIndex() && h.getEntryAtIndex(i)?.url.startsWith("file:")) h.removeEntryAtIndex(i);
+      if (i === h.getActiveIndex() || !h.getEntryAtIndex(i)?.url.startsWith("file:")) continue;
+      h.removeEntryAtIndex(i);
+      if (i > 0 && h.getEntryAtIndex(i - 1)?.url === h.getEntryAtIndex(i)?.url) h.removeEntryAtIndex(i - 1);
     }
   }
 
   private loadCases(url: string): void {
     const wc = this.cases?.webContents;
     if (!wc) return;
-    this.showingMessage = false;
     this.page = opened(this.page);
     this.casesPage!.mayGo = true;
     this.stopLoadTimer();
     this.loadTimer = setTimeout(() => {
       this.loadTimer = null;
-      void this.tooSlow(wc);
+      void this.tooSlow(wc, url);
     }, LOAD_TIMEOUT_MS);
     wc.loadURL(url).catch(() => undefined); // did-fail-load handles it
   }
 
   /** A page that is on the screen stays, whatever is still loading. */
-  private async tooSlow(wc: WebContents): Promise<void> {
+  private async tooSlow(wc: WebContents, url: string): Promise<void> {
     const asked = this.page;
     const empty = asked.up && !asked.opening && (await isEmptyPage(wc));
     if (this.win.isDestroyed() || wc !== this.cases?.webContents || this.page !== asked) return;
     const what = whenSlow(asked, empty);
     if (what === "message") {
+      if (asked.opening) this.casesUrl = url; // the case somebody asked for is the one to try again
       this.page = NO_PAGE;
       this.showCasesMessage("slow");
     }
@@ -1192,10 +1211,20 @@ export class OneShell {
     }
   }
 
+  /** A load is over and nothing came of it (stopped, or it was a file to save) while the app had just started or the
+      page had crashed: there is no page to stay on. Say it, and try again. `stopped`: nothing else is on its way. */
+  private neverWhite(stopped = false): void {
+    const wc = this.cases?.webContents;
+    if (!wc || this.page.up || this.page.opening || wc.isLoadingMainFrame()) return;
+    const there = this.casesFrame();
+    if (there === "" || (stopped && !this.messageUp())) this.showCasesMessage("slow");
+  }
+
   private stayOnPage(): void {
     this.stopLoadTimer();
     this.page = settled(this.page);
     this.cases?.webContents.stop();
+    this.neverWhite(true);
   }
 
   private stopLoadTimer(): void {
@@ -1206,7 +1235,6 @@ export class OneShell {
   private showCasesMessage(why: "offline" | "slow" | "stopped"): void {
     if (!this.cases || this.page.up) return;
     this.stopLoadTimer();
-    this.showingMessage = true;
     this.casesPage!.mayGo = true;
     this.cases.webContents.loadFile(CASES_MESSAGE, { search: why }).catch(() => log.error("[one] cases message did not load"));
     this.push();
@@ -1220,6 +1248,7 @@ export class OneShell {
   }
 
   private step(p: Page, by: 1 | -1): void {
+    if (p === this.casesPage && this.messageUp()) return; // as the bar shows it
     const h = p.wc.navigationHistory;
     if (!(by < 0 ? h.canGoBack() : h.canGoForward())) return;
     const go = (): void => (by < 0 ? h.goBack() : h.goForward());
@@ -1495,12 +1524,12 @@ export class OneShell {
   }
 
   noPhoneItem(): void {
-    this.command("case-tell", ["Sign in to Cases first, then press Calls to file."]);
+    this.command("case-tell", [this.messageUp() ? "Cases isn't loading. Press Calls to file again when it's back." : "Sign in to Cases first, then press Calls to file."]);
   }
 
   private push(): void {
     if (this.win.isDestroyed() || this.win.webContents.isCrashed()) return; // it asks when it is back
-    const h = this.casesShown ? this.cases?.webContents.navigationHistory : null;
+    const h = this.casesShown && !this.messageUp() ? this.cases?.webContents.navigationHistory : null;
     const panel = this.panelNow();
     const [w] = this.win.getContentSize();
     const n = this.notice();
@@ -1523,8 +1552,8 @@ export class OneShell {
       panelW: layout(w, 0, "open").phone.width,
       phone: this.phoneStatus(),
       loading: this.casesShown && !!this.cases?.webContents.isLoading(),
-      canBack: !!h?.canGoBack() && !this.showingMessage,
-      canForward: !!h?.canGoForward() && !this.showingMessage,
+      canBack: !!h?.canGoBack(),
+      canForward: !!h?.canGoForward(),
       notice: n ? { n: n.n, text: n.said, yes: n.yes, no: n.no, tone: n.tone } : null,
     });
   }

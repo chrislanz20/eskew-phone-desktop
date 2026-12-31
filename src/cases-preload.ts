@@ -56,6 +56,14 @@ ipcRenderer.on("cases:calls-to-file", async () => {
   }
 });
 
+// "Cases didn't load" is the app's own page, and only there is this. A link would stop a load that is already on its
+// way, even a link the app refuses (measured on Windows), so Try again is not a link.
+if (location.protocol === "file:") {
+  window.addEventListener("eskew:try", (e) => {
+    if (ipcRenderer.sendSync("cases:try", (e as CustomEvent).detail === true)) e.preventDefault();
+  });
+}
+
 // The page's own alert and question are drawn by the app, which can take them away at Sign out
 // (one-shell.ts pageAsks). Its print window is still the browser's: a page that waits unseen for
 // somebody who signed out may not open one, and the app is told when it is closed.
