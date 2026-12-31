@@ -398,7 +398,7 @@ const tests = {
     const z = await a.main(`(() => { const m = E.Menu.getApplicationMenu(); const v = m.items.find((i) => i.label === "&View").submenu; page("https://eskew-os.vercel.app").focus(); v.items.find((i) => i.label === "Zoom In").click(); return [page("https://eskew-os.vercel.app").zoomLevel, page("https://eskewphone.info").zoomLevel]; })()`);
     ok("zoom changes the site you are in, not the other", z[0] === 0.5 && z[1] === 0, z);
     await a.main(`page("https://eskew-os.vercel.app").zoomLevel = 0`);
-    await a.main(`(() => { const w = page("https://eskew-os.vercel.app"); w.focus(); E.clipboard.writeText("pasted words"); })()`);
+    await a.main(`(() => { const w = page("https://eskew-os.vercel.app"); w.focus(); return E.clipboard.writeText("pasted words"); })()`);
     await a.click("cases", "#search"); await a.main(`E.webContents.getFocusedWebContents().paste()`); await sleep(200);
     ok("paste works in the case site", (await a.in("cases", "search.value")) === "pasted words");
     const media = await a.in("cases", `navigator.permissions.query({ name: "camera" }).then((p) => p.state)`);
@@ -2062,11 +2062,11 @@ tests["signed out, nothing a case page left open can be pressed"] = async functi
     await front(wc); if (spot === "a text box") { await js(wc, "note.value = 'the note of a case'; note.select(); 1"); await sleep(200); }
     await rightClick(wc, sel); const up = await onScreen(a); open.push(up.length); if (!up.length) left.push(`${where}, ${spot}: no menu came up`);
     if (where === "Cases" && spot === "a line of text") await a.shot("42-the-menu-of-a-case-page");
-    await a.main(`E.clipboard.writeText("what the next person copied"); out.length = 0; leave()`); await sleep(500);
+    await a.main(`E.clipboard.writeText("what the next person copied")`); await a.main("out.length = 0; leave()"); await sleep(500);
     const still = await onScreen(a); if (still.length) left.push(`${where}, ${spot}: ${still.join(" + ")}`);
     if (where === "Cases" && spot === "a line of text") await a.shot("43-signed-out-the-menu-is-gone");
     // The items themselves: a press that was on its way.
-    const did = await a.main(`(() => { const did = []; for (const i of M.items.filter((i) => i.type !== "separator" && i.enabled)) { pick(i); if (E.clipboard.readText() !== "what the next person copied" || out.length) did.push(i.label); E.clipboard.writeText("what the next person copied"); out.length = 0; } return did; })()`); await sleep(200);
+    const did = await a.main(`(async () => { const did = []; for (const i of M.items.filter((i) => i.type !== "separator" && i.enabled)) { pick(i); await new Promise((r) => setTimeout(r, 150)); if ((await E.clipboard.readText()) !== "what the next person copied" || out.length) did.push(i.label); await E.clipboard.writeText("what the next person copied"); out.length = 0; } return did; })()`); await sleep(200);
     if (did.length) pressed.push(`${where}, ${spot}: ${did.join()}`);
     await back(); if (spot === "a text box") await js(wc, "note.value = ''; 1");
     // Signed in, with the keys of Windows on the real menu: Copy Text is the first item, Copy Link the last but one.
@@ -2260,14 +2260,15 @@ tests["a second window is asked, whatever its address is"] = async function () {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-any-")); await a.main(`E.app.setPath("downloads", ${JSON.stringify(dir)})`);
   const opens = async (js) => { await a.in("cases", js); const came = await until(async () => (await count()) === 2, 4000); await sleep(800); return came; };
   const gone = (ms) => until(async () => (await count()) === 1, ms), bar = async () => (await a.bar()).words || "";
-  const asks = () => until(async () => /second Cases window has something|isn.t saved/.test(await bar()), 6000);
+  const asks = () => until(async () => /second Cases window has something|isn.t saved|may not be saved/.test(await bar()), 6000);
   for (const what of ["a page from a blob: address", "a PDF from a blob: address"]) {
     const came = await opens(OPENS[what]); if (came) await a.shot(`70-${what.slice(2, 5).trim()}-blob`, last).catch(() => {});
     ok(`${what}: the app opens no window that it would then keep empty`, !came, came ? `a window came, and its page is ${JSON.stringify(await a.main(`${last}.webContents.mainFrame.url`))}` : ""); if (came) await a.main(`${last}.destroy()`); await gone(3000);
   }
   await opens(`window.open("/never", "_blank"); 1`); let t = Date.now(); await a.main(`${last}.close()`); ok("a second window still waits for its page: its X closes it at once", (await gone(5000)) && Date.now() - t < 1400, `${Date.now() - t} ms`);
   await a.in("cases", `window.open("/file.csv", "_blank"); 1`); ok("a download that opened a window of its own: it is saved, and the empty window goes", (await until(() => fs.readdirSync(dir).length === 1, 8000)) && (await gone(5000)), fs.readdirSync(dir).join());
-  await opens(OPENS["a page another page writes"]); await a.main(`${last}.close()`); ok("a window another page wrote into, nothing typed: its X closes it at once", await gone(5000));
+  // Nobody can hear what is typed in it (page-watch.ts, unsaved): asked every time, and a yes closes it.
+  await opens(OPENS["a page another page writes"]); await a.main(`${last}.close()`); const first1 = await asks(); await a.click("bar", "#yes").catch(() => {}); ok("a window another page wrote into: its X asks, and Close it closes it", first1 && (await gone(5000)), await bar());
   await opens(OPENS["a page another page writes"]); const its = (js) => a.main(`${last}.webContents.mainFrame.executeJavaScript(${JSON.stringify(js)}, true)`), BOX = "document.querySelector('textarea').value";
   const types = async () => { await a.main(`(() => { const w = ${last}.webContents; w.focus(); for (const type of ["mouseDown", "mouseUp"]) w.sendInputEvent({ type, x: 60, y: 60, button: "left", clickCount: 1 }); })()`); await sleep(300); for (const c of "written words") await a.main(`${last}.webContents.sendInputEvent({ type: "char", keyCode: "${c}" })`); await sleep(300); };
   await types(); const there = async () => (await count()) === 2 && (await its(BOX).catch(() => "")) === "written words", typed = await there();
@@ -2281,7 +2282,7 @@ tests["a second window is asked, whatever its address is"] = async function () {
   // Another window of the case site itself, and a script on it writes the whole page anew.
   await a.main(`${last} !== main_() && ${last}.destroy()`); await gone(3000); await opens(`window.open("/", "_blank"); 1`); await until(() => its("document.readyState === 'complete'").catch(() => false), 8000);
   await its(`document.open(); document.write("<title>Cases</title><textarea style='position:fixed;inset:0;width:100%;height:100%'></textarea>"); document.close(); 1`); await sleep(300); await types();
-  const wrote = await there(); await a.main(`${last}.close()`); const asked2 = await asks(); ok("a page that wrote itself anew, and words in it: its X asks", wrote && asked2 && (await there()), `typed ${wrote}, ${await bar()} | windows ${await count()}`);
+  const wrote = await there(); await a.main(`${last}.close()`); const asked2 = await asks(); ok("a page that wrote itself anew, and words in it: its X asks", wrote && asked2 && /has something/.test(await bar()) && (await there()), `typed ${wrote}, ${await bar()} | windows ${await count()}`);
   await a.click("bar", "#no").catch(() => {}); await sleep(500); if ((await count()) < 2) { await opens(`window.open("/", "_blank"); 1`); await its(`document.open(); document.write("<title>Cases</title>words"); document.close(); 1`); await sleep(300); }
   await its("setTimeout(() => { const yes = confirm('Delete this?'); fetch('/typed?rewritten-' + yes); }, 50); 1"); await sleep(2500); await a.shot("72-rewritten-question").catch(() => {});
   ok("and a question it asks waits for the person: it is never a yes by itself", !state.typed.some((u) => /rewritten/.test(u)), state.typed.filter((u) => /rewritten/.test(u)).join());

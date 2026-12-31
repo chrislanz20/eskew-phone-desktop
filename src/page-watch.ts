@@ -75,6 +75,8 @@ export function unsaved(wc: WebContents, later?: (text: string) => void): Promis
     // A key pressed just before the cover came down gets there first.
     setTimeout(() => !wc.isDestroyed() && wc.send("typing:look", answerTo), 50);
   });
-  // Whatever its address is, every page is asked. Only a page still on its way holds nothing.
+  // Whatever its address is, every page is asked. Only a page still on its way holds nothing. A window another page wrote
+  // into can't answer (Electron 45 never starts typing-preload.ts there, measured six ways), so its X always asks. The
+  // case site opens no such window today.
   return neverFilled(wc, () => later?.("")).then((nothing) => (nothing ? "" : look));
 }

@@ -118,8 +118,7 @@ class Contents extends EventEmitter {
     if (this.gone || this.crashed) return;
     if (channel === "shell:state") return day.sees(a[0]);
     if (channel === "cases:calls-to-file") return this.whenAwake(() => (day.shell.mayFile ? day.shell.mayFile() : !day.shell.may || day.shell.may("calls-to-file")) && this.clicked()); // cases-preload.ts
-    if (!this.url && !this.written) return; // a window still waiting for its page has nobody in it to answer (seen on Windows)
-    this.hears = true; // and in one another page wrote into, typing-preload.ts starts with the first word from the app: what was typed before that it never heard (seen on Windows)
+    if (!this.url) return; // a window still waiting for its page has nobody in it to answer (seen on Windows), nor has one another page wrote into (Electron 45, measured Dec 31)
     if (channel !== "typing:look") return;
     const nav = this.nav;
     setTimeout(() => this.whenAwake(() => nav === this.nav && !this.gone && this.ipc.emit(a[0], {}, this.answer(a.length < 2 || a[1]))), day.r() * 40);
@@ -128,7 +127,7 @@ class Contents extends EventEmitter {
   clicked() { this.clicks = (this.clicks || 0) + 1; if (day.covered(this)) day.failed = new Broken("D", `Calls to file clicked on ${day.name(this)} under its cover`); }
   replaceMisspelling() { this.changed(); }
   /** `page`: its own warning is asked too. Only that one knows a switch, and it says yes for a live call. */
-  answer(page) { const own = page && this.warns(); return this.words.some((w) => !w.press && !w.unheard) || own ? `${this.nav} ${this.times}${own ? ` ${this.presses}` : ""}` : ""; }
+  answer(page) { const own = page && this.warns(); return this.words.some((w) => !w.press) || own ? `${this.nav} ${this.times}${own ? ` ${this.presses}` : ""}` : ""; }
   warns() { return (this.guard && this.words.length > 0) || (this === day.phone && !!day.call); }
   mainScript(js) { const u = /window\.open\((".*?")/.exec(js); if (u && this.opens(({ url: JSON.parse(u[1]) })).action === "allow") day.second(true); return Promise.resolve(); }
   /** The same for the older way (df408b8): Electron holds it until the last picture is in. */
@@ -170,7 +169,7 @@ class Contents extends EventEmitter {
   stop() { if (this.trip) { this.trip = null; this.loading = false; } this.stopped(); }
   stopped() { this.emit("did-stop-loading"); }
   /** Everything on the page is gone. */
-  replaced(own) { own ||= this.asToday; if (this === day.phone && day.call && !own) throw (day.failed = new Broken("C", "the phone page is loaded again and the call is gone")); const by = this.leftByPage || []; this.leftByPage = null; this.asToday = false; if (!own) day.lost(this, this.words.filter((w) => !by.includes(w))); this.words = []; this.written = this.hears = false; if (this.listening && !day.shell.casesShown) seen.cutOff++; this.listening = this.marked = false; this.times = this.presses = 0; this.nav++; this.hung = false; this.waiting = []; }
+  replaced(own) { own ||= this.asToday; if (this === day.phone && day.call && !own) throw (day.failed = new Broken("C", "the phone page is loaded again and the call is gone")); const by = this.leftByPage || []; this.leftByPage = null; this.asToday = false; if (!own) day.lost(this, this.words.filter((w) => !by.includes(w))); this.words = []; this.written = false; if (this.listening && !day.shell.casesShown) seen.cutOff++; this.listening = this.marked = false; this.times = this.presses = 0; this.nav++; this.hung = false; this.waiting = []; }
   /** A Cases window that a script opened shares the process: ending it ends them all. A link's has its own (`apart`). */
   forcefullyCrashRenderer() { if (this === day.phone || this.cover) return this.dies(); if (!this.hung && (day.shell.casesShown || !(day.locksOne() || day.pages().some((p) => (p.listening || p.marked) && p.apart === this.apart)))) throw (day.failed = new Broken("R", "every Cases window is restarted, and Cases was answering again")); seen.killed++; for (const p of day.pages()) if (p !== day.phone && !p.crashed && p.apart === this.apart) p.dies(false, true); }
   getOSProcessId() { return this.gone || this.crashed ? 0 : this === day.phone ? 1 : this.cover ? 2 : this.apart ? 4 : 3; }
@@ -200,7 +199,7 @@ const nothing = { setPermissionRequestHandler() {}, setPermissionCheckHandler() 
 const electron = {
   app: { getVersion: () => "1", getPath: () => "/", isPackaged: false, on() {}, getName: () => "x", setPath() {} }, BrowserWindow: Window, WebContentsView: View, Notification: class { static isSupported() { return false; } },
   nativeTheme: { shouldUseHighContrastColors: true }, systemPreferences: { getAnimationSettings: () => ({ shouldRenderRichAnimation: false }) }, session: { fromPartition: () => nothing }, shell: { openExternal: () => { day.outside = (day.outside || 0) + 1; return Promise.resolve(); } }, Menu: { buildFromTemplate: (items) => ({ items, popup() { if (day.menu) day.menu.up = false; day.menu = Object.assign(this, { up: true, of: day.clickedOn }); }, closePopup() { this.up = false; } }) },
-  clipboard: { writeText: () => void day.copied++ }, webContents: { getFocusedWebContents: () => focused }, dialog: { showMessageBox: (win, o) => day.drawsQuestion(win, o) }, ipcMain: new EventEmitter(),
+  clipboard: { writeText: async () => void day.copied++ }, webContents: { getFocusedWebContents: () => focused }, dialog: { showMessageBox: (win, o) => day.drawsQuestion(win, o) }, ipcMain: new EventEmitter(),
 };
 const load = Module._load;
 Module._load = (name, ...a) => (name === "electron" ? electron : /[/\\]?logger$/.test(name) ? { log: { info() {}, warn() {}, error() {} } } : /chrome$/.test(name) ? { openInChrome() { day.outside = (day.outside || 0) + 1; } } : load(name, ...a));
@@ -339,7 +338,7 @@ class Day {
     let no = false; p.emit("before-input-event", { preventDefault: () => (no = true) }, {}); if (no) { seen.keysOnACover++; return; }
     p.emit("input-event", {}, { type: "keyDown" });
     seen.typed++;
-    p.words.push({ id: `word ${++this.word}`, shown: new Set(), unheard: p.written && !p.hears }); p.times++; p.presses++;
+    p.words.push({ id: `word ${++this.word}`, shown: new Set() }); p.times++; p.presses++;
     if (!p.hung) this.shell.typing?.(p);
   }
   /** A switch pressed with the mouse: nothing is typed, only the page itself knows. */
@@ -527,7 +526,7 @@ class Day {
     if (loading !== (!!this.shell.casesShown && !!this.cases?.loading)) wrong(`the loading line is ${loading ? "there, and nothing loads" : "gone, and Cases still loads"}`);
     if (/on a call/.test(n?.text) && !this.call && !this.untold) wrong(`"${n.text}" and there is no call`);
     if (/ has something that isn't saved/.test(n?.text) && this.shell.going?.page?.wc.crashed) wrong(`"${n.text}" and that page crashed`);
-    if (/isn't answering/.test(n?.text) && !this.pages().some((p) => p.hung)) this.slowSince ??= T.now; else this.slowSince = null;
+    if (/isn't answering/.test(n?.text) && !this.pages().some((p) => p.hung || p.written)) this.slowSince ??= T.now; else this.slowSince = null;
     if (this.slowSince !== null && T.now - this.slowSince > 200) wrong(`"${n.text}" and every page answers`);
     if (/not responding/.test(n?.text) && this.cases && !this.cases.hung) this.awakeSince ??= T.now; else this.awakeSince = null; // Electron says so a moment after what held it up is gone
     if (this.awakeSince !== null && T.now - this.awakeSince > 200) wrong(`"${n.text}" and it answers again`);
@@ -682,7 +681,7 @@ const WRITTEN = {
     three.close(); await pass(1000); if (!d.asking()) throw new Broken("K", "it didn't ask about its own words"); d.press(false); await pass(1000); d.end("Close anyway"); await pass(3000); if (!d.asking()) throw new Broken("K", "quit didn't ask"); d.press(false); await pass(1000); if (three.gone) throw new Broken("K", "Keep didn't keep it"); },
   // The window has no address of its own: another page opened it and wrote into it.
   ...Object.fromEntries([["its own X", (d, w) => w.close()], ["Quit", (d) => d.end("Close anyway")], ["the restart for an update", (d) => d.end("Restart now")], ["Sign out", (d) => void d.pressSignOut()], ["Reload", (d, w) => { focusedWindow = w; w.webContents.focus(); d.cmd("reload", null, () => d.shell.reloadActive(false)); }]].map(([how, go]) => [`a note in a window another page wrote into, and ${how}: it asks`, async (d) => {
-    d.r = () => 0.5; await d.open(); if (!d.children.length) d.second(); const w = d.children[0], p = w.webContents; p.url = ""; p.written = true; p.hears = false; p.guard = false; await pass(300); d.type(p); if (!p.words.length) throw new Broken("K", "nothing was typed: this proves nothing");
+    d.r = () => 0.5; await d.open(); if (!d.children.length) d.second(); const w = d.children[0], p = w.webContents; p.url = ""; p.written = true; p.guard = false; await pass(300); d.type(p); if (!p.words.length) throw new Broken("K", "nothing was typed: this proves nothing");
     go(d, w); await pass(3000); if (!d.asking()) throw new Broken("K", "nothing was asked"); d.press(false); await pass(1500); d.check(); if (w.gone || !p.words.length) throw new Broken("K", "it stays, and its words are gone"); }])),
   "a second window still waits for its page: its X closes it at once, and Quit asks nothing": async (d) => {
     d.r = () => 0.5; await d.open(); if (!d.children.length) d.second(); d.second(); const [one, two] = d.children; one.webContents.url = two.webContents.url = ""; await pass(300);

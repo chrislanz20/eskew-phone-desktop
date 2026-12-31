@@ -1,5 +1,9 @@
 import { BrowserWindow, Menu, MenuItemConstructorOptions, clipboard, shell, webContents, type WebContents } from "electron";
 import type { Command } from "./commands";
+import { log } from "./logger";
+
+/** Since Electron 45 the clipboard answers later, and can refuse. */
+const copyText = (text: string): void => void clipboard.writeText(text).catch((e) => log.error(`[menu] copying failed: ${String(e)}`));
 
 // ---------------------------------------------------------------------------
 // Cut / Copy / Paste
@@ -271,7 +275,7 @@ export function attachContextMenu(
       if (blockText && blockText !== params.selectionText.trim()) {
         items.push({
           label: hasSelection ? "Copy Whole Message" : "Copy Text",
-          click: () => clipboard.writeText(blockText),
+          click: () => copyText(blockText),
         });
       }
     }
@@ -284,7 +288,7 @@ export function attachContextMenu(
       items.push(
         {
           label: "Copy Link",
-          click: () => clipboard.writeText(params.linkURL),
+          click: () => copyText(params.linkURL),
         },
         ...(target
           ? [{ label: "Open Link in Browser", click: () => void (may("open-link") && /^https?:\/\//.test(target) && shell.openExternal(target)) }]
