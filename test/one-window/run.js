@@ -2152,6 +2152,22 @@ tests["a second window is asked, whatever its address is"] = async function () {
   ok("a page that never came for the very first time holds nothing, and says so at once", first[0] === "" && first[1] < 500, JSON.stringify(first));
   await a.stop(); for (const o of others) if (!o.gone) await o.main("main_().showInactive()");
 };
+tests["a written window, step by step: measured"] = async function () {
+  const others = apps.filter((x) => !x.gone); for (const o of others) await o.main("main_().hide()");
+  const a = await behindCases("steps"); await a.in("cases", "note.value = ''; 1");
+  const last = "E.BrowserWindow.getAllWindows().sort((a, b) => b.id - a.id)[0]", dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-steps-")); await a.main(`E.app.setPath("downloads", ${JSON.stringify(dir)})`);
+  const its = (js) => a.main(`${last}.webContents.mainFrame.executeJavaScript(${JSON.stringify(js)}, true)`);
+  const say = async (when) => info(`${when}: ${await a.main(`(async () => { const w = ${last}.webContents, P = req("./page-watch.js"), n = "typing:probe" + Math.random(), raw = await new Promise((r) => { w.ipc.once(n, (_e, t) => r(JSON.stringify(t))); setTimeout(r, 1500, "no answer"); w.send("typing:look", n); }); return ["url '" + w.mainFrame.url + "'", "never filled " + (await P.neverFilled(w)), "raw " + raw, "unsaved " + JSON.stringify(await P.unsaved(w)), "loading " + w.isLoading(), "frames " + w.mainFrame.framesInSubtree.length].join(" | "); })()`)} | in it: ${await its("JSON.stringify([document.querySelector('textarea')?.value, location.href, document.readyState, document.hasFocus()])").catch((e) => e.message.slice(0, 80))}`);
+  for (const [n, keys] of ["real keys", "keys sent by the app"].entries()) {
+    await a.in("cases", OPENS["a page another page writes"]); await until(async () => (await a.main("E.BrowserWindow.getAllWindows().length")) === 2); await sleep(800); if (!n) await say(`${keys}, just opened`);
+    if (n) { await a.main(`(() => { const w = ${last}.webContents; w.focus(); for (const type of ["mouseDown", "mouseUp"]) w.sendInputEvent({ type, x: 60, y: 60, button: "left", clickCount: 1 }); })()`); await sleep(300); for (const c of "written words") await a.main(`${last}.webContents.sendInputEvent({ type: "char", keyCode: "${c}" })`); }
+    else { await a.main(`(() => { const w = ${last}; w.setAlwaysOnTop(true); w.focus(); return 1; })()`); await sleep(500); const p = await a.main(`(() => { const b = ${last}.getContentBounds(); return E.screen.dipToScreenPoint({ x: b.x + 200, y: b.y + 200 }); })()`); winClick(p.x, p.y); await sleep(400); winKeys("written words"); }
+    await sleep(500); await say(`${keys}, typed`);
+    await its(`{ const l = document.createElement("a"); l.href = "https://eskew-os.vercel.app/file.csv"; l.download = ""; document.body.append(l); l.click(); l.remove(); } 1`).catch(() => {}); await sleep(1500); await say(`${keys}, typed, then a download`);
+    await a.main(`${last}.close()`); await sleep(2500); info(`${keys}, its X: windows ${await a.main("E.BrowserWindow.getAllWindows().length")}, the bar: ${(await a.bar()).words}`); await a.click("bar", "#yes").catch(() => {}); await sleep(500); await a.main(`(() => { for (const w of E.BrowserWindow.getAllWindows()) if (w !== main_()) w.destroy(); return 1; })()`); await sleep(500);
+  }
+  await a.stop(); for (const o of others) if (!o.gone) await o.main("main_().showInactive()");
+};
 tests["what a filled PDF does when it closes: measured"] = async function () {
   if (!WIN) return info("Windows only: it opens windows");
   const others = apps.filter((x) => !x.gone); for (const o of others) await o.main("main_().hide()");
