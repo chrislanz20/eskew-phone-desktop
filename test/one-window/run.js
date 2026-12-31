@@ -2268,8 +2268,8 @@ tests["signed out, nobody is listening"] = async function () {
   for (const wc of both) await js(wc, "window.rec && rec.state !== 'inactive' && rec.stop(); window.mic && mic.getTracks().forEach((t) => t.stop()); 1"); state.typed.length = 0; const again = await records(MAIN, "main"); await until(() => typed("heard-main").length > 2, 8000);
   ok("and the next voice note is recorded as ever", again === "yes" && typed("heard-main").length > 2, `${again}, ${typed("heard-main").length}`); await stops(MAIN);
   await a.in("phone", "eskewDesktop.incomingCall({ from: '+13175550100', bringToFront: false }); 1"); await sleep(400); const ringing = await records(MAIN, "main");
-  await a.in("phone", "eskewDesktop.callEnded(); 1"); await sleep(400); const after = await records(MAIN, "main"); await stops(MAIN);
-  ok("while a call rings Cases gets no microphone, and when it is over it does", ringing === "NotAllowedError" && after === "yes", `${ringing}, ${after}`);
+  await a.in("phone", "eskewDesktop.callEnded(); 1"); await sleep(400); const later = await records(MAIN, "main"); await stops(MAIN);
+  ok("while a call rings Cases gets no microphone, and when it is over it does", ringing === "NotAllowedError" && later === "yes", `${ringing}, ${later}`);
 
   // What else could go on unseen? Measured.
   const tries = await js(MAIN, `(async () => { const say = async (n, f) => n + ": " + await Promise.race([f().then(() => "YES", (e) => "no, " + (e.name || e.message || e.code)), new Promise((r) => setTimeout(() => r("no answer"), 3000))]);
