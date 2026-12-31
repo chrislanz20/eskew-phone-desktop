@@ -24,8 +24,15 @@ jobs:
       matrix:
         include:
           - { name: "hands", app: "new", tests: "the first cover there is: Closing, before an update, somebody types in Cases|the first cover there is: Closing, before an update, somebody types in the phone|the first cover there is: Closing, before an update, somebody types in the second window|the first cover there is: Closing, after Quit, somebody types in Cases|the first cover there is: Signing out, somebody types in Cases|the first cover there is: Signing out, somebody types in the second window|the first cover there is: Loading, after Reload, somebody types in Cases|the first cover there is: Loading, a link on the page, somebody types in Cases|the first cover there is: Loading, a link on the page, somebody types in the second window|typing in the phone while Cases goes to another page by itself|typing in the phone while Cases doesn't load, and tries again and again|typing in the phone while Cases crashes and is opened again|typing in Cases while the phone page, not on the screen, loads itself again|typing in Cases while the phone page, not on the screen, crashes and is opened again|typing in Cases while the bar crashes and is drawn again|typing in Cases while the second window goes to another page by itself|typing in the second window while the phone page loads itself again|typing in the second window while Cases goes to another page by itself, unseen|a page the person opened or clicked gets the keyboard, loading or not|Quit asks while somebody types on the phone|the page they come to has the keyboard, with no click first" }
+          - { name: "nos", app: "new", tests: "a no leaves the keyboard where it was: Open case on the phone, Keep it|a no leaves the keyboard where it was: Open case on the phone, wide, Keep it|a no leaves the keyboard where it was: Open case on the phone, then Quit asks instead, Keep it open|a no leaves the keyboard where it was: Sign out on the phone, Keep it open|a no leaves the keyboard where it was: Reload in the bar, Keep it|a no leaves the keyboard where it was: the second window's own X, Keep it|a no leaves the keyboard where it was: Reload in the second window, Keep it|a no leaves the keyboard where it was: a link in the second window, Keep it|a no leaves the keyboard where it was: Quit, asked in the second window, Keep it open|a no leaves the keyboard where it was: Quit, asked in the second window, a click on the case, Keep it open|a no leaves the keyboard where it was: Reload from the tray in a call, pressed in the second window, Stay|a no leaves the keyboard where it was: a question of the second window's page by itself, Cancel|a no leaves the keyboard where it was: a question of the case page by itself, Cancel" }
+          - { name: "again-1", app: "again", tests: "the first cover there is: Signing out, somebody types in Cases|the first cover there is: Signing out, somebody types in the second window|the first cover there is: Loading, a link on the page, somebody types in Cases|the first cover there is: Loading, a link on the page, somebody types in the second window|typing in Cases while the bar crashes and is drawn again|typing in Cases while the second window goes to another page by itself|typing in the second window while the phone page loads itself again" }
+          - { name: "again-2", app: "again", tests: "the first cover there is: Signing out, somebody types in Cases|the first cover there is: Signing out, somebody types in the second window|the first cover there is: Loading, a link on the page, somebody types in Cases|the first cover there is: Loading, a link on the page, somebody types in the second window|typing in Cases while the bar crashes and is drawn again|typing in Cases while the second window goes to another page by itself|typing in the second window while the phone page loads itself again" }
+          - { name: "again-3", app: "again", tests: "the first cover there is: Signing out, somebody types in Cases|the first cover there is: Signing out, somebody types in the second window|the first cover there is: Loading, a link on the page, somebody types in Cases|the first cover there is: Loading, a link on the page, somebody types in the second window|typing in Cases while the bar crashes and is drawn again|typing in Cases while the second window goes to another page by itself|typing in the second window while the phone page loads itself again" }
+          - { name: "again-4", app: "again", tests: "the first cover there is: Signing out, somebody types in Cases|the first cover there is: Signing out, somebody types in the second window|the first cover there is: Loading, a link on the page, somebody types in Cases|the first cover there is: Loading, a link on the page, somebody types in the second window|typing in Cases while the bar crashes and is drawn again|typing in Cases while the second window goes to another page by itself|typing in the second window while the phone page loads itself again" }
+          - { name: "again-5", app: "again", tests: "the first cover there is: Signing out, somebody types in Cases|the first cover there is: Signing out, somebody types in the second window|the first cover there is: Loading, a link on the page, somebody types in Cases|the first cover there is: Loading, a link on the page, somebody types in the second window|typing in Cases while the bar crashes and is drawn again|typing in Cases while the second window goes to another page by itself|typing in the second window while the phone page loads itself again" }
+          - { name: "again-6", app: "again", tests: "the first cover there is: Signing out, somebody types in Cases|the first cover there is: Signing out, somebody types in the second window|the first cover there is: Loading, a link on the page, somebody types in Cases|the first cover there is: Loading, a link on the page, somebody types in the second window|typing in Cases while the bar crashes and is drawn again|typing in Cases while the second window goes to another page by itself|typing in the second window while the phone page loads itself again" }
           - { name: "near", app: "new", tests: "a yes is only for what they were shown|the bar says what is so|phone item, wide, calls to file|a ring never takes the keyboard|sound and wake during a call|a crashed phone behind Cases|whoever asks for the phone sees it|Cases crashed, and Go back|Cases is slow at the first start, and Go back" }
-          - { name: "rules", app: "rules", tests: "60,61,62" }
+          - { name: "rules", app: "rules", tests: "61,62,63,64" }
     name: ${{ matrix.name }}
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
@@ -37,7 +44,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: 8b86d64ac7247ffd43f1bc0074c17551bac55b1e
+          ref: fb4c666852a943dfd3219adab6a4347e324db643
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -51,9 +58,19 @@ jobs:
         continue-on-error: true
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - name: Tests
-        if: matrix.app != 'rules'
+        if: matrix.app == 'new'
         shell: bash
         run: node test/one-window/run.js --out shots/new --only "$TESTS"
+      - name: The same tests again and again
+        if: matrix.app == 'again'
+        shell: bash
+        run: |
+          red=0
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            echo "ROUND $i"; node test/one-window/run.js --out "shots/$i" --only "$TESTS" || red=$((red + 1))
+            find "shots/$i" -name '*.png' ! -name 'who-has*' -delete
+          done
+          echo "$red rounds red"; exit "$red"
       - name: Each rule taken out
         if: matrix.app == 'rules'
         shell: bash
@@ -61,6 +78,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: r35c-${{ matrix.name }}
+          name: r36a-${{ matrix.name }}
           path: shots
           retention-days: 7
