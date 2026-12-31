@@ -16,55 +16,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  windows:
+  measure:
     runs-on: windows-latest
-    timeout-minutes: 50
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: "menu-alone", app: "new", tests: "signed out, nothing a case page left open can be pressed" }
-          - { name: "menu-crowded", app: "new", tests: "a second case window keeps its own warning|nothing typed after the check is lost|a download is only for who started it|signed out, nothing a case page left open can be pressed" }
-          - { name: "menu-crowded-on-d2ac74df", app: "old", tests: "a second case window keeps its own warning|nothing typed after the check is lost|a download is only for who started it|signed out, nothing a case page left open can be pressed" }
-          - { name: "bar", app: "new", tests: "the bar says what is so" }
-          - { name: "bar-on-d2ac74df", app: "old", tests: "the bar says what is so" }
-          - { name: "neighbours", app: "new", tests: "phone item, wide, calls to file|a ring never takes the keyboard|sound and wake during a call|ring with bring-to-front off|one ringer, and dialing only in the phone|links, files, windows|open case from the phone|case site down|phone site down|a Call waits for the phone|closing and updating ask first|a crashed phone behind Cases|a blank phone in a call|a stuck phone behind Cases|a yes is only for what they were shown|a press counts only for the question it started on|Cases stops answering while another window has a note|Cases comes back just after Reload is pressed|a box over the window never keeps a call from being answered|the top bar crashes idle|the top bar crashes with a question open|the app ends the Cases pages itself: no crash" }
-          - { name: "rules", app: "rules", tests: "22,39,56" }
-    name: ${{ matrix.name }}
+    timeout-minutes: 15
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
-      TESTS: ${{ matrix.tests }}
     steps:
-      - name: Keep line endings as they are in the repo
-        run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 0
-          ref: 0cd72a487c1aaf1f252bb06b882943996a084cd5
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: The app before, under the new tests
-        if: matrix.app == 'old'
+      - run: npm ci
+      - name: What Electron says of a page while it loads, stops, fails and crashes
         shell: bash
-        run: rm src/phone-call.ts && git archive d2ac74df430bbfa9dfd53bd906d8cee6c41d3725 src assets | tar x && git diff --stat d2ac74df430bbfa9dfd53bd906d8cee6c41d3725 -- src assets
-      - run: npm ci && npm run build:ts
-      - name: A bigger screen, if this machine allows it
-        shell: pwsh
-        continue-on-error: true
-        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
-      - name: Tests
-        if: matrix.app != 'rules'
-        shell: bash
-        run: node test/one-window/run.js --out shots/new --only "$TESTS"
-      - name: Each rule taken out
-        if: matrix.app == 'rules'
-        shell: bash
-        run: node test/one-window/prove-rules.js shots/rules "$TESTS"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: r30-${{ matrix.name }}
-          path: shots
-          retention-days: 7
+        run: node_modules/electron/dist/electron.exe test/one-window/measure-message.js 2>&1 | tee measured.txt
