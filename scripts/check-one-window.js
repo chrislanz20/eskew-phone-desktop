@@ -260,7 +260,7 @@ eq([/disableBlinkFeatures: "ScriptedSpeechRecognition,ScriptedSpeechSynthesis,Do
 // A yes to Sign out counts only if it still stands when the phone page hears it.
 eq([/invoke\("eskew:before-sign-out"\)\.then\(\(yes\) => \(yes === true \? ipcRenderer\.sendSync\("eskew:sign-out-stands"\) : yes\)\)/.test(read("preload.ts")), /event\.returnValue = !one \|\| !fromPhone\(event\) \|\| one\.signOutStands\(\);/.test(M)], [true, true], "Go back takes the yes back");
 // The microphone at Sign out: a page that has it is ended. The app marks it, and the page takes the mark off when every track is stopped.
-eq(/if \(yes && permission === "media"\) current\?\.micGiven\(wc, details\.isMainFrame\);\s+callback\(yes\);/.test(S), true, "marked before the page has it");
+eq(/if \(still\) current\?\.micGiven\(wc, details\.isMainFrame\);\s+callback\(still\);/.test(S), true, "marked before the page has it");
 eq(/if \(p\?\.mic === "page"\) p\.mic = "";/.test(S) && /p\.stuck = p\.box = false;\s+p\.mic = "";/.test(S), true, "only the page itself takes it off, or another page in its place");
 eq(/window\.addEventListener\(MIC_OVER, \(\) => ipcRenderer\.sendSync\("cases:mic-over"\)\);/.test(read("cases-preload.ts")), true, "the page waits until the app has heard it");
 (async () => {

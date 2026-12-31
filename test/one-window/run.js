@@ -46,7 +46,9 @@ class App {
     return [`--user-data-dir=${this.dir}`, `--host-resolver-rules=${rules}`, "--ignore-certificate-errors", "--mute-audio", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required", ...(SCALE ? [`--force-device-scale-factor=${SCALE}`] : [])];
   }
   exe() { return EXE ? [EXE, []] : [require(path.join(ROOT, "node_modules", "electron")), [ROOT]]; }
-  async start({ saved = false, link = null } = {}) {
+  /** `beside`: as for somebody new, who never closed the phone. Everywhere else it starts closed, in the size these tests were written for. */
+  async start({ saved = false, link = null, beside = false } = {}) {
+    if (!beside) fs.writeFileSync(path.join(this.dir, "phone-side.json"), JSON.stringify({ open: false }));
     if (saved) fs.writeFileSync(path.join(this.dir, "one-window.json"), JSON.stringify({ who: "ana", out: false, wipe: false, win: true }));
     const [exe, first] = this.exe();
     this.proc = cp.spawn(exe, ["--inspect=127.0.0.1:0", ...first, ...this.args(), ...(link ? [link] : [])], { stdio: ["ignore", "pipe", "pipe"] });
@@ -81,6 +83,7 @@ class App {
       return e.app.isReady() && !!main_(); })()`), 20000);
     if (this.gone) throw new Error(`the app died as it opened, code ${this.code}`);
     if (!ready) throw new Error("the app did not get ready: " + (lastError?.message ?? "not yet"));
+    if (!beside) await this.main("main_().setSize(1280, 800)");
     await this.front();
     return this;
   }
@@ -813,13 +816,61 @@ const tests = {
     const plain = await launch("plain-on");
     await until(async () => (await plain.in("phone", "document.readyState")) === "complete"); await sleep(500);
     const first = await plain.in("phone", "born");
+    await plain.main(`(() => { globalThis.boxes = []; E.dialog.showMessageBox = async (b) => { boxes.push(b.message); return { response: 1 }; }; })()`);
     await plain.in("phone", "eskewDesktop.phonePerson('ana', true)"); await sleep(6500);
     ok("switched on in today's app: nothing changes while it is open", (await plain.main("pages().length === 1 && main_().contentView.children.length === 0")) && (await plain.in("phone", "born")) === first);
+    await plain.in("phone", "eskewDesktop.phonePerson('ana', true)"); await sleep(300);
+    ok("it says once that the cases are ready, and Later is Later", (await plain.main("boxes.join()")) === "Your cases are ready", await plain.main("boxes.join()"));
     ok("and it still quits without a question", (await plain.quit()) === 0);
     state.on = true;
     await plain.start();
     ok("the next time it opens, Cases is there", await until(async () => (await plain.cases()).seen, 15000));
     await plain.quit();
+  },
+
+  async "one press shows the cases"() {
+    state.on = null;
+    const a = await launch("ready"), mark = path.join(a.dir, "again");
+    await until(async () => (await a.in("phone", "document.readyState")) === "complete"); await sleep(500);
+    await a.main(`(() => { globalThis.boxes = []; E.dialog.showMessageBox = async (b) => { boxes.push(b.message); return { response: 0 }; };
+      E.app.relaunch = () => req("fs").appendFileSync(${JSON.stringify(mark)}, "x"); })()`);
+    await a.in("phone", "ring(true)"); await a.click("phone", "#answer");
+    await a.in("phone", "eskewDesktop.phonePerson('ana', true)"); await sleep(1000);
+    ok("switched on in a call: nothing is asked and the call goes on", (await a.main("boxes.length")) === 0 && !a.gone);
+    a.in("phone", "document.getElementById('end').click()").catch(() => {});
+    ok("the call is over, one press on Open my cases: the app closes by itself", (await Promise.race([a.exited, sleep(8000).then(() => "still open")])) === 0);
+    ok("and opens again by itself, once", fs.existsSync(mark) && fs.readFileSync(mark, "utf8") === "x");
+    state.on = true;
+    await a.start();
+    ok("now Cases is there", await until(async () => (await a.cases()).seen, 15000));
+    await a.quit();
+  },
+
+  async "the phone opens beside the cases"() {
+    state.on = null;
+    let a = await launch("beside", { saved: true, beside: true });
+    await until(async () => (await a.in("phone", "document.readyState")) === "complete"); await sleep(500);
+    await a.size(1500, 800);
+    const beside = async () => { const b = await a.bounds(); return b.views.length === 2 && b.views[0].width === b.content[0] - 400 && b.views[1].x === b.content[0] - 400 && b.views[1].width === 400; };
+    const shut = async () => { const b = await a.bounds(); return b.views.length === 2 && b.views[0].width === b.content[0] && b.views[1].x === b.content[0]; };
+    await a.in("phone", "eskewDesktop.phonePerson('ana', true)");
+    ok("somebody new, a wide window: cases on the left, the phone on the right", (await until(async () => (await a.cases()).seen, 15000)) && (await until(beside, 3000)), JSON.stringify(await a.bounds()));
+    await a.shot("30-beside");
+    await a.click("bar", "#phone");
+    ok("the phone closed: the cases have the window", await until(shut, 3000), JSON.stringify(await a.bounds()));
+    await a.quit();
+    await a.start({ beside: true });
+    await a.size(1500, 800); await a.in("phone", "eskewDesktop.phonePerson('ana', true)");
+    ok("opened again: the phone stays closed, the way they left it", (await until(async () => (await a.cases()).seen, 15000)) && (await until(shut, 3000)));
+    await a.click("bar", "#phone");
+    ok("one press brings it back beside the cases", await until(beside, 3000));
+    await a.quit();
+    a = await launch("narrow", { saved: true, beside: true });
+    await until(async () => (await a.in("phone", "document.readyState")) === "complete"); await sleep(500);
+    await a.size(1280, 800); await a.in("phone", "eskewDesktop.phonePerson('ana', true)");
+    ok("a narrow window: the cases have it all until Phone is pressed", (await until(async () => (await a.cases()).seen, 15000)) && (await until(shut, 3000)));
+    await a.quit();
+    state.on = true;
   },
 };
 

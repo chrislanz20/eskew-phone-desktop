@@ -33,6 +33,7 @@ import { attachContextMenu } from "./edit-menu";
 import { log } from "./logger";
 import {
   BAR_H,
+  BESIDE_FROM,
   browserLink,
   CASES_ORIGIN,
   freeName,
@@ -47,7 +48,8 @@ import {
   routeFromPhone,
   type Panel,
 } from "./one-window";
-import { CASES_PARTITION } from "./one-switch";
+import { micFromTheComputer } from "./mic";
+import { CASES_PARTITION, keepPhoneSide, phoneOpensBeside } from "./one-switch";
 import { isEmptyPage, neverFilled, unsaved } from "./page-watch";
 import type { Call } from "./phone-call";
 
@@ -250,7 +252,10 @@ export class OneShell {
     if (shown) {
       // Somebody is in the middle of something on the phone: it stays on screen.
       if (this.phoneUsed) this.panel = "open";
-      if (this.panel === "closed") this.lastFocused = "cases";
+      if (this.panel === "closed") {
+        this.lastFocused = "cases";
+        if (this.win.getContentSize()[0] >= BESIDE_FROM && phoneOpensBeside()) this.panel = "open";
+      }
       this.phoneUsed = false;
     } else {
       this.lastFocused = "phone";
@@ -851,8 +856,16 @@ export class OneShell {
     no: (n) => this.pressNotice(false, n),
     "go-back": (cover: WebContents) => this.goBackFrom(cover),
     // Closes it only when they can see it: in a window that is minimized or hidden, this asks for it.
-    phone: () => (this.panel !== "closed" && this.win.isVisible() ? this.setPanel("closed") : this.showPhone()),
-    close: () => this.setPanel("closed"),
+    phone: () => {
+      const closes = this.panel !== "closed" && this.win.isVisible();
+      if (closes) this.setPanel("closed");
+      else this.showPhone();
+      keepPhoneSide(!closes);
+    },
+    close: () => {
+      this.setPanel("closed");
+      keepPhoneSide(false);
+    },
     wide: () => this.setPanel("wide", { focus: true }),
     narrow: () => {
       this.setPanel("open");
@@ -1682,8 +1695,13 @@ function configureCasesSession(ses: Session, shellNow: OneShell): void {
   ses.setPermissionRequestHandler((wc, permission, callback, details) => {
     const media = "mediaTypes" in details ? details.mediaTypes : undefined;
     const yes = isCasesUrl(details.requestingUrl) && allowed(permission, media);
-    if (yes && permission === "media") current?.micGiven(wc, details.isMainFrame);
-    callback(yes);
+    if (!yes || permission !== "media") return callback(yes);
+    void micFromTheComputer().then((given) => {
+      // The Mac's own box may have been up for a while: a call that rang meanwhile keeps the microphone.
+      const still = given && !wc.isDestroyed() && allowed(permission, media);
+      if (still) current?.micGiven(wc, details.isMainFrame);
+      callback(still);
+    });
   });
   ses.setPermissionCheckHandler((_wc, permission, origin, details) =>
     isCasesUrl(origin) && allowed(permission, details.mediaType ? [details.mediaType] : undefined)

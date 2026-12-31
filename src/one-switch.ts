@@ -39,6 +39,25 @@ export function saveOwner(o: Owner): boolean {
   }
 }
 
+// The phone opens beside the cases until somebody closes it; then it stays the way they left it.
+const phoneSide = (): string => path.join(app.getPath("userData"), "phone-side.json");
+
+export function phoneOpensBeside(): boolean {
+  try {
+    return (JSON.parse(fs.readFileSync(phoneSide(), "utf8")) as { open?: unknown } | null)?.open !== false;
+  } catch {
+    return true;
+  }
+}
+
+export function keepPhoneSide(open: boolean): void {
+  try {
+    fs.writeFileSync(phoneSide(), JSON.stringify({ open }));
+  } catch {
+    // it opens beside the cases next time, as for anybody new
+  }
+}
+
 /** Sign the case site out on this computer: cookies, saved data, saved pages. */
 export async function clearCaseLogin(): Promise<void> {
   const ses = session.fromPartition(CASES_PARTITION);

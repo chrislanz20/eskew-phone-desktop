@@ -6,6 +6,7 @@ import {
   nativeImage,
   Notification,
   powerMonitor,
+  screen,
   session,
   shell,
 } from "electron";
@@ -22,6 +23,7 @@ import {
 import { log } from "./logger";
 import { handleIncomingCall } from "./incoming-call";
 import { LEAVES_THE_KEYBOARD, OneShell, PHONE_PRELOAD, TYPING_PRELOAD, WINDOW_BUTTONS } from "./one-shell";
+import { micFromTheComputer } from "./mic";
 import { CallWaiting, caseView, isPerson, NOBODY, ownerAtStart, ownerGone, ownerHears, ownerWiped, personLeft, phoneLook, type Owner } from "./case-rules";
 import { clearCaseLogin, readOwner, sameOnDisk, saveOwner } from "./one-switch";
 import { attachContextMenu, installApplicationMenu } from "./edit-menu";
@@ -541,9 +543,11 @@ if (!SINGLE_INSTANCE) {
 
 function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
   const casesOn = oneWindow;
+  // Two things side by side need the room: as wide as the screen gives, up to 1600.
+  const room = screen.getPrimaryDisplay().workAreaSize;
   const win = new BrowserWindow({
-    width: 1280,
-    height: 800,
+    width: casesOn ? Math.max(1280, Math.min(1600, room.width)) : 1280,
+    height: casesOn ? Math.max(800, Math.min(1000, room.height)) : 800,
     minWidth: 900,
     minHeight: 600,
     title: "Eskew Phone",
@@ -617,7 +621,8 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
         "clipboard-sanitized-write",
         "display-capture",
       ].includes(permission);
-    callback(granted);
+    if (granted && permission === "media") void micFromTheComputer().then(callback);
+    else callback(granted);
   });
 
   ses.setPermissionCheckHandler((_wc, permission, requestingOrigin) => {
@@ -907,6 +912,7 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
     // instead of hiding to the tray, and the phone stops ringing.
     isQuitting = false;
     closeApproved = false;
+    reopening = false;
     one?.stop();
     // The page stays put, so the load we may have started will never finish —
     // don't let the hang backstop read that as a stuck load and reload.
@@ -1044,6 +1050,36 @@ function setOwner(next: Owner): void {
   }
   if (owner.wipe) void wipeCaseLogin();
 }
+
+let reopening = false;
+let casesOffered = false;
+/** Their cases were switched on, or they signed in, while the phone-only window was open. Which window there is
+    is decided as the app starts: so it says the cases are ready, and one press opens it again by itself. */
+async function offerCases(): Promise<void> {
+  const theirs = (): boolean => !oneWindow && owner.win && owner.live;
+  if (casesOffered || !theirs() || isCallActive()) return; // in a call: asked when it is over
+  casesOffered = true;
+  const { response } = await dialog.showMessageBox({
+    type: "info",
+    title: "Eskew Phone",
+    message: "Your cases are ready",
+    detail: "Cases and the phone now sit side by side in this app. It closes and opens again by itself, and you stay signed in to the phone.",
+    buttons: ["Open my cases", "Later"],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  });
+  if (response !== 0) return;
+  casesOffered = false; // whatever stops it now, it is offered again
+  if (!theirs() || isCallActive()) return;
+  log.info("[main] opening again to show the cases");
+  reopening = true;
+  quitApp();
+}
+
+app.on("will-quit", () => {
+  if (reopening) app.relaunch();
+});
 
 let wiping: Promise<void> | null = null;
 function wipeCaseLogin(): Promise<void> {
@@ -1292,6 +1328,7 @@ app.whenReady().then(() => {
     one?.callChanged();
     if (wasActive === next) return;
     log.info(`[main] call-active: ${next}`);
+    if (!next) void offerCases();
     // Call just ended: if any soft recovery was held back while it was live,
     // re-run the health check now so a genuinely broken window gets fixed
     // seconds after hangup instead of waiting for the next scheduled pass.
@@ -1317,6 +1354,7 @@ app.whenReady().then(() => {
     if (left) one?.signOutOver(); // whoever pressed Sign out is not the one here now
     setOwner(ownerHears(owner, person, cases));
     if (left) waitingCall.drop();
+    void offerCases();
   });
   ipcMain.handle("eskew:before-sign-out", (event) => (one && fromPhone(event) ? one.may("sign-out") && one.okToSignOut() : true));
   ipcMain.on("eskew:sign-out-stands", (event) => {
