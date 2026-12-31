@@ -2369,6 +2369,15 @@ const whoHas = async (a) => {
     const w = E.BrowserWindow.getFocusedWindow(), all = []; for (const c of E.webContents.getAllWebContents()) all.push(await say(c)); return { window: w && w.getTitle() + (w === main_() ? " (main)" : ""), windows: E.BrowserWindow.getAllWindows().map((x) => x.getTitle() + (x.isFocused() ? " HAS IT" : "") + (x.isVisible() ? "" : " hidden") + (x.isEnabled() ? "" : " locked")), pages: all }; })()`).catch((e) => String(e));
   return { ...front, text: `${front.text} || ${JSON.stringify(app)}` };
 };
+/** Another program has the front as the app opens, and Windows doesn't let the app past it (Dec 31: the test machine's own "System Properties", once its
+    console was put away; Electron itself then still says our window has it). The app's window comes to the front as when a person switches to it: no
+    click and no key on a page, so what gets the keyboard is still up to the app. Only at the start of a test: an app that loses the front later on says so. */
+const switchTo = async (a) => {
+  if (!WIN) return; const [now] = await whoIsInFront(a); if (now.ours) return;
+  info(`ANOTHER PROGRAM HAS THE FRONT as the app opens: the test switches to the app, with no click on a page. ${now.text}`);
+  const handle = await a.main("String(main_().getNativeWindowHandle().readBigUInt64LE(0))");
+  cp.spawnSync("powershell", ["-NoProfile", "-Command", `Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(int f, int x, int y, int d, int e); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);' -Name S -Namespace W; [W.S]::mouse_event(1, 0, 0, 0, 0); [W.S]::SetForegroundWindow([IntPtr][int64]${handle})`]); await sleep(500);
+};
 /** One key that changes nothing: does the page they clicked in hear it? If not, that is our fault and it says no, unless another program had the
     front right BEFORE the key went down (Dec 31: the test machine's own console, and Windows didn't let the app past it). Then it says which, puts
     that window away, clicks again and goes on. One that comes to the front after the key explains nothing. Only on a test machine: nobody's own
@@ -2518,11 +2527,13 @@ tests["the page they come to has the keyboard, with no click first"] = async fun
   const has = async (what, w) => {
     await until(() => run(w, "document.readyState === 'complete'")); await sleep(700);
     for (const x of Object.keys(on)) await run(x, "window.got = ''; if (!window.ear) { window.ear = 1; addEventListener('keydown', (e) => (got += e.key), true); } 1");
-    await keyPresses("q"); await sleep(400); const got = {}; for (const x of Object.keys(on)) { const g = await run(x, "window.got"); if (g) got[x] = g; }
-    ok(`${what}: it has the keyboard`, JSON.stringify(got) === JSON.stringify({ [w]: "q" }), JSON.stringify(got));
+    let keys = []; if (WIN) keys = await whoIsInFront(a, "q"); else await keyPresses("q");
+    await sleep(400); const got = {}; for (const x of Object.keys(on)) { const g = await run(x, "window.got"); if (g) got[x] = g; }
+    const good = JSON.stringify(got) === JSON.stringify({ [w]: "q" });
+    ok(`${what}: it has the keyboard`, good, JSON.stringify(got) + (good ? "" : ` BEFORE THE KEY ${keys[0]?.text} | RIGHT AFTER IT ${keys[1]?.text} | NOW ${(await whoHas(a)).text}`));
   };
   try {
-    await front(); await has("the app is opened, Cases", "cases");
+    await front(); await switchTo(a); await has("the app is opened, Cases", "cases");
     await a.click("bar", '[data-id="phone"]'); await sleep(700); await has("the Phone button, the phone", "phone");
     await a.click("bar", '[data-id="phone"]').catch(() => a.click("bar", '[data-id="close"]')); await sleep(700); await has("the phone closed with its button, Cases", "cases");
     await a.click("bar", '[data-id="phone"]'); await sleep(700);
