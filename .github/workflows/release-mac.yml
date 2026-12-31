@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write # required so electron-builder can upload release assets
+  contents: read # trial copy: nothing is published
 
 jobs:
   build-mac:
@@ -59,7 +59,7 @@ jobs:
           security find-identity -v -p codesigning "$KEYCHAIN"
 
       - name: Build, sign, notarize, and publish Mac installer
-        run: npx --no-install electron-builder --mac --publish always
+        run: npx --no-install electron-builder --mac --publish never
         env:
           # CSC_LINK accepts base64-encoded .p12 content directly (electron-builder
           # decodes it into a temporary keychain) — no manual keychain import needed.
@@ -70,11 +70,17 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           # electron-builder's github publisher authenticates with GH_TOKEN.
           # The default GITHUB_TOKEN can edit releases in this repo (contents: write).
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: A Mac that is too old is not offered this version
         # scripts/mac-minimum.js writes this line. Red here: take the release down.
         run: grep -E '^minimumSystemVersion: ' out/latest-mac.yml
+
+      - name: Keep the trial installer with this run only
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-trial
+          path: out/*.dmg
+          retention-days: 3
 
       - name: Clean up API key and keychain
         if: always()
