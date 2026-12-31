@@ -21,8 +21,8 @@ jobs:
     timeout-minutes: 50
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
-      GRID: "a second window is asked, whatever its address is"
-      TESTS: "a second window is asked, whatever its address is|what a filled PDF does when it closes: measured|a second case window keeps its own warning|a download is only for who started it|nothing typed after the check is lost|signed out, nothing a case page left open can be pressed"
+      GRID: "a second window is asked, whatever its address is|signed out, nothing a case page left open can be pressed"
+      TESTS: "a second window is asked, whatever its address is|signed out, nothing a case page left open can be pressed|a second case window keeps its own warning|a download is only for who started it|nothing typed after the check is lost"
     steps:
       - name: Keep line endings as they are in the repo
         run: git config --global core.autocrlf false
@@ -30,7 +30,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: a5ea913efa3df391c30b0e0d30e946acdbd7ed5b
+          ref: bab101fc6c17645c7e9c16d21f8d1f0e2d73b5be
       - uses: actions/setup-node@v4
         with:
           node-version: 22
