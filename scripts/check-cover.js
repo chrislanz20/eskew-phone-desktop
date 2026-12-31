@@ -776,6 +776,9 @@ const WRITTEN = {
   "two windows crash while the app is quitting, and it stays": async (d) => {
     d.r = () => 0.5; await d.open(); d.second(); d.second(); d.type(d.phone); d.cases.hung = true; d.end("Close anyway"); await pass(300);
     d.children.forEach((w) => w.webContents.dies(true)); await pass(3000); d.wake(d.cases); d.press(false); await pass(100); d.check(); await pass(9000); },
+  "Cases hangs, Reload, a yes, and a second window that was allowed before comes only now: nobody can type on it": async (d) => {
+    d.r = () => 0.5; await d.open(); d.children.splice(0).forEach((w) => w.destroy()); const how = d.asksForWindow(d.cases); d.cases.hung = true; d.cases.emit("unresponsive"); await pass(1500); if (!d.asking()) throw new Broken("K", "nothing was asked: this proves nothing");
+    d.press(true); await pass(50); d.windowComes(d.cases, how); const w = d.children[0]; if (!w) throw new Broken("K", "no window came: this proves nothing"); d.type(w.webContents); await pass(5000); d.check(); d.over = true; },
   // Review 34: whatever comes first in a fresh app, and wherever they are, its cover lies on its page.
   ...Object.fromEntries(Object.entries({
     "Quit": (d) => d.end("Close anyway"), "the restart for an update": (d) => d.end("Restart now"), "Sign out": (d) => void d.pressSignOut(),

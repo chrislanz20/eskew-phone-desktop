@@ -1126,7 +1126,8 @@ export class OneShell {
       const its = this.pageIn(child, child);
       this.caseWindows.set(child, its);
       const g = this.going;
-      if (g && g.kind !== "leave" && this.casesPage?.why.has(g)) this.cover(its, g, g.words); // it came while all are covered
+      // It came while they are covered, and would end with them: nobody types on it now. (Reload of a page that hangs ends every one of them.)
+      if (g && (g.kind !== "leave" || g.pages().includes(its)) && this.casesPage?.why.has(g)) this.cover(its, g, g.words);
       this.mouseButtons(child);
       child.on("focus", () => this.focusLast());
       const close = (): void => {
