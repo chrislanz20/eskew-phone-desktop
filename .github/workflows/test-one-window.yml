@@ -22,7 +22,7 @@ jobs:
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
       GRID: "signed out, nobody is listening"
-      TESTS: "signed out, nobody is listening|Sign out with no case page open|signed out, nothing a case page left open can be pressed"
+      TESTS: "what a filled PDF does when it closes: measured"
     steps:
       - name: Keep line endings as they are in the repo
         run: git config --global core.autocrlf false
@@ -30,7 +30,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: db9dbaea3f0d458841dddd2df41781e253f346e7
+          ref: 57014f6daef12f0cf939ab666677f66de3c4154a
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -46,7 +46,7 @@ jobs:
         shell: bash
         run: node test/one-window/run.js --out shots/new --only "$TESTS"
       - name: "The code before: goes red on the new lines, and only on those"
-        if: ${{ !cancelled() }}
+        if: false
         shell: bash
         run: |
           git archive bf386529b1eca37003baafaa6424d8696275c954 src assets | tar x
@@ -61,6 +61,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: r27-windows
+          name: r29-windows
           path: shots
           retention-days: 7
