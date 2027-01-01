@@ -2290,7 +2290,7 @@ tests["whoever asks for the phone sees it"] = async function () {
   await a.main(`E.BrowserWindow.fromId(${second}).setContentSize(1150, 700)`); await sleep(700);
 
   const press = async (id, sel) => {
-    const at = await a.main(`${wc(id)}.mainFrame.executeJavaScript(${JSON.stringify(`(() => { const e = document.querySelector('${sel}'); e.scrollIntoView({ block: "nearest" }); const r = e.getClientRects()[0]; return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`)})`); await sleep(200); // on a low screen it was scrolled to: not before they see it
+    const at = await a.main(`${wc(id)}.mainFrame.executeJavaScript(${JSON.stringify(`(() => { const e = document.querySelector('${sel}'), side = e.closest("aside"); if (side && side.getBoundingClientRect().right <= 0) side.style.transform = "none" /* a narrow window puts the menu away: opened first, as with its button */; e.scrollIntoView({ block: "nearest" }); const r = e.getClientRects()[0]; return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`)})`); await sleep(200); // on a low screen it was scrolled to: not before they see it
     await a.main(`(() => { for (const type of ["mouseDown", "mouseUp"]) ${wc(id)}.sendInputEvent({ type, x: ${at.x}, y: ${at.y}, button: "left", clickCount: 1 }); return 1; })()`);
   };
   const again = async (...link) => {

@@ -8,10 +8,10 @@ const { cp, sleep, until, ok, info, OUT, path, screen, shot, sites, signInPhone,
   const list = async () => { screen("keys", "win+n"); await sleep(2500); };
   info(`do not disturb off: ${JSON.stringify(screen("quiet", "off"))}`); await sleep(1500); await list(); await shot("alert-list"); screen("tree", path.join(OUT, "alert-list.txt")); screen("keys", "{ESC}"); await sleep(1000);
 
-  const before = { "another program in front": async () => {}, "the window minimized": () => a.main("E.BrowserWindow.getAllWindows()[0].minimize(); 1"), "closed with the X, still beside the clock": () => a.main("E.BrowserWindow.getAllWindows()[0].close(); 1") };
-  const people = ["Robin", "Sam", "Jamie"]; let i = 0;
+  const before = { "another program in front": async () => {}, "the window minimized": () => a.main("E.BrowserWindow.getAllWindows()[0].minimize(); 1"), "closed with the X, still beside the clock": () => a.main("E.BrowserWindow.getAllWindows()[0].close(); 1"), "a second text from the same person, the first still there": async () => {}, "the same, and the window minimized": () => a.main("E.BrowserWindow.getAllWindows()[0].minimize(); 1") };
+  const people = [["Robin", "Sam"], ["Jamie", "Alex"], ["Pat", "Kim"], ["Lee", "Lee"], ["Max", "Max"]]; let i = 0; // whose text it is, and whose came before it
   for (const [where, go] of Object.entries(before)) {
-    const who = people[i++], other = people[i % 3]; await a.in("eskewphone.info", `document.getElementById("thread").textContent = "No conversation is open"; 1`);
+    const [who, other] = people[i++]; await a.in("eskewphone.info", `document.getElementById("thread").textContent = "No conversation is open"; 1`);
     await go(); await sleep(600); const pad = cp.spawn("notepad.exe", [], { detached: true }); await sleep(2500); screen("front", "notepad"); await sleep(500);
     ok(`${where}: the app is not in front`, !screen("windows").some((w) => w.front), JSON.stringify(screen("windows")));
     const first = await a.in("eskewphone.info", `alertFor(${JSON.stringify(other)}, "An older text, made up")`); await sleep(1000); const shown = await a.in("eskewphone.info", `alertFor(${JSON.stringify(who)}, "Running ten minutes late")`);
