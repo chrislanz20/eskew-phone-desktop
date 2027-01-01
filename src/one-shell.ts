@@ -13,8 +13,10 @@ import {
   BrowserWindow,
   dialog,
   Notification,
+  screen,
   session,
   shell,
+  systemPreferences,
   WebContentsView,
   webContents,
   type Menu,
@@ -44,6 +46,7 @@ import {
   ROUND,
   routeFromCases,
   routeFromPhone,
+  SHADE,
   type Panel,
 } from "./one-window";
 import { micFromTheComputer } from "./mic";
@@ -64,6 +67,8 @@ const LOAD_TIMEOUT_MS = 25000;
 export const NOTE_MS = 8000;
 /** And how long it fades (assets/note.html). Under the mouse or the keyboard it waits, and then so long again. */
 export const FADE_MS = 300, HELD_MS = 3000;
+/** While a call has the room, it waits. After so long it isn't "Just now" any more: then only the count on the bar tells of it. */
+const FRESH_MS = 60000;
 /** A card that isn't drawn by then is no card. */
 const DRAWN_MS = 3000;
 /** How long a window that is back waits for the link or notice that brought it. */
@@ -181,6 +186,10 @@ export class OneShell {
   /** The card of a new text. Made when the first one comes. */
   private noteView: WebContentsView | null = null;
   private note: (NewText & { n: number; more: number }) | null = null;
+  /** When it came, and is it on the screen? It may wait for a call (seatNote). */
+  private noteBorn = 0;
+  private noteUp = false;
+  private noteFades = false;
   /** New texts whose card isn't drawn yet: the page waits to hear whether it is. */
   private undrawn: { n: number; tell: (drawn: boolean) => void }[] = [];
   private noteTimer: NodeJS.Timeout | null = null;
@@ -396,18 +405,21 @@ export class OneShell {
     // Minimized, Windows says the window is a few dots big. "restore" places it.
     if (this.win.isMinimized()) return this.push();
     const [w, h] = this.win.getContentSize();
-    const at = layout(w, h, this.panelNow(), { card: this.cardNow(), about: !!this.note?.about });
+    const at = this.seats(w, h);
     this.cases?.setBounds(at.cases);
     const open = this.panelNow() === "open" && !this.lifted;
     this.round();
     this.phone.setBounds(this.lifted ? this.fill(this.lifted) : at.phone);
     this.frame.setBounds(at.frame);
     this.frame.setVisible(open);
-    if (!this.hasLine() || this.lifted) this.dropNote();
-    this.noteView?.setBounds(at.note);
+    this.seatNote();
     this.tellPanel();
     this.keysOnScreen();
     this.push();
+  }
+
+  private seats(w: number, h: number): ReturnType<typeof layout> {
+    return layout(w, h, this.panelNow(), { card: this.cardNow(), about: !!this.note?.about });
   }
 
   /** The panel holds only a call's card, that high. null: it is the panel it always is. */
@@ -1039,6 +1051,7 @@ export class OneShell {
     if (this.panel === "closed") this.beforeRing();
     if (this.panel === "closed") this.showForNow();
     else this.push();
+    this.seatNote(); // it may lie where Answer comes
     this.comingUp();
     this.keepCallInReach();
     this.talksSince = null; // the page says "busy" a moment before it says that it rings
@@ -1098,6 +1111,7 @@ export class OneShell {
         this.focusLast();
       }
     }
+    this.seatNote();
     this.push();
     this.keepCallInReach();
     this.closeWhenLeftAlone();
@@ -1202,18 +1216,19 @@ export class OneShell {
     this.askPhone({ do: "panel", panel, unasked, size });
   }
 
-  /** A new text: a small card above the phone bar. true = the card is drawn and the person has it in front of them, so
-      the page needs no other notice for it. One card: with more than one it shows the newest, and how many more. */
+  /** A new text: a small card above the phone bar. true = the card is drawn and the person has it in front of them, or it
+      waits for the call they have in front of them: the page needs no other notice for it. One card: with more than one
+      it shows the newest, and how many more. */
   async newText(said: unknown): Promise<boolean> {
     const text = readText(said);
     if (!text || !this.hasLine() || this.lifted || this.locked || this.away()) return false;
     const n = ++this.notices;
     this.note = { ...text, n, more: this.note ? this.note.more + 1 : 0 };
-    this.noteView ??= this.drawn("note.html");
-    this.win.contentView.addChildView(this.noteView); // on top, also of a phone page that was out of the window meanwhile
-    this.fadeNote(NOTE_MS);
+    this.noteBorn = Date.now();
+    this.noteView ??= this.textCard();
+    if (this.noteUp) this.fadeNote(NOTE_MS);
     this.place();
-    this.noteView.setVisible(true);
+    if (!this.noteUp) return this.win.isFocused();
     const drawn = await new Promise<boolean>((tell) => {
       this.undrawn.push({ n, tell });
       setTimeout(() => tell(false), DRAWN_MS);
@@ -1222,22 +1237,66 @@ export class OneShell {
     return drawn && !this.win.isDestroyed() && this.win.isFocused();
   }
 
-  /** So long from now it fades, and is gone. */
-  private fadeNote(ms: number): void {
+  private textCard(): WebContentsView {
+    const v = this.drawn("note.html");
+    // It fades: the mouse that comes there wants what lies under it. The card is gone before the click.
+    v.webContents.on("before-mouse-event", (e, mouse) => {
+      if (!this.noteFades || mouse.type === "mouseLeave") return;
+      e.preventDefault();
+      this.dropNote();
+    });
+    return v;
+  }
+
+  /** THE rule for the card of a text or a chat, asked each time anything moves: while a call rings, or has its card up, it
+      never lies over the panel. No room beside it or above it: it waits, and comes after the call if it is still new. */
+  private seatNote(): void {
+    if (!this.note || this.win.isDestroyed() || this.win.isMinimized()) return;
+    if (!this.hasLine() || this.lifted) return this.dropNote();
+    const v = this.noteView!, [w, h] = this.win.getContentSize(), at = this.seats(w, h);
+    if (!at.free && (this.cardNow() !== null || this.deps.phoneCall() !== null)) {
+      for (const u of this.undrawn.splice(0)) u.tell(true);
+      return this.hideNote();
+    }
+    v.setBounds(at.note);
+    if (this.noteUp || this.locked || this.away()) return;
+    if (Date.now() - this.noteBorn > FRESH_MS) return this.dropNote();
+    this.noteUp = true;
+    this.win.contentView.addChildView(v); // on top, also of a phone page that was out of the window meanwhile
+    this.fadeNote(NOTE_MS);
+    v.setVisible(true);
+  }
+
+  private stopNote(): void {
     if (this.noteTimer) clearTimeout(this.noteTimer);
+    this.noteTimer = null;
+    this.noteFades = false;
+  }
+
+  /** So long from now it fades, and is gone. Not under the mouse, and the mouse may lie there without ever having moved. */
+  private fadeNote(ms: number): void {
+    this.stopNote();
     this.noteTimer = setTimeout(() => {
       if (!this.note) return;
+      if (this.mouseOnNote()) return this.fadeNote(HELD_MS);
+      if (systemPreferences.getAnimationSettings().prefersReducedMotion) return this.dropNote(); // nothing fades then
+      this.noteFades = true;
       this.draw(this.noteView!, { ...this.note, fades: true });
       this.noteTimer = setTimeout(() => this.dropNote(), FADE_MS);
     }, ms);
   }
 
+  private mouseOnNote(): boolean {
+    if (this.win.isDestroyed() || !this.win.isFocused()) return false; // another program may lie over it: then only what the card itself says counts
+    const at = screen.getCursorScreenPoint(), w = this.win.getContentBounds(), v = this.noteView!.getBounds(), x = at.x - w.x - v.x, y = at.y - w.y - v.y;
+    return x >= SHADE && y >= SHADE && x < v.width - SHADE && y < v.height - SHADE;
+  }
+
   /** The mouse or the keyboard is on the card: it waits for them. */
   private holdNote(n: unknown, holds: boolean): void {
-    if (!this.note || this.note.n !== n) return;
+    if (!this.note || this.note.n !== n || !this.noteUp) return;
     if (!holds) return this.fadeNote(HELD_MS);
-    if (this.noteTimer) clearTimeout(this.noteTimer);
-    this.noteTimer = null;
+    this.stopNote();
     this.draw(this.noteView!, this.note);
   }
 
@@ -1251,10 +1310,16 @@ export class OneShell {
     if (!this.note) return;
     this.note = null;
     for (const w of this.undrawn.splice(0)) w.tell(false);
-    if (this.noteTimer) clearTimeout(this.noteTimer);
-    this.noteTimer = null;
+    this.hideNote();
+  }
+
+  private hideNote(): void {
+    this.stopNote();
+    if (!this.noteUp) return;
+    this.noteUp = false;
     const v = this.noteView!, hadKeys = v.webContents.isFocused();
     v.setVisible(false);
+    this.draw(v, null); // gone from under the mouse: when it is back, that is asked anew
     if (hadKeys) this.focusLast();
   }
 

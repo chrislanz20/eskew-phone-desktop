@@ -45,12 +45,14 @@ for (let w = 700; w <= 2600; w += 7) for (const h of [520, 640, 720, 800, 982, 1
   for (const at of [shut, open]) assert(at.note.x >= -10 && apart({ ...at.note, width: at.note.width - 10, height: at.note.height - 10 }, line), "the card of a new text is above the bar");
   const seen = (n) => ({ x: n.x + 10, y: n.y + 10, width: n.width - 20, height: n.height - 20 });
   if (w >= 820) assert(apart(seen(open.note), card), `beside the open panel at ${w}`);
+  eq([shut.free, open.free], [true, apart(open.note, card)], `over the whole panel it is not free: ${w}x${h}`);
   // A call's card: just so high, in the corner, no top of its own. One that is higher than the window ends at the top bar.
   for (const high of [120, 276, 366, 605, 3000]) {
     const at = r.layout(w, h, "open", { card: high, about: true }), box = seen(at.frame), max = h - 40 - r.LINE_H - 2 * 12 - 2;
     eq([at.phone.width, at.phone.height, at.cases], [400, Math.min(high, max), shut.cases], "just as high as it is");
     assert(inside(at.phone, box) && inside(box, at.cases) && at.phone.y - box.y === 1 && box.y + box.height === h - r.LINE_H - 12, "in the corner, just above the bar");
-    if (w >= 820 || box.y - 40 >= 200) assert(apart(seen(at.note), box) && inside(seen(at.note), at.cases), `a text never lies on Answer: ${w}x${h} ${high}`);
+    if (w >= 820 || box.y - 40 >= 200) assert(at.free, `beside it or above it, there is room: ${w}x${h} ${high}`);
+    eq(at.free, apart(at.note, box) && inside(seen(at.note), at.cases), `free is what it says, and then a text never lies on Answer: ${w}x${h} ${high}`);
   }
   eq(r.layout(w, h, "closed", { card: 300 }), shut, "closed is closed");
   eq(r.layout(w, h, "wide", { card: 300 }), wide, "and the full page the full page");
@@ -222,7 +224,7 @@ const OWN = { // calls between the deeds themselves, and what is not a press
   reloadCases: 1, reloadPhone: 1, step: 1, // Reload, Back and Forward on whichever has the keyboard
   goBackFrom: 1, // a cover that crashed
   askPhone: 2, // whether the panel is on the screen, and before that which screen they asked for (showPhone)
-  dropNote: 3, // the card of a text: its time is up, the bar under it goes, or it was never drawn
+  dropNote: 6, // the card of a text: its time is up (with and without a fade), the mouse comes while it fades, it waited too long for a call, the bar under it goes, or it was never drawn
 };
 for (const deed of new Set([...deeds.matchAll(/this\.(?!deps|setPanel|isWide|panelNow|cardNow|notice|tell)(\w+)\(/g)].map((m) => m[1]))) {
   const calls = rest.split("\n").filter((l) => l.includes(`this.${deed}(`) && !/this\.may\("/.test(l));

@@ -1208,6 +1208,7 @@ tests["a call's card in the corner"] = async function () {
     await a.click("note", "#reply"); ok("Reply: that chat", (await until(() => a.beside(), 3000)) && (await asked()) === "chatc-7"); await a.click("panel", "#close"); await until(() => a.shut(), 3000);
 
     // It fades by itself; the mouse on it holds it.
+    await a.main("(E.systemPreferences.getAnimationSettings = () => ({ prefersReducedMotion: false }), 1)"); // a test machine may have them off
     await a.front(); await a.in("phone", `textComes("Pat Sample", "Goes by itself")`); await until(() => noteUp(a), 2000);
     ok("it fades before it goes", await until(() => a.in("note", "document.body.className === 'fades'").catch(() => false), 9500)); ok("and is gone", await until(async () => !(await noteUp(a)), 1500));
     const mouse = (on) => a.in("note", `document.dispatchEvent(new MouseEvent("mouse${on ? "enter" : "leave"}")); 1`);
@@ -1215,6 +1216,59 @@ tests["a call's card in the corner"] = async function () {
     ok("the mouse is on it: it waits", !!(await noteUp(a))); await mouse(false); ok("and goes a moment after", await until(async () => !(await noteUp(a)), 5000));
     ok("neither page was loaded again in all of that", (await a.in("phone", "born")) === born[0] && (await a.in("cases", "born")) === born[1]);
     await a.in("cases", "note.value = ''; 1"); await a.quit();
+  } finally { state.speaks = false; await a?.stop(); }
+};
+
+// Nothing of ours lies on a call's card. In a window with no room beside it the card of a text waits for the call.
+tests["a new text waits for a call"] = async function () {
+  let a;
+  try {
+    a = await speaking("waits", [1280, 800]); await a.in("phone", "cards(); 1");
+    await a.main(`(() => { E.screen.getCursorScreenPoint = () => globalThis.mouse_ || { x: -9, y: -9 }; E.systemPreferences.getAnimationSettings = () => ({ prefersReducedMotion: !!globalThis.still_ }); main_().setMinimumSize(700, 480); return 1; })()`);
+    await a.size(768, 580); await a.front();
+    const text = (name, words, about) => a.in("phone", `textComes(${JSON.stringify(name)}, ${JSON.stringify(words)}, "+13175550123", ${JSON.stringify(about)})`), chat = (words) => a.in("phone", `eskewPhoneBar.newText({ name: "Ana Example", words: ${JSON.stringify(words)}, number: "", chat: "c-7" })`);
+    const high = async (n) => (await a.bounds()).views[1].height === Math.min(n, (await a.bounds()).content[1] - 116), count = async () => (await line_(a)).counts.split(",")[1];
+    const shows = () => a.in("note", "document.getElementById('words').textContent").catch(() => ""), later = async () => { await sleep(200); await a.click("note", "#later"); };
+    /** For so long, looked at again and again: does the text's card lie on the phone, even for a moment? */
+    const covers = async (ms) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(40)) { const n = await noteUp(a), p = (await a.bounds()).views[1]; if (n && n.x < p.x + p.width && p.x < n.x + n.width && n.y < p.y + p.height && p.y < n.y + n.height) return JSON.stringify([n, p]); } return ""; };
+    const rings = async () => { await a.in("phone", "ring(true); 1"); return until(() => high(300), 3000); }, over = async () => { await a.in("phone", "document.getElementById('end').click(); 1"); };
+
+    let was = Number(await count()), front = await a.main("main_().isFocused()"); await rings();
+    const told = await text("Robin Example", "While it rings", "Example, Robin: OWI"); let lies = await covers(1500);
+    ok("a narrow window, it rings, a text comes: nothing lies on Answer", lies === "" && !(await noteUp(a)), lies); await a.shot("95-ring-and-a-text-that-waits-768");
+    ok("the count on the bar shows it, and no second notice is asked for", Number(await count()) === was + 1 && told === front, `${await count()}, ${told}`);
+    await over(); ok("the ring is over: now the card comes", !!(await until(() => noteUp(a), 4000)) && (await shows()) === "While it rings", await shows()); await later();
+
+    await text("Pat Sample", "Just before it rings", "Sample, Pat: OWI"); await until(() => noteUp(a), 2000);
+    const first = covers(3000); await a.in("phone", "ring(true); 1"); await sleep(1200); await a.click("phone", "#answer"); await until(() => high(520), 3000); lies = await first;
+    ok("a text is there and then it rings: it makes room, for Answer and for the call's card", lies === "" && !(await noteUp(a)), lies);
+    was = await chat("A message in the call"); lies = await covers(1200); ok("a message from somebody here waits for the call's card too", lies === "" && !(await noteUp(a)) && was === front, lies);
+    await a.click("bar", "#call-end"); ok("the call is over: the newest, and that there is one more", !!(await until(() => noteUp(a), 4000)) && (await a.in("note", "document.getElementById('kind').textContent")) === "New message, and 1 more" && (await shows()) === "A message in the call"); await later();
+
+    await rings(); await text("Robin Example", "Old by then", "Example, Robin: OWI"); was = await count();
+    await a.main(`(() => { const now = Date.now; globalThis.now_ = now; Date.now = () => now() + 61000; return 1; })()`); await over(); await sleep(2500);
+    ok("a minute later it isn't new any more: no card, and the count stays", !(await noteUp(a)) && (await count()) === was); await a.main("(Date.now = now_, 1)");
+
+    await a.click("bar", item("texts")); await until(() => a.beside(), 3000); await a.in("phone", "ring(true); 1"); await sleep(300);
+    await text("Robin Example", "With Texts open", "Example, Robin: OWI"); lies = await covers(1000); ok("it rings with Texts open: nothing lies on that page either", lies === "" && !(await noteUp(a)), lies);
+    await over(); ok("and after it the card is there", !!(await until(() => noteUp(a), 4000))); await later(); await a.click("panel", "#close"); await until(() => a.shut(), 3000);
+
+    // Under the mouse it stays, moved or not.
+    await a.size(1280, 800); const on = (v) => a.main(`(() => { const v = main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")).getBounds(), w = main_().getContentBounds(); globalThis.mouse_ = ${v} ? { x: w.x + v.x + 100, y: w.y + v.y + 60 } : null; return 1; })()`);
+    const enters = (yes) => a.in("note", `document.dispatchEvent(new MouseEvent("mouse${yes ? "enter" : "leave"}")); 1`);
+    await a.front(); await text("Pat Sample", "The first"); await until(() => noteUp(a), 2000); await sleep(300); await enters(true); await sleep(500); await text("Robin Example", "The next one"); await sleep(9500);
+    ok("the mouse is on a card when the next text comes: that one waits too", !!(await noteUp(a)) && (await shows()) === "The next one"); await enters(false); ok("and goes once the mouse does", await until(async () => !(await noteUp(a)), 5000));
+    await text("Pat Sample", "Comes up under the mouse"); await until(() => noteUp(a), 2000); await on(true); await sleep(9500);
+    if (await a.main("main_().isFocused()")) ok("a card that comes up under a mouse that never moves waits", !!(await noteUp(a))); await on(false); ok("and goes when the mouse is gone", await until(async () => !(await noteUp(a)), 5000));
+
+    // It takes no click that isn't for it.
+    const fading = `new Promise((done) => { const v = main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")), w = v.webContents, was = w.send, out = []; w.send = function (c, s) { was.call(w, c, s); if (!s || !s.fades) return; delete w.send; setTimeout(() => { w.sendInputEvent({ type: "mouseMove", x: 60, y: 60 }); setTimeout(() => done(v.on_ === false), 30); }, 60); }; setTimeout(() => done("never faded"), 12000); })`;
+    await text("Pat Sample", "Fades away"); await until(() => noteUp(a), 2000); let gone = await a.main(fading);
+    ok("it fades and the mouse comes there: it is gone before the click", gone === true, String(gone));
+    await a.main("(still_ = true, 1)"); await text("Pat Sample", "Nothing moves here"); await until(() => noteUp(a), 2000);
+    const faded = a.main(`new Promise((done) => { const v = main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")), w = v.webContents, was = w.send; w.send = function (c, s) { was.call(w, c, s); if (s && !s.fades) return; delete w.send; setTimeout(() => done(s ? "it fades" : String(v.on_)), 0); }; setTimeout(() => done("still there"), 12000); })`);
+    gone = await faded; ok("with no animations it closes at once, and no empty window stays", gone === "false", gone);
+    await a.quit();
   } finally { state.speaks = false; await a?.stop(); }
 };
 

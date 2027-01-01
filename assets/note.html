@@ -50,12 +50,13 @@
       let mouse = false, keys = false;
       const hold = () => window.shell.press(mouse || keys ? "text-hold" : "text-go", n);
       document.addEventListener("mouseenter", () => { mouse = true; hold(); });
+      document.addEventListener("mousemove", () => { if (!mouse) { mouse = true; hold(); } });
       document.addEventListener("mouseleave", () => { mouse = false; hold(); });
       document.addEventListener("focusin", () => { keys = true; hold(); });
       document.addEventListener("focusout", (e) => { if (!e.relatedTarget) { keys = false; hold(); } });
       window.shell.onState((s) => {
         document.body.className = s && s.fades ? "fades" : "";
-        if (!s) return;
+        if (!s) return void (mouse = keys = false);
         const other = n !== s.n;
         n = s.n;
         // Every text gets buttons of its own, as every call does on the bar: a press begun on the one before is no press on this one.
@@ -67,6 +68,7 @@
         $("words").textContent = s.words;
         $("reply").setAttribute("aria-label", `Reply to ${s.name}`);
         if (other) window.shell.press("text-drawn", n); // only now does the page do without its own notice
+        if (other && (mouse || keys)) hold(); // it came under the mouse: it waits as the one before did
       });
     </script>
   </body>

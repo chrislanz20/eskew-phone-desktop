@@ -31,8 +31,9 @@ export type Rect = { x: number; y: number; width: number; height: number };
     so the phone page keeps running exactly as if it were on screen. `frame` is the panel's own edge and top,
     `note` the small card of a new text: each with its shadow.
     `card`: the open panel holds only the card of a call, that high, and has no top of its own.
-    `about`: the text's card has a line for the case. */
-export function layout(width: number, height: number, panel: Panel, { card: only = null, about = false }: { card?: number | null; about?: boolean } = {}): { cases: Rect; phone: Rect; frame: Rect; note: Rect } {
+    `about`: the text's card has a line for the case.
+    `free`: the text's card lies on nothing of the open panel. */
+export function layout(width: number, height: number, panel: Panel, { card: only = null, about = false }: { card?: number | null; about?: boolean } = {}): { cases: Rect; phone: Rect; frame: Rect; note: Rect; free: boolean } {
   const under = Math.max(0, height - BAR_H), h = Math.max(0, under - LINE_H), floor = BAR_H + h - GAP;
   const top = panel === "open" && only !== null ? 1 : HEAD_H;
   const pw = Math.max(0, Math.min(PANEL_W, width - 2 * GAP - 2)), ph = Math.max(0, Math.min(top === 1 ? only! : TALL - top - 1, h - 2 * GAP - top - 1));
@@ -50,6 +51,7 @@ export function layout(width: number, height: number, panel: Panel, { card: only
     phone,
     frame: grown(card),
     note: grown({ x: (beside ? card.x : width) - GAP - nw, y: (over ? card.y - GAP : floor) - tall, width: nw, height: tall }),
+    free: panel !== "open" || beside || over,
   };
 }
 

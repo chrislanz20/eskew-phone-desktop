@@ -78,6 +78,11 @@ const RULES = [
   ["66 the keyboard goes back after Answer", "one-shell.js", /if \(back\) \{/, "if (false) {", "a call's card in the corner", "answered: the keyboard is back in the box where they typed, nobody has to click there again"],
   ["67 who takes notes keeps the call's card", "one-shell.js", / && !worksOnIt\(\)/, "", "a call's card in the corner", "a call they answered and take notes in: the card stays for the call"],
   ["68 a call's card goes with its call", "one-shell.js", /const gone = \(\) => (?=this\.deps\.phoneCall)/, "const gone = () => false && ", "a call's card in the corner", "Decline: the card is gone, and the keyboard is back in the case"],
+  ["69 a text makes room for a call", "one-shell.js", /if \(!at\.free && \(/, "if (false && (", "a new text waits for a call", "a narrow window, it rings, a text comes: nothing lies on Answer"],
+  ["70 the next card under the mouse waits too", "../assets/note.html", /if \(other && \(mouse \|\| keys\)\) hold\(\);/, "", "a new text waits for a call", "the mouse is on a card when the next text comes: that one waits too"],
+  ["71 nor does one fade under a mouse that never moved", "one-shell.js", /if \(this\.mouseOnNote\(\)\)/, "if (false)", "a new text waits for a call", "a card that comes up under a mouse that never moves waits"],
+  ["72 a card that fades takes no click", "one-shell.js", /!this\.noteFades \|\| /, "true || ", "a new text waits for a call", "it fades and the mouse comes there: it is gone before the click"],
+  ["73 nothing fades, nothing stays", "one-shell.js", /if \(electron_1\.systemPreferences\.getAnimationSettings\(\)\.prefersReducedMotion\)/, "if (false)", "a new text waits for a call", "with no animations it closes at once, and no empty window stays"],
   // Last: without the rule the app closes and opens itself, and that copy is nobody's to stop.
   ["18 a crash mended long ago is over", "case-rules.js", /return f\.read \? "later" : "page";/, 'return "later";', "a crashed phone behind Cases", "the phone crashes with the panel closed, four times: back each time, and the app never closes itself"],
 ];
