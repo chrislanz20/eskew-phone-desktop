@@ -959,7 +959,7 @@ export class OneShell {
     const may = (): boolean => this.openForNow && !this.win.isDestroyed() && this.deps.phoneCall() === null;
     if (!may()) return;
     this.aloneTimer = setTimeout(async () => {
-      const p = this.phonePage, busy = (): boolean => Date.now() - this.phonePressedAt < LEFT_ALONE_MS || !this.phoneUp || this.signinSeen || p.why.size > 0 || !!p.question || !!this.ask || !!this.lifted;
+      const p = this.phonePage, busy = (): boolean => Date.now() - this.phonePressedAt < LEFT_ALONE_MS || !this.phoneUp || this.onSignIn() || p.why.size > 0 || !!p.question || !!this.ask || !!this.lifted;
       if (may() && !busy() && (await unsaved(p.wc)) === "" && may() && !busy()) this.setPanel("closed");
       else this.closeWhenLeftAlone();
     }, LEFT_ALONE_MS);
