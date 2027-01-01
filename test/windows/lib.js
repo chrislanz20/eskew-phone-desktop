@@ -33,7 +33,7 @@ const PAGE = (site) => `<!doctype html><meta charset=utf-8><title>${site === "ph
 window.signedIn = true; const $ = (i) => document.getElementById(i), d = window.eskewDesktop;
 fetch("/here?page=in&ls=" + (localStorage.${site} || ""));
 ${site === "phone" ? `
-if (d && d.phonePerson) { d.phonePerson("ana", null); setTimeout(() => d.phonePerson("ana", true), 150); }
+if (d && d.phonePerson) { d.phonePerson("ana", null); setTimeout(() => d.phonePerson("ana", ${process.env.CASES !== "off"}), 150); }
 window.__eskewDialReady = true;
 // As the real page does it: the alert is the page's own, and a press on it goes to that conversation.
 window.alertFor = (who, words) => { const n = new Notification("New message from " + who, { body: words, tag: who }); n.onclick = () => { try { window.focus(); } catch {} history.pushState(null, "", "/calls?tab=sms&thread=" + who); $("thread").textContent = "Conversation with " + who; n.close(); }; return new Promise((r) => { n.onshow = () => r("shown"); n.onerror = () => r("error"); setTimeout(() => r("nothing in 5 s"), 5000); }); };

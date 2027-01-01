@@ -22,7 +22,7 @@ import {
 } from "./recovery";
 import { log } from "./logger";
 import { handleIncomingCall } from "./incoming-call";
-import { LEAVES_THE_KEYBOARD, OneShell, PHONE_PRELOAD, TYPING_PRELOAD, WINDOW_BUTTONS } from "./one-shell";
+import { LEAVES_THE_KEYBOARD, NOTICE_PRELOAD, OneShell, PHONE_PRELOAD, TYPING_PRELOAD, WINDOW_BUTTONS } from "./one-shell";
 import { micFromTheComputer } from "./mic";
 import { CallWaiting, caseView, isPerson, NOBODY, ownerAtStart, ownerGone, ownerHears, ownerWiped, personLeft, phoneLook, type Owner } from "./case-rules";
 import { clearCaseLogin, readOwner, sameOnDisk, saveOwner } from "./one-switch";
@@ -606,7 +606,7 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
   // browser SDK needs these on every load and we don't want a prompt to break
   // a ringing call.
   const ses = page.session;
-  ses.setPreloads(one ? [TYPING_PRELOAD, PHONE_PRELOAD] : []);
+  ses.setPreloads(one ? [TYPING_PRELOAD, NOTICE_PRELOAD, PHONE_PRELOAD] : [NOTICE_PRELOAD]);
   ses.setPermissionRequestHandler((_wc, permission, callback, details) => {
     const url = details?.requestingUrl ?? "";
     const allowedHosts = ["eskewphone.info"];
@@ -1376,10 +1376,12 @@ app.whenReady().then(() => {
   ipcMain.on("eskew:stay-signed-in", (event) => {
     if (fromPhone(event)) one?.signOutOver();
   });
-  // One window: a text or an alert the phone page put up was clicked. The page opens it; this shows the page.
+  // A text or an alert the phone page put up was clicked. The page opens it; this shows the page.
   // In that same click the page has said where it goes, and nothing it passes is read (its headToLink).
   ipcMain.on("eskew:notification-click", (event) => {
-    if (one && fromPhone(event)) one.command("open-phone");
+    if (!fromPhone(event)) return;
+    if (one) one.command("open-phone");
+    else askForPhone(); // the phone is all there is in the window
   });
   ipcMain.on("shell:ready", (e) => {
     if (one?.isDrawn(e.sender)) one.ready(e.sender);

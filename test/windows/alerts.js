@@ -3,7 +3,7 @@
 const { cp, sleep, until, ok, info, OUT, path, screen, shot, sites, signInPhone, shortcut, killApps, open, finish } = require("./lib.js");
 (async () => {
   const server = await sites(); await killApps(); info(`shortcut ${JSON.stringify(screen("aumid", shortcut))}`);
-  const [a] = await signInPhone(await open(), true); await sleep(4000);
+  const [a] = await signInPhone(await open(), process.env.CASES !== "off"); await sleep(4000);
   // A server starts with "Do not disturb" on, where alerts only go to the list. Off, as on a desk.
   const list = async () => { screen("keys", "win+n"); await sleep(2500); };
   info(`do not disturb off: ${JSON.stringify(screen("quiet", "off"))}`); await sleep(1500); await list(); await shot("alert-list"); screen("tree", path.join(OUT, "alert-list.txt")); screen("keys", "{ESC}"); await sleep(1000);

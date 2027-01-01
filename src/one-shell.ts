@@ -56,6 +56,7 @@ const ASSETS = path.join(__dirname, "..", "assets");
 const CASES_MESSAGE = path.join(ASSETS, "cases-message.html");
 const COVER = path.join(ASSETS, "cover.html");
 export const TYPING_PRELOAD = path.join(__dirname, "typing-preload.js");
+export const NOTICE_PRELOAD = path.join(__dirname, "notice-preload.js");
 export const PHONE_PRELOAD = path.join(__dirname, "phone-preload.js");
 const PAPER = "#f6f6f6"; // the case site's own page colour
 const LOAD_TIMEOUT_MS = 25000;
