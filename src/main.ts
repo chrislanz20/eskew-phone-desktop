@@ -806,7 +806,7 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
           title: "Eskew Phone — can't reach the server",
           body: "We're retrying automatically. Click the window to try now.",
         });
-        if (one) n.on("click", () => askForPhone());
+        if (one) n.on("click", () => askForPhone(showWindow, true));
         n.show();
       } catch {
         /* ignore — notifications may not be granted yet */
@@ -887,6 +887,7 @@ function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
     if (one?.phoneMayGo) return event.preventDefault(); // they were just asked in the bar
     const had = BrowserWindow.getFocusedWindow();
     // A sheet on a hidden or minimized window is never seen.
+    one?.comingUp();
     if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
@@ -940,18 +941,21 @@ function bringToFront(): void {
 }
 
 /** A person asks for the phone from outside the window. One window: OneShell.showPhone,
-    the only way there. Else `today`: the phone is all there is in the window. */
-function askForPhone(today: () => void = showWindow): void {
+    the only way there. Else `today`: the phone is all there is in the window. `notice`: they pressed a notice, so what
+    lies on the page is not read for that. */
+function askForPhone(today: () => void = showWindow, notice = false): void {
   if (oneWindow && (!mainWindow || mainWindow.isDestroyed())) mainWindow = createMainWindow();
-  if (one) one.command("open-phone");
+  if (one) one.command("open-phone", notice);
   else today();
 }
 
-export function showWindow(): void {
+/** `theirs`: they pressed the app's own icon, to come back to what they had open. */
+export function showWindow(theirs = false): void {
   if (!mainWindow || mainWindow.isDestroyed()) {
     mainWindow = createMainWindow();
     return;
   }
+  if (!theirs) one?.comingUp();
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
@@ -1301,7 +1305,7 @@ app.whenReady().then(() => {
       handleIncomingCall(win, info, {
         notificationSupported: Notification.isSupported(),
         createNotification: (options) => new Notification(options),
-        showWindow: () => askForPhone(),
+        showWindow: () => askForPhone(showWindow, true),
       });
     }
   );
@@ -1368,6 +1372,7 @@ app.whenReady().then(() => {
     if (fromPhone(event)) one?.signOutOver();
   });
   // One window: a text or an alert the phone page put up was clicked. The page opens it; this shows the page.
+  // In that same click the page has said where it goes, and nothing it passes is read (its headToLink).
   ipcMain.on("eskew:notification-click", (event) => {
     if (one && fromPhone(event)) one.command("open-phone");
   });
@@ -1459,7 +1464,7 @@ app.whenReady().then(() => {
     if (BrowserWindow.getAllWindows().length === 0) {
       mainWindow = createMainWindow();
     } else if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
-      showWindow(); // the Dock icon, to come back to whatever they had open
+      showWindow(true); // the Dock icon, to come back to whatever they had open
     } else {
       askForPhone();
     }

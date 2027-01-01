@@ -63,6 +63,8 @@ const LOAD_TIMEOUT_MS = 25000;
 export const NOTE_MS = 8000;
 /** A card that isn't drawn by then is no card. */
 const DRAWN_MS = 3000;
+/** How long a window that is back waits for the link or notice that brought it. */
+const BACK_MS = 1000;
 
 const BAR_BUTTONS = new Set(["phone", "item", "call-button", "text-reply", "text-later", "close", "wide", "narrow", "calls-to-file", "bar-back", "bar-forward", "bar-reload", "chrome", "yes", "no"]);
 
@@ -216,10 +218,13 @@ export class OneShell {
   /** Nobody asked for the open panel: a call rang, or the cases came while somebody used the phone. It closes
       again by itself (closeWhenLeftAlone). Any press that is about the panel makes it theirs. */
   private openForNow = false;
-  /** A Call link opened it: for that call, not for the screen that lies there. */
+  /** A Call link or a notice opened it: for that, not for the screen that lies there. */
   private openForCall = false;
-  /** A ring brought the window up, not a person: what lay in the open panel is not read for that. */
-  private upForRing = false;
+  /** The app brought the window up (comingUp), and nobody has asked for the phone page since. */
+  private upByItself = false;
+  /** It was hidden or minimized, and is back for a reason nobody has told yet (backUp). */
+  private wasAway = false;
+  private backTimer: NodeJS.Timeout | null = null;
   private phonePressedAt = 0;
   private aloneTimer: NodeJS.Timeout | null = null;
   private lastOpened = { url: "", at: 0 };
@@ -256,9 +261,11 @@ export class OneShell {
     loadBar();
     win.on("resize", () => this.place());
     win.on("restore", () => this.place());
-    for (const e of ["show", "restore", "focus"]) win.on(e as "show", () => this.tellPanel());
+    for (const e of ["show", "restore", "focus"]) win.on(e as "show", () => this.backUp());
     for (const e of ["hide", "minimize"]) win.on(e as "hide", () => {
-      this.upForRing = false;
+      this.upByItself = false;
+      this.wasAway = true;
+      this.known();
       this.tellPanel();
     });
     win.on("focus", () => this.focusLast());
@@ -471,7 +478,8 @@ export class OneShell {
     this.panel = next;
     this.openForNow = opts.why === "by itself";
     this.openForCall = opts.why === "for a call";
-    this.upForRing = false;
+    this.upByItself = false;
+    this.known();
     if (next !== "closed" && opts.focus) {
       this.lastFocused = "phone";
       this.phone.webContents.focus();
@@ -990,7 +998,7 @@ export class OneShell {
   onRing(): void {
     if (this.panel === "closed") this.showForNow();
     else this.push();
-    this.upForRing = this.away();
+    this.comingUp();
     this.keepCallInReach();
   }
 
@@ -1087,12 +1095,42 @@ export class OneShell {
     return !this.win.isVisible() || this.win.isMinimized();
   }
 
+  /** THE rule for every place where the app itself is about to show or restore the window, said BEFORE it does: what lay
+      there is not read for that. A person who asked for the phone page takes it off again (showPhone, setPanel). */
+  comingUp(): void {
+    const back = this.known();
+    if (!back && !this.away()) return;
+    this.upByItself = true;
+    if (back) this.tellPanel();
+  }
+
+  /** The window is there again. A Mac brings a hidden app back by itself for a link or a notice, and only then says
+      which: so the page hears nothing for a moment. Nobody came with a reason? Then the person brought it back. */
+  private backUp(): void {
+    if (this.wasAway && !this.away()) {
+      this.wasAway = false;
+      if (!this.upByItself) this.backTimer ??= setTimeout(() => {
+        this.known();
+        this.tellPanel();
+      }, BACK_MS);
+    }
+    this.tellPanel();
+  }
+
+  /** Why it is back is known now. true = that was still open. */
+  private known(): boolean {
+    const open = this.backTimer !== null;
+    if (this.backTimer) clearTimeout(this.backTimer);
+    this.backTimer = null;
+    return open;
+  }
+
   /** Does anybody see the phone page? It marks nothing as read behind a closed panel, or in a window that is hidden or
       minimized. The page is only told: the call, its sound and the panel stay as they are. `again`: it has just loaded. */
   tellPanel(again = false): void {
     if (this.win.isDestroyed()) return;
-    const size = this.lifted ? "open" : this.panelNow(), panel = !this.lifted && this.away() ? "closed" : size;
-    const unasked = (panel === "open" && (this.openForNow || this.openForCall)) || (panel !== "closed" && this.upForRing), now = `${panel} ${size} ${unasked}`;
+    const size = this.lifted ? "open" : this.panelNow(), panel = !this.lifted && (this.away() || this.backTimer) ? "closed" : size;
+    const unasked = (panel === "open" && this.openForNow) || (panel !== "closed" && (this.upByItself || this.openForCall)), now = `${panel} ${size} ${unasked}`;
     if (!again && this.toldPanel === now) return;
     this.toldPanel = now;
     this.askPhone({ do: "panel", panel, unasked, size });
@@ -1371,7 +1409,7 @@ export class OneShell {
         this.command("open-phone");
         return;
       case "cannot-dial":
-        this.command("open-phone");
+        this.command("open-phone", true);
         this.tell("That number can't be called from a link. Type it in Phone.");
         return;
       case "browser":
@@ -1537,7 +1575,7 @@ export class OneShell {
   private showPhone(how: Panel = this.isWide() ? "wide" : "open", first?: Ask, forCall = false): void {
     this.deps.bringToFront();
     if (first) this.askPhone(first); // where to, BEFORE it hears that it is seen: what lies there now is not read
-    const theirs = this.panel !== "closed" && !this.openForNow && !this.openForCall; // they had it open themselves
+    const theirs = this.panelNow() !== "closed" && !this.openForNow && !this.openForCall && !this.upByItself; // they had it open in front of them
     this.setPanel(how, { focus: true, why: forCall && !theirs ? "for a call" : undefined });
   }
 

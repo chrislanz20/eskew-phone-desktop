@@ -275,8 +275,11 @@ eq((S.match(/if \(this\.panel === "closed"\) this\.showForNow\(\);/g) || []).len
 eq(/if \(this\.bar\?\.asks && !was\?\.asks && this\.panel === "closed"\) this\.showForNow\(\);/.test(S), true, "the question: once, when it comes up");
 eq(opens.some((l) => !NOBODY_ASKED.some((x) => x.test(l))), false, "a person's way to the phone goes past showPhone");
 eq((M.match(/\.setPanel\(/g) || []).length, 0, "main.ts opens the panel by itself");
-eq((M.match(/(?<![\w.])showWindow\(\)/g) || []).length, 3, "main.ts: showWindow itself, bringToFront, and the Dock icon with the window there");
+eq([(M.match(/(?<![\w.])showWindow\(\)/g) || []).length, (M.match(/(?<![\w.])showWindow\(true\)/g) || []).length], [1, 1], "main.ts: bringToFront, and the Dock icon with the window there");
 eq(/private showPhone\(how: Panel = [^)]*\)[^)]*\): void \{\s+this\.deps\.bringToFront\(\);\s+if \(first\) this\.askPhone\(first\);[^\n]*\s+const theirs = [^\n]*\s+this\.setPanel/.test(S), true, "showPhone brings the window, says where to, and only then opens the panel");
+// EVERY place that shows or restores the main window says so first (comingUp). Not: today's app without the one window, and the very first time.
+const shows = M.split("\n").map((l, i, all) => [l.trim(), all.slice(Math.max(0, i - 3), i).join("\n")]).filter(([l]) => /\b(win|mainWindow)\.(show|restore|showInactive)\(\);/.test(l)), guarded = shows.filter(([, before]) => /one\?\.comingUp\(\);/.test(before)).length;
+eq([shows.length, guarded, (S.match(/this\.win\.(show|restore|showInactive)\(/g) || []).length, /onRing\(\): void \{[^}]*this\.comingUp\(\);/.test(S), M.indexOf("one?.onRing();") < M.indexOf("handleIncomingCall(win, info")], [8, 4, 0, true, true], "a place that brings the window up and does not say so first");
 // WHAT LAY ON THE PAGE IS NOT READ ON THE WAY: nothing sends the page somewhere after the panel has opened for it.
 eq(/this\.showPhone\([^)]*\);(?:(?!\n    ["\w-]+: )[\s\S])*?this\.askPhone\(/.test(deeds.replace(/else this\.askPhone\(ask\);/, "")), false, "a page is sent on after it was shown");
 eq(/if \(first && one\) offerInPanel\(first\.req\);/.test(M), true, "a phone link that started the app opens Phone, with or without a number");

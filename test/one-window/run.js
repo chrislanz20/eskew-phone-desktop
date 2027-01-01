@@ -1183,6 +1183,12 @@ tests["a call in the phone bar"] = async function () {
     for (const [what, does] of [["the tray icon or the app started again", () => a.main('(E.app.emit("second-instance", {}, []), 1)')], ["the Dock icon", () => a.main('(E.app.emit("activate", {}, true), 1)')]]) {
       await a.click("bar", item("calls")); await sleep(300); await a.main("main_().hide(); 1"); await sleep(500); await inOrder(); await does(); await sleep(900); heard = await inOrder(); ok(`they come back themselves by ${what}: it is seen`, heard.split(", ").at(-1) === "open", heard); await a.front(); await a.click("panel", "#close"); await until(() => a.shut(), 3000);
     }
+    // A Mac brings an app hidden with Cmd+H back by itself, and only then says that it was for a link or a notice.
+    if (!WIN) for (const [what, does] of ways.slice(0, 2)) for (const ms of [0, 300]) {
+      await a.click("bar", item("calls")); await sleep(300); await a.main("E.app.hide(); 1"); await until(async () => (await a.in("phone", "panelNow")) === "closed", 3000); await inOrder();
+      await a.main("E.app.show(); 1"); await sleep(ms); await does(); await sleep(1500); heard = await inOrder(); ok(`Cmd+H, the Mac brings it back, and ${ms} ms later ${what}: nothing there is read`, heard.split(", ").at(-1) === "open by itself" && !heard.split(", ").includes("open"), heard);
+      await a.in("phone", "document.getElementById('confirm').style.display = 'none'; 1"); await a.front(); await a.click("panel", "#close"); await until(() => a.shut(), 3000);
+    }
     await a.click("bar", item("calls")); await sleep(300); await inOrder(); await link(); await sleep(900); ok("a Call link with the panel open in front of them: it stays seen", (await inOrder()) === "" && (await a.in("phone", "panelNow")) === "open"); await a.in("phone", "document.getElementById('confirm').style.display = 'none'; 1");
     await a.click("panel", "#wide"); await sleep(400); await inOrder(); await a.main("main_().hide(); 1"); await hears("the full page, hidden", "closed"); ok("it hears that it is still the full page, so nothing on it is drawn another way", (await a.in("phone", "sizeNow")) === "wide");
     await a.main("main_().show(); 1"); await hears("and shown", "wide"); await a.front(); await a.click("bar", '[data-id="narrow"]'); await a.click("panel", "#close"); await until(() => a.shut(), 3000);
