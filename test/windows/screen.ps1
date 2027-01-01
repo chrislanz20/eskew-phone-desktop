@@ -1,7 +1,7 @@
 # What somebody in front of a Windows screen sees and presses. Answers in JSON.
 #   shot <file> | windows | taskbar | taskbar-press | pin <shortcut> | find <words> <seconds> | press <words> <seconds>
 #   button <words> <seconds> | keys <send keys> | aumid <shortcut>
-param([string]$Do, [string]$A = '', [string]$B = '')
+param([string]$Do, [string]$First = '', [string]$Second = '')
 $ErrorActionPreference = 'Continue'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
 Add-Type @'
@@ -45,7 +45,7 @@ function Look([string]$words, [double]$secs, [string]$kind) {
   } while ((Get-Date) -lt $end)
 }
 switch ($Do) {
-  'shot' { $b = [System.Windows.Forms.SystemInformation]::VirtualScreen; $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.X, $b.Y, 0, 0, $i.Size); $i.Save($A); Say 'ok' }
+  'shot' { $b = [System.Windows.Forms.SystemInformation]::VirtualScreen; $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.X, $b.Y, 0, 0, $i.Size); $i.Save($First); Say 'ok' }
   'windows' { $ids = @(Get-Process 'Eskew Phone' -ErrorAction SilentlyContinue | ForEach-Object Id)
     Say @([W]::All() | ForEach-Object { $p = $_ -split "`t", 5; if ($ids -contains [int]$p[0] -and $p[3] -notmatch '^0x|x0$') { @{ front = $p[1] -eq 'True'; min = $p[2] -eq 'True'; size = $p[3]; title = $p[4] } } }) }
   'processes' { Say @(Get-CimInstance Win32_Process -Filter "Name='Eskew Phone.exe'" | Where-Object { $_.CommandLine -notmatch '--type=' } | ForEach-Object { $_.ExecutablePath }) }
@@ -55,7 +55,7 @@ switch ($Do) {
     $f = "$env:RUNNER_TEMP\pins.xml"
     Set-Content $f @"
 <?xml version="1.0" encoding="utf-8"?>
-<LayoutModificationTemplate xmlns="http://schemas.microsoft.com/Start/2014/LayoutModification" xmlns:defaultlayout="http://schemas.microsoft.com/Start/2014/FullDefaultLayout" xmlns:start="http://schemas.microsoft.com/Start/2014/StartLayout" xmlns:taskbar="http://schemas.microsoft.com/Start/2014/TaskbarLayout" Version="1"><CustomTaskbarLayoutCollection PinListPlacement="Replace"><defaultlayout:TaskbarLayout><taskbar:TaskbarPinList><taskbar:DesktopApp DesktopApplicationLinkPath="$A" /></taskbar:TaskbarPinList></defaultlayout:TaskbarLayout></CustomTaskbarLayoutCollection></LayoutModificationTemplate>
+<LayoutModificationTemplate xmlns="http://schemas.microsoft.com/Start/2014/LayoutModification" xmlns:defaultlayout="http://schemas.microsoft.com/Start/2014/FullDefaultLayout" xmlns:start="http://schemas.microsoft.com/Start/2014/StartLayout" xmlns:taskbar="http://schemas.microsoft.com/Start/2014/TaskbarLayout" Version="1"><CustomTaskbarLayoutCollection PinListPlacement="Replace"><defaultlayout:TaskbarLayout><taskbar:TaskbarPinList><taskbar:DesktopApp DesktopApplicationLinkPath="$First" /></taskbar:TaskbarPinList></defaultlayout:TaskbarLayout></CustomTaskbarLayoutCollection></LayoutModificationTemplate>
 "@
     $k = 'HKCU:\Software\Policies\Microsoft\Windows\Explorer'; $null = New-Item $k -Force
     Set-ItemProperty $k StartLayoutFile $f -Type ExpandString; Set-ItemProperty $k LockedStartLayout 1 -Type DWord
@@ -65,14 +65,14 @@ switch ($Do) {
     Say @($b | ForEach-Object { @{ name = $_.Current.Name; id = $_.Current.AutomationId } })
   }
   'pinned' { $s = New-Object -ComObject WScript.Shell; Say @(Get-ChildItem "$env:APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar" -Filter '*.lnk' -ErrorAction SilentlyContinue | ForEach-Object { @{ name = $_.Name; to = $s.CreateShortcut($_.FullName).TargetPath } }) }
-  'aumid' { $d = (New-Object -ComObject Shell.Application).Namespace((Split-Path $A)); $i = $d.ParseName((Split-Path $A -Leaf)); Say @{ id = "$($i.ExtendedProperty('System.AppUserModel.ID'))"; to = (New-Object -ComObject WScript.Shell).CreateShortcut($A).TargetPath } }
+  'aumid' { $d = (New-Object -ComObject Shell.Application).Namespace((Split-Path $First)); $i = $d.ParseName((Split-Path $First -Leaf)); Say @{ id = "$($i.ExtendedProperty('System.AppUserModel.ID'))"; to = (New-Object -ComObject WScript.Shell).CreateShortcut($First).TargetPath } }
   'installed' { Say @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | Where-Object { "$($_.GetValue('DisplayName'))" -like 'Eskew Phone*' } | ForEach-Object { "$($_.GetValue('DisplayVersion'))" }) }
-  'find' { $r = Look $A ([double]$B) ''; Say $(if ($r) { @{ words = $r.e.Current.Name; window = $r.window; class = $r.class } } else { $null }) }
-  'press' { $r = Look $A ([double]$B) ''; if ($r) { $n = $r.e.Current.Name; Mid $r.e; Say @{ words = $n; window = $r.window; class = $r.class } } else { Say $null } }
-  'button' { $r = Look $A ([double]$B) 'Button'; if ($r) { $n = $r.e.Current.Name; Mid $r.e; Say @{ words = $n; window = $r.window } } else { Say $null } }
-  'tree' { $o = @(); foreach ($w in $root.FindAll([System.Windows.Automation.TreeScope]::Children, $any)) { $o += "== $($w.Current.Name) | $($w.Current.ClassName)"; if ($w.Current.ClassName -match 'CoreWindow|ControlCenter|Xaml|Tray') { foreach ($e in $w.FindAll($all, $any)) { $o += "   $($e.Current.ControlType.ProgrammaticName -replace 'ControlType.','') | $($e.Current.Name) | $($e.Current.AutomationId)" } } }; $o | Set-Content $A; Say $o.Count }
+  'find' { $r = Look $First ([double]$Second) ''; Say $(if ($r) { @{ words = $r.e.Current.Name; window = $r.window; class = $r.class } } else { $null }) }
+  'press' { $r = Look $First ([double]$Second) ''; if ($r) { $n = $r.e.Current.Name; Mid $r.e; Say @{ words = $n; window = $r.window; class = $r.class } } else { Say $null } }
+  'button' { $r = Look $First ([double]$Second) 'Button'; if ($r) { $n = $r.e.Current.Name; Mid $r.e; Say @{ words = $n; window = $r.window } } else { Say $null } }
+  'tree' { $o = @(); foreach ($w in $root.FindAll([System.Windows.Automation.TreeScope]::Children, $any)) { $o += "== $($w.Current.Name) | $($w.Current.ClassName)"; if ($w.Current.ClassName -match 'CoreWindow|ControlCenter|Xaml|Tray') { foreach ($e in $w.FindAll($all, $any)) { $o += "   $($e.Current.ControlType.ProgrammaticName -replace 'ControlType.','') | $($e.Current.Name) | $($e.Current.AutomationId)" } } }; $o | Set-Content $First; Say $o.Count }
   'keys' { # win+n needs real key presses
     Add-Type 'using System; using System.Runtime.InteropServices; public static class K { [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e); }'
-    if ($A -eq 'win+n') { [K]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero); [K]::keybd_event(0x4E, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80; [K]::keybd_event(0x4E, 0, 2, [UIntPtr]::Zero); [K]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero) } else { [System.Windows.Forms.SendKeys]::SendWait($A) }
+    if ($First -eq 'win+n') { [K]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero); [K]::keybd_event(0x4E, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80; [K]::keybd_event(0x4E, 0, 2, [UIntPtr]::Zero); [K]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero) } else { [System.Windows.Forms.SendKeys]::SendWait($First) }
     Say 'ok' }
 }

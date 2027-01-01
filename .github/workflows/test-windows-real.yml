@@ -83,8 +83,8 @@ jobs:
           openssl req -newkey rsa:2048 -nodes -subj "/CN=stand-in" -keyout site.key -out site.csr
           printf 'subjectAltName=DNS:eskewphone.info,DNS:www.eskewphone.info,DNS:eskew-os.vercel.app,DNS:github.com,DNS:api.github.com\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' > ext
           openssl x509 -req -in site.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile ext -out site.pem
-          certutil -addstore Root "$(cygpath -w ca.pem)" > /dev/null
-          echo "SITE_KEY=$(cygpath -w site.key)" >> "$GITHUB_ENV"; echo "SITE_CERT=$(cygpath -w site.pem)" >> "$GITHUB_ENV"
+          certutil -addstore Root "$(cygpath -wa ca.pem)" > /dev/null
+          echo "SITE_KEY=$(cygpath -wa site.key)" >> "$GITHUB_ENV"; echo "SITE_CERT=$(cygpath -wa site.pem)" >> "$GITHUB_ENV"
           printf '\r\n127.0.0.1 eskewphone.info\r\n127.0.0.1 www.eskewphone.info\r\n127.0.0.1 eskew-os.vercel.app\r\n127.0.0.1 github.com\r\n127.0.0.1 api.github.com\r\n' >> /c/Windows/System32/drivers/etc/hosts; ipconfig /flushdns > /dev/null
       - name: A bigger screen
         if: env.GO
