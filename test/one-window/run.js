@@ -183,6 +183,8 @@ class App {
   bounds() { return this.main(`(() => { const w = main_(); return { content: w.getContentSize(), views: w.contentView.children.filter((v) => !v.webContents.getURL().includes("cover.html")).map((v) => v.getBounds()) }; })()`); }
   /** The phone is open on the right of the cases. */
   async beside() { const b = await this.bounds(), [W] = b.content; return b.views.length === 2 && b.views[0].width === W - 400 && b.views[1].x === W - 400 && b.views[1].width === 400; }
+  /** The cases have the whole window, and the phone lies beside it, out of sight. */
+  async shut() { const b = await this.bounds(), [W] = b.content; return b.views.length === 2 && b.views[0].width === W && b.views[1].x >= W; }
   size(w, h) { return this.main(`main_().setContentSize(${w}, ${h})`).then(() => sleep(400)); }
   bar() { return this.in("bar", `({ cls: document.body.className, phone: document.body.dataset.phone, words: document.body.classList.contains("notice") ? document.getElementById("words").textContent : null })`); }
   /** Every button in the bar can be seen and pressed: none under Windows' own. */
