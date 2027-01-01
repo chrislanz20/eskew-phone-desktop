@@ -510,6 +510,7 @@ export class OneShell {
     this.openForNow = opts.why === "by itself";
     this.openForCall = opts.why === "for a call";
     this.openForCard = false;
+    if (opts.why !== "by itself") this.waitForCard(null); // another card, or none
     this.upByItself = false;
     if (!this.away()) this.known();
     if (next !== "closed" && opts.focus) {
@@ -1035,6 +1036,7 @@ export class OneShell {
 
   /** A call is ringing: the panel opens by itself. The keyboard stays put. */
   onRing(): void {
+    this.talksSince = null; // the page says "busy" a moment before it says that it rings
     if (this.panel === "closed") this.beforeRing();
     if (this.panel === "closed") this.showForNow();
     else this.push();
@@ -1062,7 +1064,7 @@ export class OneShell {
     // An answered call has its buttons on the phone bar: the panel needn't stay for it. In a call the page always
     // asks before it is left (the call would end). Closing the panel leaves nothing, so then only typed words count.
     // Unless they work on the card: whoever stops to listen must not lose the notes from sight.
-    const worksOnIt = (): boolean => this.talksSince !== null && this.phonePressedAt > this.talksSince + 300; // the press on Answer itself is none
+    const worksOnIt = (): boolean => !!this.bar?.card && this.talksSince !== null && this.phonePressedAt > this.talksSince + 300; // the press on Answer itself is none
     const quiet = (): boolean => this.deps.phoneCall() === null || (this.deps.phoneCall() === "call" && !!this.bar?.call && this.openForNow && !worksOnIt());
     // Only a call's card lay there, and it is gone with its call: nothing is left to look at.
     const gone = (): boolean => this.deps.phoneCall() === null && this.bar?.card === null && this.cardOnItsWay !== null;
