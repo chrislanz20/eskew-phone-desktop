@@ -1230,8 +1230,10 @@ tests["a new text waits for a call"] = async function () {
     const text = (name, words, about) => a.in("phone", `textComes(${JSON.stringify(name)}, ${JSON.stringify(words)}, "+13175550123", ${JSON.stringify(about)})`), chat = (words) => a.in("phone", `eskewPhoneBar.newText({ name: "Ana Example", words: ${JSON.stringify(words)}, number: "", chat: "c-7" })`);
     const high = async (n) => (await a.bounds()).views[1].height === Math.min(n, (await a.bounds()).content[1] - 116), count = async () => (await line_(a)).counts.split(",")[1];
     const shows = () => a.in("note", "document.getElementById('words').textContent").catch(() => ""), later = async () => { await sleep(200); await a.click("note", "#later"); };
-    /** For so long, looked at again and again: does the text's card lie on the phone, even for a moment? */
-    const covers = async (ms) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(40)) { const n = await noteUp(a), p = (await a.bounds()).views[1]; if (n && n.x < p.x + p.width && p.x < n.x + n.width && n.y < p.y + p.height && p.y < n.y + n.height) return JSON.stringify([n, p]); } return ""; };
+    /** For so long, looked at again and again: does the text's card lie on the phone, even for a moment? Both are read in one go:
+        read one after the other, the panel may have moved in between, and then it only looks as if they lie on each other. */
+    const both = () => a.main(`(() => { const all = main_().contentView.children, page = (v) => v.webContents.getURL(), n = all.find((v) => page(v).includes("note.html")); return [n && n.on_ ? n.getBounds() : null, all.filter((v) => !/(cover|panel|note)\\.html/.test(page(v)))[1].getBounds()]; })()`);
+    const covers = async (ms) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(40)) { const [n, p] = await both(); if (n && n.x < p.x + p.width && p.x < n.x + n.width && n.y < p.y + p.height && p.y < n.y + n.height) return JSON.stringify([n, p]); } return ""; };
     const rings = async () => { await a.in("phone", "ring(true); 1"); return until(() => high(300), 3000); }, over = async () => { await a.in("phone", "document.getElementById('end').click(); 1"); };
 
     let was = Number(await count()), front = await a.main("main_().isFocused()"); await rings();
