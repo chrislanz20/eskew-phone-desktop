@@ -222,7 +222,7 @@ export class OneShell {
   private openForCall = false;
   /** The app brought the window up (comingUp), and nobody has asked for the phone page since. */
   private upByItself = false;
-  /** It was hidden or minimized, and is back for a reason nobody has told yet (backUp). */
+  /** It was hidden or minimized, and nobody has told yet why it is back (or it isn't back): see tellPanel. */
   private wasAway = false;
   private backTimer: NodeJS.Timeout | null = null;
   private phonePressedAt = 0;
@@ -261,11 +261,11 @@ export class OneShell {
     loadBar();
     win.on("resize", () => this.place());
     win.on("restore", () => this.place());
-    for (const e of ["show", "restore", "focus"]) win.on(e as "show", () => this.backUp());
+    for (const e of ["show", "restore", "focus"]) win.on(e as "show", () => this.tellPanel());
     for (const e of ["hide", "minimize"]) win.on(e as "hide", () => {
       this.upByItself = false;
-      this.wasAway = true;
       this.known();
+      this.wasAway = true;
       this.tellPanel();
     });
     win.on("focus", () => this.focusLast());
@@ -479,7 +479,7 @@ export class OneShell {
     this.openForNow = opts.why === "by itself";
     this.openForCall = opts.why === "for a call";
     this.upByItself = false;
-    this.known();
+    if (!this.away()) this.known();
     if (next !== "closed" && opts.focus) {
       this.lastFocused = "phone";
       this.phone.webContents.focus();
@@ -1098,38 +1098,30 @@ export class OneShell {
   /** THE rule for every place where the app itself is about to show or restore the window, said BEFORE it does: what lay
       there is not read for that. A person who asked for the phone page takes it off again (showPhone, setPanel). */
   comingUp(): void {
-    const back = this.known();
-    if (!back && !this.away()) return;
+    if (!this.wasAway && !this.away()) return;
+    this.known();
     this.upByItself = true;
-    if (back) this.tellPanel();
-  }
-
-  /** The window is there again. A Mac brings a hidden app back by itself for a link or a notice, and only then says
-      which: so the page hears nothing for a moment. Nobody came with a reason? Then the person brought it back. */
-  private backUp(): void {
-    if (this.wasAway && !this.away()) {
-      this.wasAway = false;
-      if (!this.upByItself) this.backTimer ??= setTimeout(() => {
-        this.known();
-        this.tellPanel();
-      }, BACK_MS);
-    }
     this.tellPanel();
   }
 
-  /** Why it is back is known now. true = that was still open. */
-  private known(): boolean {
-    const open = this.backTimer !== null;
+  /** Why the window is back is known now. */
+  private known(): void {
+    this.wasAway = false;
     if (this.backTimer) clearTimeout(this.backTimer);
     this.backTimer = null;
-    return open;
   }
 
   /** Does anybody see the phone page? It marks nothing as read behind a closed panel, or in a window that is hidden or
-      minimized. The page is only told: the call, its sound and the panel stay as they are. `again`: it has just loaded. */
+      minimized. The page is only told: the call, its sound and the panel stay as they are. `again`: it has just loaded.
+      A Mac brings a hidden app back by itself for a link or a notice, and only then says which. So a window that is back
+      counts as seen once the reason is known (comingUp, setPanel), or after BACK_MS: then the person brought it back. */
   tellPanel(again = false): void {
     if (this.win.isDestroyed()) return;
-    const size = this.lifted ? "open" : this.panelNow(), panel = !this.lifted && (this.away() || this.backTimer) ? "closed" : size;
+    if (this.wasAway && !this.away()) this.backTimer ??= setTimeout(() => {
+      this.known();
+      this.tellPanel();
+    }, BACK_MS);
+    const size = this.lifted ? "open" : this.panelNow(), panel = !this.lifted && (this.away() || this.wasAway) ? "closed" : size;
     const unasked = (panel === "open" && this.openForNow) || (panel !== "closed" && (this.upByItself || this.openForCall)), now = `${panel} ${size} ${unasked}`;
     if (!again && this.toldPanel === now) return;
     this.toldPanel = now;
