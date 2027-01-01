@@ -543,13 +543,15 @@ if (!SINGLE_INSTANCE) {
 
 function createMainWindow(initialUrl: string = APP_URL): BrowserWindow {
   const casesOn = oneWindow;
-  // Two things side by side need the room: as wide as the screen gives, up to 1600.
+  // Two things side by side need the room: as wide as the screen gives, up to 1600. Windows makes a new
+  // window fit its screen, but never below the smallest size set here: on a small screen, or everything drawn at 200
+  // percent, a fixed 600 put the phone bar, and the End of a call on it, under the taskbar.
   const room = screen.getPrimaryDisplay().workAreaSize;
   const win = new BrowserWindow({
     width: casesOn ? Math.max(1280, Math.min(1600, room.width)) : 1280,
     height: casesOn ? Math.max(800, Math.min(1000, room.height)) : 800,
-    minWidth: 900,
-    minHeight: 600,
+    minWidth: casesOn ? Math.min(900, room.width) : 900,
+    minHeight: casesOn ? Math.min(600, room.height) : 600,
     title: "Eskew Phone",
     backgroundColor: casesOn ? "#f6f6f6" : "#0b1220",
     show: false,
