@@ -73,7 +73,7 @@ jobs:
           path: shots
           retention-days: 7
 
-  # Red now and then: is it the phone bar, or a slow test machine? The same tests, five times each, on both.
+  # Red now and then: is it the phone bar, or a slow test machine? The same test first thing on a fresh machine, on both.
   same:
     runs-on: macos-latest
     timeout-minutes: 30
@@ -81,18 +81,18 @@ jobs:
       fail-fast: false
       matrix:
         code: [old, new]
-        set: ["a Call link starts the app", "links, files, windows|a second copy, and Call links from outside"]
+        nr: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ matrix.code == 'old' && '177807cf5422bb2a13aecf721491b0dbc4b838de' || github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+      - if: matrix.code == 'old'
+        run: git checkout 177807cf5422bb2a13aecf721491b0dbc4b838de -- src
       - run: npm ci && npm run build:ts
-      - env:
-          SET: ${{ matrix.set }}
-        run: |
-          for i in 1 2 3 4 5; do node test/one-window/run.js --out "shots/$i" --only "$SET" | grep -E "FAIL|passed" | sed "s/^/$i: /" || true; done
+      - run: |
+          for i in 1 2; do node test/one-window/run.js --out "shots/$i" --only "a Call link starts the app" | grep -E "FAIL|passed|asks|answers" | sed "s/^/$i: /" || true; done

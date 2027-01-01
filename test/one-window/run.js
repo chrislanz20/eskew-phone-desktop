@@ -105,6 +105,7 @@ class App {
   async quit() {
     this.main("E.app.quit()").catch(() => {});
     await sleep(1200);
+    if (this.ws.readyState === 1) await Promise.race([this.bar().then((x) => x.words && console.log(`      it asks: ${x.words}`)), sleep(1500)]).catch(() => {});
     this.ws.close();
     const how = await Promise.race([this.exited, sleep(8000).then(() => "still open")]);
     await this.stop(); // one that stayed to ask something would lie over the next one's pictures
@@ -929,6 +930,7 @@ tests["a Call link starts the app"] = async function () {
   await on.shot("18-cold-start-call");
   await on.in("phone", "signOut()").catch(() => {});
   await until(() => on.saved()?.out === true);
+  const slow = Date.now(); await on.in("phone", "1").catch(() => {}); console.log(`      the phone page answers in ${Date.now() - slow} ms`);
   ok("signed out, then quit: the case login does not outlive the app", (await on.quit()) === 0 && on.saved().who === null && on.saved().out === false, JSON.stringify(on.saved()));
   const logins = state.caseLogins;
   await on.start();
