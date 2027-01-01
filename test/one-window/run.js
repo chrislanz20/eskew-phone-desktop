@@ -1190,7 +1190,7 @@ tests["a call's card in the corner"] = async function () {
 
     // Touched once in a call that opened it by itself: it stays too. And Decline.
     await a.in("phone", "ring(true); 1"); await until(() => high(300), 3000); await a.click("phone", "#answer"); await until(() => high(520), 3000); await sleep(600);
-    await a.click("phone", "#notes"); await a.write("phone", "x"); await a.in("phone", "notes.value = ''; 1"); await sleep(8000);
+    await a.click("phone", "#notes"); await a.write("phone", "x"); await a.in("phone", "notes.value = ''; 1"); await sleep(12000);
     ok("a call they answered and take notes in: the card stays for the call", await high(520)); await a.click("bar", "#call-end"); await until(() => a.shut(), 3000);
     await a.front(); await a.click("cases", "#note"); await a.in("phone", "ring(true); 1"); await until(() => high(300), 3000); await a.click("phone", "#end");
     ok("Decline: the card is gone, and the keyboard is back in the case", (await until(() => a.shut(), 2500)) && (await there()));
