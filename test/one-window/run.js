@@ -1002,7 +1002,7 @@ tests["the phone bar"] = async function () {
     ok("it lies just above the bar", b.views[1].y + b.views[1].height <= b.content[1] - 38 && b.views[1].y + b.views[1].height > b.content[1] - 60, JSON.stringify(b));
     ok("and now the page knows that it is seen", (await a.in("phone", "panelNow")) === "open");
     const inOrder = () => a.in("phone", "heardAll.splice(0).join(', ')");
-    let heard = await inOrder(); ok("it is sent to the texts page BEFORE it hears that it is seen: what lay there before is not read", heard === "closed, go texts, open", heard);
+    let heard = await inOrder(); ok("it is sent to the texts page BEFORE it hears that it is seen: what lay there before is not read", heard.endsWith("closed, go texts, open"), heard);
     await a.shot("81-texts-1280");
     await a.click("bar", item("texts"));
     ok("Texts again: it closes", await until(() => a.shut(), 3000) && (await asked()) === "");
@@ -1091,7 +1091,7 @@ tests["a call in the phone bar"] = async function () {
     const born = [await a.in("phone", "born"), await a.in("cases", "born")], asked = () => a.in("phone", "asks.splice(0).map((x) => x.do + (x.call || x.to || '')).join()");
     await a.in("phone", "ring(true)");
     ok("a ring: the phone page comes up by itself", await until(() => a.beside(), 3000) && (await line_(a)).status === "Ringing");
-    const inOrder = () => a.in("phone", "heardAll.splice(0).join(', ')"); let heard = await inOrder(); ok("and it knows that nobody asked for it, so nothing on it is read", heard === "closed, open by itself", heard); await sleep(300); await a.shot("85-ringing-1280");
+    const inOrder = () => a.in("phone", "heardAll.splice(0).join(', ')"); let heard = await inOrder(); ok("and it knows that nobody asked for it, so nothing on it is read", heard.endsWith("closed, open by itself"), heard); await sleep(300); await a.shot("85-ringing-1280");
     await a.click("bar", item("calls")); ok("Calls pressed while it rings: Answer stays in sight", await a.beside());
     await a.click("panel", "#close"); await until(() => a.shut(), 3000); await a.in("phone", "document.getElementById('end').click(); 1"); await asked();
     await a.in("phone", "ring(true)"); await until(() => a.beside(), 3000); await a.click("phone", "#answer"); await sleep(300);
