@@ -2954,7 +2954,7 @@ tests["a page the person opened or clicked gets the keyboard, loading or not"] =
   if (!HANDS) return info("no real mouse and keyboard to press here (brew install cliclick)");
   const a = await typingIn("gets-keys", "phone"), has = () => a.main(`(() => { const f = E.webContents.getFocusedWebContents(); return !f ? null : f === ${CASEPAGE} ? "cases" : f === ${PHONEPAGE} ? "phone" : f.getURL(); })()`), is = (w) => until(async () => (await has()) === w, 4000);
   try {
-    const open = await a.place("phone", "(() => { const r = document.getElementById('opencase').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()"); mousePress(open);
+    const open = await a.place("phone", "(() => { const e = document.getElementById('opencase'); e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()"); mousePress(open);
     await until(async () => (await a.in("cases", "location.pathname")) === "/matters/TEST-2"); await sleep(500); ok("Open case on the phone: the case has the keyboard", await is("cases"), await has());
     await a.in("cases", "note.value = ''; 1"); const box = await a.boxAt("cases"); mousePress(a.at); await sleep(300); ok("a click on the phone: the phone has it", (await has()) === "phone", await has());
     a.js("cases", "location.reload(); 1").catch(() => {}); await sleep(60); mousePress(box); await sleep(1500); mousePress(box); await sleep(200); await keyPresses("mine"); await sleep(300);
@@ -3000,7 +3000,8 @@ tests["the page they come to has the keyboard, with no click first"] = async fun
   } finally { await a.stop(); for (const o of others) if (!o.gone) await o.main("main_().showInactive()"); }
 };
 // Asked, and the answer is no (or the question goes by itself): the keyboard is where the person had it when they pressed.
-const bar_ = (id) => `(() => { const r = document.querySelector('${id}').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
+// On a low screen the phone's list is longer than what shows of it: a person scrolls to what they press.
+const bar_ = (id) => `(() => { const e = document.querySelector('${id}'); e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
 const noToAll = async (a) => { mousePress(await a.place("bar", bar_("#no"))); await sleep(500); };
 const oneKey = (win, ...mac) => ours() && (WIN ? winKeys(win) : cp.spawnSync("cliclick", mac));
 // Escape in Windows' box; on a Mac it hangs in the middle of its window and has the keyboard only after a click, so there it is a click on Cancel.

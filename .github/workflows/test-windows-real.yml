@@ -22,7 +22,7 @@ concurrency:
 env:
   CSC_IDENTITY_AUTO_DISCOVERY: "false"
   # The first app with the phone and the cases in one window, on the old Electron 33. It calls itself 1.0.21 too.
-  ONE_WINDOW_OLD: 58e3637
+  ONE_WINDOW_OLD: "58e3637" # without the quotes it is a number
 
 jobs:
   windows:

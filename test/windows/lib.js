@@ -42,9 +42,9 @@ $("call").onclick = async () => {
   const t = performance.now(), r = { ua: navigator.userAgent }; window.call = null; $("said").textContent = "";
   try {
     const s = await navigator.mediaDevices.getUserMedia({ audio: true }); r.ok = true; r.label = s.getAudioTracks()[0].label; r.ms = Math.round(performance.now() - t);
-    const c = new AudioContext(), o = c.createOscillator(), a = c.createAnalyser(); await c.resume(); o.frequency.value = 440; o.connect(c.destination); o.start(); c.createMediaStreamSource(s).connect(a);
+    const c = new AudioContext(), a = c.createAnalyser(); await c.resume(); c.createMediaStreamSource(s).connect(a); // what it hears comes from another program, as a voice would
     const b = new Float32Array(a.fftSize); r.level = 0; for (let i = 0; i < 30; i++) { await new Promise((n) => setTimeout(n, 100)); a.getFloatTimeDomainData(b); r.level = Math.max(r.level, ...b.map(Math.abs)); }
-    o.stop(); s.getTracks().forEach((x) => x.stop()); c.close(); $("said").textContent = "On the call";
+    s.getTracks().forEach((x) => x.stop()); c.close(); $("said").textContent = "On the call";
   } catch (e) { r.ok = false; r.name = e.name; r.message = e.message; r.ms = Math.round(performance.now() - t); $("said").textContent = e.name === "NotAllowedError" ? "The microphone is blocked, so the call didn't start." : "No microphone, so the call didn't start."; }
   r.kinds = (await navigator.mediaDevices.enumerateDevices()).map((x) => x.kind); window.call = r;
 };` : ""}</script>`;
@@ -61,6 +61,12 @@ async function sites() {
   });
   await new Promise((r, j) => { server.on("error", j); server.listen(443, "0.0.0.0", r); });
   return server;
+}
+/** Signed in to the phone with the cases switched on: they come with the next start, as the box in front of them says. */
+async function signInPhone(a, cases) {
+  await until(() => a.in("eskewphone.info", "typeof signIn === 'function'"), 30000); await a.in("eskewphone.info", "signIn(); 1"); const good = await until(() => a.in("eskewphone.info", "window.signedIn && localStorage.phone === 'ana'"), 15000);
+  if (!cases || (await until(() => a.in("eskew-os", "typeof signIn === 'function'"), 12000))) return [a, good];
+  a.main("E.app.quit()").catch(() => {}); await until(() => a.gone, 15000); a.letGo(); await killApps(); a = await open(); await until(() => a.in("eskew-os", "typeof signIn === 'function'"), 30000); await until(() => a.in("eskewphone.info", "window.signedIn"), 15000); return [a, good];
 }
 /** What the sites saw since then: signed in with all three, or not. */
 const signedIn = (site, since) => { const x = seen.filter((s) => s.site === site && s.at >= since); return { visits: x.length, good: x.length > 0 && x.every((s) => s.what === "in" && s.ls && s.cookie && s.js), all: x.map((s) => `${s.what}${s.ls ? " storage" : ""}${s.cookie ? " cookie" : ""}${s.js ? " its-cookie" : ""} ${(s.ua.match(/EskewPhoneDesktop\/\S+/) || [s.ua.match(/Chrome\/\d+/)])[0]}`) }; };
@@ -88,4 +94,4 @@ async function open(extra = []) {
   return a;
 }
 const finish = (name, server) => { fs.writeFileSync(path.join(OUT, `${name}.json`), JSON.stringify({ results, seen }, null, 1)); const bad = results.filter((r) => !r.pass); console.log(`\n${results.length - bad.length} of ${results.length} passed${bad.length ? "\nFAILED:\n  " + bad.map((b) => b.name).join("\n  ") : ""}`); server?.close(); process.exit(bad.length || !results.length ? 1 : 0); };
-module.exports = { cp, fs, path, sleep, until, ok, info, OUT, screen, shot, sites, seen, signedIn, exe, shortcut, install, killApps, open, finish };
+module.exports = { cp, fs, path, sleep, until, ok, info, OUT, screen, shot, sites, seen, signedIn, signInPhone, exe, shortcut, install, killApps, open, finish };

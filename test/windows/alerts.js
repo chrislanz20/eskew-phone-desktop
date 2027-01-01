@@ -1,19 +1,18 @@
 // A new text makes a Windows alert; it is pressed on the screen, and the app comes to the front on that conversation.
 "use strict";
-const { cp, sleep, until, ok, info, OUT, path, screen, shot, sites, shortcut, killApps, open, finish } = require("./lib.js");
+const { cp, sleep, until, ok, info, OUT, path, screen, shot, sites, signInPhone, shortcut, killApps, open, finish } = require("./lib.js");
 (async () => {
   const server = await sites(); await killApps(); info(`shortcut ${JSON.stringify(screen("aumid", shortcut))}`);
-  const a = await open(); await until(() => a.in("eskewphone.info", "typeof signIn === 'function'"), 30000); await a.in("eskewphone.info", "signIn(); 1"); await until(() => a.in("eskewphone.info", "window.signedIn"), 15000); await sleep(4000);
-  // The alert list of Windows; on a server it starts with "Do not disturb" on, where alerts only go to the list.
+  const [a] = await signInPhone(await open(), true); await sleep(4000);
+  // A server starts with "Do not disturb" on, where alerts only go to the list. Off, as on a desk.
   const list = async () => { screen("keys", "win+n"); await sleep(2500); };
-  await list(); await shot("alert-list"); screen("tree", path.join(OUT, "alert-list.txt")); const quiet = screen("find", "disturb", 2); info(`do not disturb: ${JSON.stringify(quiet)}`);
-  const turn = process.argv[2] === "list" ? null : screen("button", "disturb", 2); await sleep(800); await shot("alert-list-after"); info(`pressed ${JSON.stringify(turn)}`); screen("keys", "{ESC}"); await sleep(1000);
+  info(`do not disturb off: ${JSON.stringify(screen("quiet", "off"))}`); await sleep(1500); info(`the bell says: ${JSON.stringify(screen("find", "Notifications", 2))}`);
 
   const before = { "another program in front": async () => {}, "the window minimized": () => a.main("E.BrowserWindow.getAllWindows()[0].minimize(); 1"), "closed with the X, still beside the clock": () => a.main("E.BrowserWindow.getAllWindows()[0].close(); 1") };
   const people = ["Robin", "Sam", "Jamie"]; let i = 0;
   for (const [where, go] of Object.entries(before)) {
     const who = people[i++], other = people[i % 3]; await a.in("eskewphone.info", `document.getElementById("thread").textContent = "No conversation is open"; 1`);
-    await go(); await sleep(600); const pad = cp.spawn("notepad.exe", [], { detached: true }); await sleep(3000);
+    await go(); await sleep(600); const pad = cp.spawn("notepad.exe", [], { detached: true }); await sleep(2500); screen("front", "notepad"); await sleep(500);
     ok(`${where}: the app is not in front`, !screen("windows").some((w) => w.front), JSON.stringify(screen("windows")));
     const first = await a.in("eskewphone.info", `alertFor(${JSON.stringify(other)}, "An older text, made up")`); await sleep(1000); const shown = await a.in("eskewphone.info", `alertFor(${JSON.stringify(who)}, "Running ten minutes late")`);
     ok(`${where}: Windows takes the alert`, shown === "shown", `${first}, ${shown}`); await sleep(900); await shot(`alert-${i}`); screen("tree", path.join(OUT, `alert-${i}.txt`));

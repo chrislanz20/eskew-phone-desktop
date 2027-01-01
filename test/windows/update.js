@@ -4,7 +4,7 @@
 //   staff = today's real 1.0.21, which has only the phone; both, next = an app that already had both in one window
 "use strict";
 const http = require("http");
-const { fs, path, sleep, until, ok, info, screen, shot, sites, seen, signedIn, exe, shortcut, install, killApps, open, finish } = require("./lib.js");
+const { fs, path, sleep, until, ok, info, screen, shot, sites, seen, signedIn, signInPhone, exe, shortcut, install, killApps, open, finish } = require("./lib.js");
 const [kind, way, oldSetup, feed, version] = process.argv.slice(2), BOTH = kind !== "staff", NAME = "com.saveyatech.eskewphone.desktop";
 (async () => {
   const server = await sites(), asked = [];
@@ -19,12 +19,8 @@ const [kind, way, oldSetup, feed, version] = process.argv.slice(2), BOTH = kind 
   ok("it is on the taskbar, as somebody pins it", pin?.length === 1, JSON.stringify(screen("pinned")));
 
   // ---- Ana signs in, and the update comes
-  let a = await open(); let from = Date.now();
-  await until(() => a.in("eskewphone.info", "typeof signIn === 'function'"), 30000); await a.in("eskewphone.info", "signIn(); 1");
-  ok("Ana signs in to the phone", await until(() => a.in("eskewphone.info", "window.signedIn && localStorage.phone === 'ana'"), 15000));
+  let from, [a, signed] = await signInPhone(await open(), BOTH); ok("Ana signs in to the phone", signed);
   if (BOTH) {
-    // The phone said the switch is on: cases come now, or with the next start.
-    if (!(await until(() => a.in("eskew-os", "typeof signIn === 'function'"), 12000))) { a.main("E.app.quit()").catch(() => {}); await until(() => a.gone, 15000); a.letGo(); await killApps(); a = await open(); }
     ok("the cases are there", await until(() => a.in("eskew-os", "typeof signIn === 'function'"), 30000)); await a.in("eskew-os", "signIn(); 1");
     ok("Ana signs in to the cases", await until(() => a.in("eskew-os", "window.signedIn && localStorage.cases === 'ana'"), 15000));
   }
@@ -37,7 +33,7 @@ const [kind, way, oldSetup, feed, version] = process.argv.slice(2), BOTH = kind 
   from = Date.now();
   if (way === "button") { // pressed where they see it
     let hit; if (BOTH) hit = await until(async () => { for (const i of [...Array(8).keys()]) if (await a.main(`(async () => { const w = pages()[${i}]; return !!w && w.getURL().includes("shell.html") && w.mainFrame.executeJavaScript("(() => { const b = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Restart now' && b.getClientRects().length); if (b) setTimeout(() => b.click(), 100); return !!b; })()", true); })()`).catch(() => false)) return true; return false; }, 10000);
-    else hit = screen("button", "Restart Now", 15);
+    else hit = screen("box", "Restart Now", 15);
     ok("somebody presses Restart now", hit, JSON.stringify(hit));
   } else a.main("E.app.quit()").catch(() => {});
   await sleep(1200); a.letGo();
@@ -48,13 +44,21 @@ const [kind, way, oldSetup, feed, version] = process.argv.slice(2), BOTH = kind 
   await sleep(way === "quit" ? 6000 : 0);
   if (way === "quit") { ok("after Quit nothing opens by itself", screen("processes").length === 0); from = Date.now(); require("child_process").spawn("explorer.exe", [shortcut]); }
   const opens = await until(() => screen("windows").filter((w) => !w.min).length, 90000); ok(way === "quit" ? "the Start menu opens it" : "it opens again by itself", !!opens);
-  let most = 0, programs = 0; for (const end = Date.now() + 25000; Date.now() < end; ) { const w = screen("windows"); most = Math.max(most, w.length); programs = Math.max(programs, screen("processes").length); await sleep(700); }
-  ok("one window, one app, for 25 seconds", most === 1 && programs === 1, `${most} windows, ${programs} apps: ${JSON.stringify(screen("windows"))}`);
+  const watch = async (name, boxes) => {
+    let most = 0, asks = 0, programs = 0; for (const end = Date.now() + 25000; Date.now() < end; ) { const w = screen("windows"); most = Math.max(most, w.filter((x) => !x.box).length); asks = Math.max(asks, w.filter((x) => x.box).length); programs = Math.max(programs, screen("processes").length); await sleep(700); }
+    ok(name, most === 1 && programs === 1 && asks === boxes, `${most} windows, ${asks} boxes, ${programs} apps: ${JSON.stringify(screen("windows"))}`);
+  };
+  await watch(`one window, one app, for 25 seconds${BOTH ? "" : ", and one box: your cases are ready"}`, BOTH ? 0 : 1);
   await shot("new-open");
   const visits = (site) => signedIn(site, from), phone = visits("phone"), cases = visits("cases");
   ok("the phone is still signed in", phone.good && phone.all.every((v) => v.includes(version)), phone.all.join("; "));
   if (BOTH) ok("the cases are still signed in", cases.good, cases.all.join("; "));
   let bar = screen("taskbar"); ok("one button on the taskbar: the pinned one is the open one", bar.length === 1 && /running window/.test(bar[0].name), JSON.stringify(bar));
+
+  if (!BOTH) { // today's staff: one press, and the cases are beside the phone
+    from = Date.now(); ok("somebody presses Open my cases", screen("box", "Open my cases", 10)); ok("it closes and opens again by itself, with the cases", await until(() => visits("cases").visits, 40000));
+    await watch("one window, one app, no box any more", 0); const p = visits("phone"); ok("and the phone is still signed in", p.good, p.all.join("; ")); await shot("cases-beside-it");
+  }
 
   // ---- Closed for good, and opened from the taskbar
   await sleep(3000); a = null; await closeIt(); from = Date.now();

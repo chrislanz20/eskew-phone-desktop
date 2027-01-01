@@ -1,6 +1,7 @@
 # What somebody in front of a Windows screen sees and presses. Answers in JSON.
 #   shot <file> | windows | taskbar | taskbar-press | pin <shortcut> | find <words> <seconds> | press <words> <seconds>
-#   button <words> <seconds> | keys <send keys> | aumid <shortcut>
+#   button <words> <seconds> | keys <send keys> | aumid <shortcut> | box <words on a button of the app's own box> <seconds>
+#   front <program> | quiet <off|on> (do not disturb) | switches | switch <words> <on|off> (Windows' own microphone page)
 param([string]$Do, [string]$First = '', [string]$Second = '')
 $ErrorActionPreference = 'Continue'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
@@ -18,8 +19,18 @@ public static class W {
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr w, E e, IntPtr p);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
+  static string Class(IntPtr h) { var s = new StringBuilder(200); GetClassName(h, s, 200); return s.ToString(); }
+  static string Text(IntPtr h) { var s = new StringBuilder(300); GetWindowText(h, s, 300); return s.ToString(); }
+  // A button in a box of Windows' own, which the app opened: the mouse goes there and presses it.
+  public static string Box(int[] ids, string words) { string hit = null; EnumWindows((h, p) => { uint id; GetWindowThreadProcessId(h, out id); if (hit == null && IsWindowVisible(h) && Array.IndexOf(ids, (int)id) >= 0 && Class(h) == "#32770") EnumChildWindows(h, (c, q) => { var t = Text(c).Replace("&", ""); if (hit == null && t == words && IsWindowVisible(c)) { R r; GetWindowRect(c, out r); hit = t; Click((r.l + r.r) / 2, (r.t + r.b) / 2); } return true; }, IntPtr.Zero); return true; }, IntPtr.Zero); return hit; }
+  // As alt+tab does it.
+  public static bool Front(int[] ids) { var done = false; EnumWindows((h, p) => { uint id; GetWindowThreadProcessId(h, out id); if (!done && IsWindowVisible(h) && Text(h) != "" && Array.IndexOf(ids, (int)id) >= 0) { keybd_event(0x12, 0, 0, UIntPtr.Zero); done = SetForegroundWindow(h); keybd_event(0x12, 0, 2, UIntPtr.Zero); } return true; }, IntPtr.Zero); return done; }
   [StructLayout(LayoutKind.Sequential)] struct R { public int l, t, r, b; }
-  public static List<string> All() { var o = new List<string>(); var f = GetForegroundWindow(); EnumWindows((h, p) => { if (IsWindowVisible(h)) { uint id; GetWindowThreadProcessId(h, out id); R r; GetWindowRect(h, out r); var s = new StringBuilder(300); GetWindowText(h, s, 300); o.Add(id + "\t" + (h == f) + "\t" + IsIconic(h) + "\t" + (r.r - r.l) + "x" + (r.b - r.t) + "\t" + s); } return true; }, IntPtr.Zero); return o; }
+  public static List<string> All() { var o = new List<string>(); var f = GetForegroundWindow(); EnumWindows((h, p) => { if (IsWindowVisible(h)) { uint id; GetWindowThreadProcessId(h, out id); R r; GetWindowRect(h, out r); o.Add(id + "\t" + (h == f) + "\t" + IsIconic(h) + "\t" + (r.r - r.l) + "x" + (r.b - r.t) + "\t" + Class(h) + "\t" + Text(h)); } return true; }, IntPtr.Zero); return o; }
   public static void Click(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(150); mouse_event(2, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
 }
 '@
@@ -47,7 +58,7 @@ function Look([string]$words, [double]$secs, [string]$kind) {
 switch ($Do) {
   'shot' { $b = [System.Windows.Forms.SystemInformation]::VirtualScreen; $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.X, $b.Y, 0, 0, $i.Size); $i.Save($First); Say 'ok' }
   'windows' { $ids = @(Get-Process 'Eskew Phone' -ErrorAction SilentlyContinue | ForEach-Object Id)
-    Say @([W]::All() | ForEach-Object { $p = $_ -split "`t", 5; if ($ids -contains [int]$p[0] -and $p[3] -notmatch '^0x|x0$') { @{ front = $p[1] -eq 'True'; min = $p[2] -eq 'True'; size = $p[3]; title = $p[4] } } }) }
+    Say @([W]::All() | ForEach-Object { $p = $_ -split "`t", 6; if ($ids -contains [int]$p[0] -and $p[3] -notmatch '^0x|x0$') { @{ front = $p[1] -eq 'True'; min = $p[2] -eq 'True'; size = $p[3]; title = $p[5]; box = $p[4] -eq '#32770' } } }) }
   'processes' { Say @(Get-CimInstance Win32_Process -Filter "Name='Eskew Phone.exe'" | Where-Object { $_.CommandLine -notmatch '--type=' } | ForEach-Object { $_.ExecutablePath }) }
   'taskbar' { Say @(Bar | ForEach-Object { @{ name = $_.Current.Name; id = $_.Current.AutomationId } }) }
   'taskbar-press' { $b = Bar | Select-Object -First 1; if ($b) { Mid $b; Say $b.Current.Name } else { Say $null } }
@@ -70,6 +81,24 @@ switch ($Do) {
   'find' { $r = Look $First ([double]$Second) ''; Say $(if ($r) { @{ words = $r.e.Current.Name; window = $r.window; class = $r.class } } else { $null }) }
   'press' { $r = Look $First ([double]$Second) ''; if ($r) { $n = $r.e.Current.Name; Mid $r.e; Say @{ words = $n; window = $r.window; class = $r.class } } else { Say $null } }
   'button' { $r = Look $First ([double]$Second) 'Button'; if ($r) { $n = $r.e.Current.Name; Mid $r.e; Say @{ words = $n; window = $r.window } } else { Say $null } }
+  'box' { $end = (Get-Date).AddSeconds([double]$Second); do { $ids = [int[]]@(Get-Process 'Eskew Phone' -ErrorAction SilentlyContinue | ForEach-Object Id); $h = [W]::Box($ids, $First); if (-not $h) { Start-Sleep -Milliseconds 300 } } while (-not $h -and (Get-Date) -lt $end); Say $h }
+  'front' { Say ([W]::Front([int[]]@(Get-Process $First -ErrorAction SilentlyContinue | ForEach-Object Id))) }
+  'quiet' { # the same setting as the bell's own "Do not disturb" button
+    Add-Type @'
+using System; using System.Runtime.InteropServices;
+[ComImport, Guid("6bff4732-81ec-4ffb-ae67-b6c1bc29631f"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IQuiet { [return: MarshalAs(UnmanagedType.LPWStr)] string Get(); void Set([MarshalAs(UnmanagedType.LPWStr)] string id); }
+[ComImport, Guid("f53321fa-34f8-4b7f-b9a3-361877cb94cf")] class QuietC { }
+public static class Q { public static string To(string id) { var q = (IQuiet)new QuietC(); var was = q.Get(); q.Set(id); return was + " -> " + q.Get(); } }
+'@
+    try { $q = [Q]::To("Microsoft.QuietHoursProfile.$(if ($First -eq 'off') { 'Unrestricted' } else { 'AlarmsOnly' })") } catch { $q = "$_" }
+    $n = 'HKCU:\Software\Microsoft\Windows\CurrentVersion'
+    Say @{ set = $q; toasts = "$((Get-ItemProperty "$n\PushNotifications" -ErrorAction SilentlyContinue).ToastEnabled)"; services = @(Get-Service Wpn* -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name) $($_.Status)" }); shell = @(Get-Process ShellExperienceHost, StartMenuExperienceHost, ShellHost -ErrorAction SilentlyContinue | ForEach-Object ProcessName) } }
+  { $_ -in 'switches', 'switch' } {
+    if (-not (Get-Process SystemSettings -ErrorAction SilentlyContinue)) { Start-Process 'ms-settings:privacy-microphone'; Start-Sleep 5 }
+    function Switches { foreach ($w in $root.FindAll([System.Windows.Automation.TreeScope]::Children, $any)) { if ($w.Current.Name -eq 'Settings') { foreach ($e in $w.FindAll($all, $any)) { $t = $null; if ($e.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$t)) { @{ name = $e.Current.Name; id = $e.Current.AutomationId; on = "$($t.Current.ToggleState)" -eq 'On'; t = $t; usable = $e.Current.IsEnabled } } } } } }
+    if ($Do -eq 'switch') { $s = Switches | Where-Object { $_.name -eq $First -or $_.id -eq $First } | Select-Object -First 1; if ($s -and $s.on -ne ($Second -eq 'on')) { try { $s.t.Toggle() } catch { [Console]::Error.WriteLine("$_") }; Start-Sleep 2 } }
+    Say @(Switches | ForEach-Object { @{ name = $_.name; id = $_.id; on = $_.on; usable = $_.usable } }) }
   'tree' { $o = @(); foreach ($w in $root.FindAll([System.Windows.Automation.TreeScope]::Children, $any)) { $o += "== $($w.Current.Name) | $($w.Current.ClassName)"; if ($w.Current.ClassName -match 'CoreWindow|ControlCenter|Xaml|Tray') { foreach ($e in $w.FindAll($all, $any)) { $o += "   $($e.Current.ControlType.ProgrammaticName -replace 'ControlType.','') | $($e.Current.Name) | $($e.Current.AutomationId)" } } }; $o | Set-Content $First; Say $o.Count }
   'keys' { # win+n needs real key presses
     Add-Type 'using System; using System.Runtime.InteropServices; public static class K { [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e); }'
