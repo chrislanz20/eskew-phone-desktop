@@ -6,7 +6,7 @@ const { cp, sleep, until, ok, info, OUT, path, screen, shot, sites, signInPhone,
   const [a] = await signInPhone(await open(), true); await sleep(4000);
   // A server starts with "Do not disturb" on, where alerts only go to the list. Off, as on a desk.
   const list = async () => { screen("keys", "win+n"); await sleep(2500); };
-  info(`do not disturb off: ${JSON.stringify(screen("quiet", "off"))}`); await sleep(1500); info(`the bell says: ${JSON.stringify(screen("find", "Notifications", 2))}`);
+  info(`do not disturb off: ${JSON.stringify(screen("quiet", "off"))}`); await sleep(1500); await list(); await shot("alert-list"); screen("tree", path.join(OUT, "alert-list.txt")); screen("keys", "{ESC}"); await sleep(1000);
 
   const before = { "another program in front": async () => {}, "the window minimized": () => a.main("E.BrowserWindow.getAllWindows()[0].minimize(); 1"), "closed with the X, still beside the clock": () => a.main("E.BrowserWindow.getAllWindows()[0].close(); 1") };
   const people = ["Robin", "Sam", "Jamie"]; let i = 0;
@@ -16,7 +16,8 @@ const { cp, sleep, until, ok, info, OUT, path, screen, shot, sites, signInPhone,
     ok(`${where}: the app is not in front`, !screen("windows").some((w) => w.front), JSON.stringify(screen("windows")));
     const first = await a.in("eskewphone.info", `alertFor(${JSON.stringify(other)}, "An older text, made up")`); await sleep(1000); const shown = await a.in("eskewphone.info", `alertFor(${JSON.stringify(who)}, "Running ten minutes late")`);
     ok(`${where}: Windows takes the alert`, shown === "shown", `${first}, ${shown}`); await sleep(900); await shot(`alert-${i}`); screen("tree", path.join(OUT, `alert-${i}.txt`));
-    let hit = screen("press", `New message from ${who}`, 3), how = "the alert itself";
+    // Windows shows one at a time, five seconds each. The second time it is pressed later, in the list.
+    let hit = i === 2 ? null : screen("press", `New message from ${who}`, 12), how = "the alert itself";
     if (!hit) { await list(); await shot(`alert-${i}-in-the-list`); screen("tree", path.join(OUT, `alert-${i}-list.txt`)); hit = screen("press", `New message from ${who}`, 5); how = "in the list of alerts"; }
     ok(`${where}: it is there to press`, hit, `${how}: ${JSON.stringify(hit)}`);
     const front = await until(() => screen("windows").some((w) => w.front && !w.min), 6000);

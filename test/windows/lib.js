@@ -64,9 +64,9 @@ async function sites() {
 }
 /** Signed in to the phone with the cases switched on: they come with the next start, as the box in front of them says. */
 async function signInPhone(a, cases) {
-  await until(() => a.in("eskewphone.info", "typeof signIn === 'function'"), 30000); await a.in("eskewphone.info", "signIn(); 1"); const good = await until(() => a.in("eskewphone.info", "window.signedIn && localStorage.phone === 'ana'"), 15000);
-  if (!cases || (await until(() => a.in("eskew-os", "typeof signIn === 'function'"), 12000))) return [a, good];
-  a.main("E.app.quit()").catch(() => {}); await until(() => a.gone, 15000); a.letGo(); await killApps(); a = await open(); await until(() => a.in("eskew-os", "typeof signIn === 'function'"), 30000); await until(() => a.in("eskewphone.info", "window.signedIn"), 15000); return [a, good];
+  await until(() => a.in("eskewphone.info", "window.signedIn || typeof signIn === 'function'"), 30000); await a.in("eskewphone.info", "window.signedIn || signIn(); 1"); const good = await until(() => a.in("eskewphone.info", "window.signedIn && localStorage.phone === 'ana'"), 15000);
+  if (!cases || (await until(() => a.in("eskew-os", "window.signedIn || typeof signIn === 'function'"), 12000))) return [a, good];
+  a.main("E.app.quit()").catch(() => {}); await sleep(1200); a.letGo(); /* with a debugger in it an app never ends */ await until(() => a.gone, 20000); if (!a.gone) info("it did not end by itself"); await killApps(); a = await open(); await until(() => a.in("eskew-os", "window.signedIn || typeof signIn === 'function'"), 30000); await until(() => a.in("eskewphone.info", "window.signedIn"), 15000); return [a, good];
 }
 /** What the sites saw since then: signed in with all three, or not. */
 const signedIn = (site, since) => { const x = seen.filter((s) => s.site === site && s.at >= since); return { visits: x.length, good: x.length > 0 && x.every((s) => s.what === "in" && s.ls && s.cookie && s.js), all: x.map((s) => `${s.what}${s.ls ? " storage" : ""}${s.cookie ? " cookie" : ""}${s.js ? " its-cookie" : ""} ${(s.ua.match(/EskewPhoneDesktop\/\S+/) || [s.ua.match(/Chrome\/\d+/)])[0]}`) }; };

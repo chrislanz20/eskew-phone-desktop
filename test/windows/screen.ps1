@@ -19,6 +19,9 @@ public static class W {
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr after, string cls, string name);
+  // Windows keeps its own panels (an alert, the list of alerts) out of every list of windows; asked for by kind they are there.
+  public static List<IntPtr> Panels() { var o = new List<IntPtr>(); var h = IntPtr.Zero; while ((h = FindWindowEx(IntPtr.Zero, h, "Windows.UI.Core.CoreWindow", null)) != IntPtr.Zero && o.Count < 50) o.Add(h); return o; }
   [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr w, E e, IntPtr p);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
@@ -43,12 +46,13 @@ function Bar {
   $tray = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, 'Shell_TrayWnd')))
   if ($tray) { $tray.FindAll($all, $any) | Where-Object { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' -and ($_.Current.Name -match 'Eskew' -or $_.Current.AutomationId -match 'eskew') } }
 }
+function Tops { foreach ($h in [W]::Panels()) { try { [System.Windows.Automation.AutomationElement]::FromHandle($h) } catch {} }; $root.FindAll([System.Windows.Automation.TreeScope]::Children, $any) }
 function Mid($e) { $r = $e.Current.BoundingRectangle; [W]::Click([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)) }
 # Words anywhere on the screen but in the console: an alert, the list of alerts, a box.
 function Look([string]$words, [double]$secs, [string]$kind) {
   $end = (Get-Date).AddSeconds($secs); $mine = @(Get-Process node, pwsh, powershell, WindowsTerminal, conhost -ErrorAction SilentlyContinue | ForEach-Object Id)
   do {
-    foreach ($w in $root.FindAll([System.Windows.Automation.TreeScope]::Children, $any)) {
+    foreach ($w in @(Tops)) {
       if ($mine -contains $w.Current.ProcessId) { continue }
       foreach ($e in $w.FindAll($all, $any)) { try { if ($e.Current.Name -like "*$words*" -and -not $e.Current.IsOffscreen -and $e.Current.BoundingRectangle.Width -gt 0 -and (-not $kind -or $e.Current.ControlType.ProgrammaticName -eq "ControlType.$kind")) { return @{ e = $e; window = $w.Current.Name; class = $w.Current.ClassName } } } catch {} }
     }
@@ -99,7 +103,7 @@ public static class Q { public static string To(string id) { var q = (IQuiet)new
     function Switches { foreach ($w in $root.FindAll([System.Windows.Automation.TreeScope]::Children, $any)) { if ($w.Current.Name -eq 'Settings') { foreach ($e in $w.FindAll($all, $any)) { $t = $null; if ($e.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$t)) { @{ name = $e.Current.Name; id = $e.Current.AutomationId; on = "$($t.Current.ToggleState)" -eq 'On'; t = $t; usable = $e.Current.IsEnabled } } } } } }
     if ($Do -eq 'switch') { $s = Switches | Where-Object { $_.name -eq $First -or $_.id -eq $First } | Select-Object -First 1; if ($s -and $s.on -ne ($Second -eq 'on')) { try { $s.t.Toggle() } catch { [Console]::Error.WriteLine("$_") }; Start-Sleep 2 } }
     Say @(Switches | ForEach-Object { @{ name = $_.name; id = $_.id; on = $_.on; usable = $_.usable } }) }
-  'tree' { $o = @(); foreach ($w in $root.FindAll([System.Windows.Automation.TreeScope]::Children, $any)) { $o += "== $($w.Current.Name) | $($w.Current.ClassName)"; if ($w.Current.ClassName -match 'CoreWindow|ControlCenter|Xaml|Tray') { foreach ($e in $w.FindAll($all, $any)) { $o += "   $($e.Current.ControlType.ProgrammaticName -replace 'ControlType.','') | $($e.Current.Name) | $($e.Current.AutomationId)" } } }; $o | Set-Content $First; Say $o.Count }
+  'tree' { $o = @(); foreach ($w in @(Tops)) { $o += "== $($w.Current.Name) | $($w.Current.ClassName)"; if ($w.Current.ClassName -match 'CoreWindow|ControlCenter|Xaml|Tray') { foreach ($e in $w.FindAll($all, $any)) { $o += "   $($e.Current.ControlType.ProgrammaticName -replace 'ControlType.','') | $($e.Current.Name) | $($e.Current.AutomationId)" } } }; $o | Set-Content $First; Say $o.Count }
   'keys' { # win+n needs real key presses
     Add-Type 'using System; using System.Runtime.InteropServices; public static class K { [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e); }'
     if ($First -eq 'win+n') { [K]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero); [K]::keybd_event(0x4E, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80; [K]::keybd_event(0x4E, 0, 2, [UIntPtr]::Zero); [K]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero) } else { [System.Windows.Forms.SendKeys]::SendWait($First) }

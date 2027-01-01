@@ -245,7 +245,7 @@ const tests = {
     await sleep(500);
     const v = await a.main(`({ pages: pages().length, kids: main_().contentView.children.length, url: main_().webContents.getURL(), size: main_().getContentSize() })`);
     ok("off: one page, the phone, and nothing on top of it", v.pages === 1 && v.kids === 0 && v.url.startsWith("https://eskewphone.info"), JSON.stringify(v));
-    ok("off: the phone fills the whole window", (await a.in("phone", "innerWidth")) === v.size[0]);
+    const wide = await a.in("phone", "innerWidth"); ok("off: the phone fills the whole window", Math.abs(wide - v.size[0]) <= 1 /* at 125 percent a window can end in the middle of a point */, `${wide} of ${v.size[0]}`);
     ok("off: the case site was never asked for", state.casesLoads.length === 0);
     await a.click("phone", "#opencase");
     ok("off: Open case goes to the browser", (await a.main("out")).includes("https://eskew-os.vercel.app/matters/TEST-2"));
@@ -2290,7 +2290,7 @@ tests["whoever asks for the phone sees it"] = async function () {
   await a.main(`E.BrowserWindow.fromId(${second}).setContentSize(1150, 700)`); await sleep(700);
 
   const press = async (id, sel) => {
-    const at = await a.main(`${wc(id)}.mainFrame.executeJavaScript(${JSON.stringify(`(() => { const e = document.querySelector('${sel}'); e.scrollIntoView({ block: "nearest" }); const r = e.getClientRects()[0]; return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`)})`);
+    const at = await a.main(`${wc(id)}.mainFrame.executeJavaScript(${JSON.stringify(`(() => { const e = document.querySelector('${sel}'); e.scrollIntoView({ block: "nearest" }); const r = e.getClientRects()[0]; return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`)})`); await sleep(200); // on a low screen it was scrolled to: not before they see it
     await a.main(`(() => { for (const type of ["mouseDown", "mouseUp"]) ${wc(id)}.sendInputEvent({ type, x: ${at.x}, y: ${at.y}, button: "left", clickCount: 1 }); return 1; })()`);
   };
   const again = async (...link) => {
