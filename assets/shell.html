@@ -2,24 +2,23 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src 'self' file:" />
     <title>Eskew Phone</title>
     <style>
-      /* The case site's paper, ink and brick. With the phone full size the top bar is
-         the phone site's charcoal: it belongs to the page under it. */
-      :root { --green: #1f7a46; --red: #b3261e; --paper: #f6f6f6; --line: #e3e3e3; --ink: #241f1b; --soft: #4d453e; --brick: #771605; --coal: #171b22; --coal-line: #262b34; }
+      @font-face { font-family: "Jost"; font-weight: 400 700; src: url(fonts/jost-latin.woff2) format("woff2"); } /* the case site's own */
+      /* The case site's paper, ink and brick. */
+      :root { --green: #174f2f; --red: #a3231a; --paper: #f6f6f6; --line: #e3e3e3; --ink: #241f1b; --soft: #4d453e; --brick: #771605; }
       * { box-sizing: border-box; }
       html, body { margin: 0; height: 100%; overflow: hidden; background: var(--paper); font: 13px/1 -apple-system, "Segoe UI", system-ui, sans-serif; color: var(--ink); user-select: none; cursor: default; }
       #bar { position: absolute; inset: 0 0 auto 0; height: 40px; display: flex; -webkit-app-region: drag; }
       #left { flex: 1; min-width: 0; display: flex; align-items: center; gap: 2px; padding: 0 10px 0 8px; border-bottom: 1px solid var(--line); }
       .mac #left, .mac.wide #right { padding-left: 82px; }
-      #right { display: none; align-items: center; gap: 2px; padding: 0 8px 0 16px; background: var(--coal); color: #fff; border-bottom: 1px solid var(--coal-line); }
+      #right { display: none; align-items: center; gap: 2px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--line); }
       .wide #left { display: none; }
       .wide #right { display: flex; flex: 1; }
       button { -webkit-app-region: no-drag; font: inherit; font-weight: 500; color: inherit; background: none; border: 0; border-radius: 6px; height: 28px; padding: 0 9px; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
       button.icon { width: 30px; padding: 0; justify-content: center; }
-      #left button:hover:enabled { background: #e9e8e7; }
-      #right button:hover { background: #2b313b; }
+      #left button:hover:enabled, #right button:hover { background: #e9e8e7; }
       button:disabled { color: #b9b4b0; }
       button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
       svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
@@ -46,31 +45,29 @@
       #right, #notice, #left { padding-right: calc(10px + 100vw - env(titlebar-area-width, 100vw)); }
 
       /* The phone bar. */
-      #line { display: none; position: absolute; inset: auto 0 0 0; height: 38px; align-items: center; gap: 2px; padding: 0 10px 0 14px; background: #fff; border-top: 1px solid var(--line); font-size: 12.5px; }
+      #line { display: none; position: absolute; inset: auto 0 0 0; height: 50px; align-items: center; gap: 4px; padding: 0 10px 0 18px; background: #fff; border-top: 1px solid var(--line); font: 500 15px/1 "Jost", -apple-system, "Segoe UI", system-ui, sans-serif; }
       .line #line { display: flex; }
-      #line button { height: 28px; color: var(--soft); flex: none; }
+      #line button { height: 36px; padding: 0 11px; gap: 8px; border-radius: 8px; color: var(--ink); flex: none; }
       #line button:hover { background: #f0eeec; }
-      #line svg { width: 15px; height: 15px; }
-      #status { display: flex; align-items: center; gap: 7px; margin-right: 12px; font-weight: 500; color: var(--soft); white-space: nowrap; }
-      .dot { width: 8px; height: 8px; border-radius: 50%; background: #b06a00; flex: none; }
+      #line svg { width: 18px; height: 18px; stroke-width: 1.5; }
+      #status { display: flex; align-items: center; gap: 9px; min-width: 84px; margin-right: 22px; white-space: nowrap; }
+      .dot { width: 9px; height: 9px; border-radius: 50%; background: #b06a00; flex: none; }
       .dot.ok { background: #1f9d57; }
-      #line .item[aria-pressed="true"] { background: #f7e9e6; color: var(--brick); font-weight: 600; }
-      .count { min-width: 17px; height: 17px; padding: 0 5px; border-radius: 9px; background: var(--brick); color: #fff; font-size: 11px; font-weight: 600; line-height: 17px; text-align: center; }
+      #line .item[aria-pressed="true"] { background: #f6e7e3; color: var(--brick); }
+      .count { min-width: 21px; height: 21px; padding: 0 6px; border-radius: 11px; background: var(--brick); color: #fff; font-size: 13px; font-weight: 600; line-height: 21px; text-align: center; }
       .count:empty { display: none; }
-      #call { display: none; align-items: center; gap: 6px; height: 30px; padding: 0 3px 0 4px; border-radius: 8px; background: #e6f2ea; min-width: 0; }
+      #call { display: none; align-items: center; gap: 6px; height: 42px; padding: 0 5px 0 4px; border-radius: 10px; background: #e6f2ea; min-width: 0; }
       .calling #call { display: flex; }
-      #line #who { flex: 0 1 auto; min-width: 0; height: 26px; padding: 0 8px; color: #174f2f; gap: 8px; }
+      #line #who { flex: 0 1 auto; min-width: 0; height: 38px; padding: 0 9px; flex-direction: column; align-items: stretch; justify-content: center; gap: 1px; text-align: left; color: var(--ink); }
       #line #who:hover { background: #d6e9dd; }
-      #name { overflow: hidden; text-overflow: ellipsis; font-weight: 600; max-width: 230px; line-height: 1.4; }
-      #time { font-variant-numeric: tabular-nums; }
-      #line #call button:not(#who) { height: 24px; padding: 0 10px; background: #fff; border: 1px solid #c3d8cb; color: #174f2f; }
+      #name { overflow: hidden; text-overflow: ellipsis; font-weight: 600; max-width: 210px; line-height: 1.2; }
+      #time { font-variant-numeric: tabular-nums; font-size: 14px; font-weight: 400; color: #125a37; }
+      #line #call button:not(#who) { height: 34px; padding: 0 11px; background: #fff; border: 1px solid #8fae9c; }
       #line #call button:not(#who):hover:enabled { background: #f3f9f5; }
-      #line #call button[aria-pressed="true"] { background: #174f2f; border-color: #174f2f; color: #fff; }
-      #line #call button:disabled { color: #7f948a; }
-      #line #call button#call-notes { background: var(--green); border-color: var(--green); color: #fff; }
-      #line #call button#call-notes:hover:enabled { background: #196339; }
+      #line #call button:not(#who)[aria-pressed="true"]:enabled { background: #174f2f; border-color: #174f2f; color: #fff; }
+      #line #call button:disabled { color: #6b7d73; }
       #line #call button#call-end { background: var(--red); border-color: var(--red); color: #fff; }
-      #line #call button#call-end:hover:enabled { background: #8f1d17; }
+      #line #call button#call-end:hover:enabled { background: #84190f; }
       [hidden] { display: none !important; }
       /* In a call there is no room for the words in a narrower window: the icons and counts stay, and a screen reader still hears the words. */
       @media (max-width: 1180px) {
@@ -161,7 +158,7 @@
           b.hidden = !bar;
           if (!bar) continue;
           const id = b.dataset.about, n = bar.counts[id] || 0, [word, one, many] = names[id];
-          b.setAttribute("aria-pressed", s.panel === "open" && bar.at === id);
+          b.setAttribute("aria-pressed", s.panel === "open" && !s.card && bar.at === id);
           b.setAttribute("aria-label", n ? `${word}, ${n} ${n === 1 ? one : many}` : word);
           b.title = n ? `${n} ${n === 1 ? one : many}` : word;
           const count = b.querySelector(".count");
@@ -184,6 +181,7 @@
         $("call-hold").setAttribute("aria-pressed", call.held);
         $("call-transfer").hidden = !call.canTransfer;
         $("call-notes").hidden = !call.canNotes;
+        if ("card" in bar) $("call-notes").setAttribute("aria-pressed", s.card && bar.at === "call"); // its card is open
       }
       // Every notice gets buttons of its own. One pressed (mouse, Space or Enter) on a
       // notice that is gone by the time it is let go presses nothing on the next one.

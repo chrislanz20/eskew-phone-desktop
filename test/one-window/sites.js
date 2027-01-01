@@ -10,7 +10,16 @@ const b = window.eskewPhoneBar; window.asks = []; window.heardAll = []; window.p
 window.says = { status: { text: "Available", more: "Calls ring here.", tone: "ok" }, counts: { calls: 1, texts: 3, voicemail: 0, chat: 2 }, at: "calls", title: "Calls", call: null, asks: false };
 const names = { calls: "Calls", texts: "Texts", voicemail: "Voicemail", chat: "Chat", more: "More" };
 window.tell = (x) => { Object.assign(says, x); b.say(says); };
-window.textComes = (name, words, number) => { says.counts.texts++; tell({}); return b.newText({ name, words, number: number || "+13175550100" }); };
+window.textComes = (name, words, number, about) => { says.counts.texts++; tell({}); return b.newText({ name, words, number: number || "+13175550100", about }); };
+// The page that has a card for a call says how high it is, each time it changes. The ringing one goes before the call's own comes.
+let cardsOn = false; window.line_on = () => says.call !== null && says.call.id === "CA-one";
+window.cards = () => {
+  cardsOn = true; const rings = window.ring; $("live").insertAdjacentHTML("afterend", "<textarea id=notes placeholder=Notes></textarea>");
+  window.ring = (front) => { rings(front); setTimeout(() => tell({ card: 300 }), 80); };
+  $("answer").addEventListener("click", () => { tell({ card: null }); setTimeout(() => tell({ at: "call", title: "On a call", card: 520 }), 150); });
+  $("end").addEventListener("click", () => tell({ at: "calls", title: "Calls", card: null }));
+  tell({ card: null });
+};
 let ticks;
 window.onCall = (on) => { clearInterval(ticks); tell({ call: on ? { id: "CA-one", name: "Pat Sample", seconds: 72, muted: false, held: false, canTransfer: true, canNotes: true } : null }); if (on) ticks = setInterval(() => { says.call.seconds++; tell({}); }, 1000); };
 window.nextCall = () => tell({ call: { id: "CA-two", name: "Robin Example", seconds: 1, muted: false, held: false, canTransfer: true, canNotes: true } });
@@ -19,6 +28,8 @@ b.onAsk((a) => {
   if (a.do === "panel") { panelNow = a.panel; sizeNow = a.size; return; }
   asks.push(a);
   if (a.do === "go") tell({ at: a.to, title: names[a.to] });
+  if (cardsOn && (a.do === "notes" || a.do === "call")) tell({ at: "call", title: "On a call" });
+  if (a.do === "chat") tell({ at: "chat", title: "Chat" });
   if (a.do === "thread") tell({ at: "texts", title: "Texts" });
   if (a.do === "mute") { says.call.muted = !says.call.muted; tell({}); }
   if (a.do === "hold") { says.call.held = !says.call.held; tell({}); }
