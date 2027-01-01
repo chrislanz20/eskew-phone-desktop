@@ -339,7 +339,8 @@ const tests = {
     await a.click("phone", "#text"); await a.type("half a text");
     ok("hanging up by itself loads nothing", (await a.in("phone", "born")) === this.phoneBorn && (await a.in("phone", "text.value")) === "half a text");
     await a.main(`E.powerMonitor.emit("resume")`);
-    ok("wake with a half-typed text: the phone gets its fresh start at once", await until(async () => (await a.in("phone", "born")) !== this.phoneBorn, 3000));
+    ok("wake with a half-typed text: the phone gets its fresh start at once", await until(async () => (await a.in("phone", "born")) !== this.phoneBorn, 3000),
+      `the phone still says a call is on: ${await a.in("phone", "String(document.getElementById('end')?.offsetParent !== null)").catch(() => "?")}; a second later it loaded again: ${await until(async () => (await a.in("phone", "born")) !== this.phoneBorn, 5000) ? "yes" : "no"}`);
     ok("and the case keeps its typing", (await a.in("cases", "note.value")) === this.words);
     await sleep(500);
   },

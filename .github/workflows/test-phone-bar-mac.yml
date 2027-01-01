@@ -95,4 +95,4 @@ jobs:
         run: git checkout 177807cf5422bb2a13aecf721491b0dbc4b838de -- src
       - run: npm ci && npm run build:ts
       - run: |
-          for i in 1 2; do node test/one-window/run.js --out "shots/$i" --only "a Call link starts the app" | grep -E "FAIL|passed|asks|answers" | sed "s/^/$i: /" || true; done
+          for i in 1 2; do node test/one-window/run.js --out "shots/$i" --only "sound and wake during a call" | grep -E "FAIL|passed|asks|answers" | sed "s/^/$i: /" || true; done
