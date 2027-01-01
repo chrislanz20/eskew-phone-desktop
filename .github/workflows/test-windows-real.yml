@@ -1,0 +1,122 @@
+name: Test updates, alerts and the microphone (Windows)
+
+# A TEST ONLY. It can never release: read-only permission, no secrets, "--publish never", and no installer leaves the
+# machine that built it, only this run's pictures and logs. The app looks for its update in a folder on that machine.
+on:
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: "Which: update alerts mic (empty = all)"
+        default: ""
+  push:
+    branches: [fix/windows-one-window-jan1]
+    paths: [test/windows/**, .github/workflows/test-windows-real.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-real-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CSC_IDENTITY_AUTO_DISCOVERY: "false"
+  # The first app with the phone and the cases in one window, on the old Electron 33. It calls itself 1.0.21 too.
+  ONE_WINDOW_OLD: 58e3637
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: update-staff-button, what: update, from: staff, way: button }
+          - { name: update-staff-quit, what: update, from: staff, way: quit }
+          - { name: update-both-button, what: update, from: both, way: button }
+          - { name: update-both-quit, what: update, from: both, way: quit }
+          - { name: update-next-button, what: update, from: next, way: button }
+          - { name: update-next-quit, what: update, from: next, way: quit }
+          - { name: alerts, what: alerts }
+          - { name: alerts-without-the-name, what: alerts, without: true } # the control: must be red about the name
+          - { name: mic, what: mic }
+    name: ${{ matrix.name }}
+    env:
+      NAME: ${{ matrix.name }}
+      OUT: windows-logs/${{ matrix.name }}
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        if: inputs.jobs == '' || contains(inputs.jobs, matrix.what)
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - name: Is this one asked for?
+        shell: bash
+        run: if [ -f package.json ]; then echo "GO=1" >> "$GITHUB_ENV"; fi
+      - uses: actions/setup-node@v4
+        if: env.GO
+        with: { node-version: 22 }
+      - name: Build the app, unsigned, kept on this machine
+        if: env.GO
+        shell: bash
+        run: |
+          npm ci && npm run build:ts
+          ${{ matrix.without && 'sed -i "/setAppUserModelId/d" dist/main.js; ! grep -n setAppUserModelId dist/main.js' || 'grep -n setAppUserModelId dist/main.js' }}
+          pack() { npx --no-install electron-builder --win --publish never -c.extraMetadata.version=$1 -c.directories.output=$2; }
+          pack 1.0.99 out-new
+          [ "${{ matrix.from }}" != next ] || pack 1.0.98 out-old
+      - name: The version before it
+        if: env.GO && matrix.what == 'update'
+        shell: bash
+        run: |
+          case "${{ matrix.from }}" in
+            staff) mkdir -p out-old; curl -fsSL -o out-old/Eskew-Phone-1.0.21-Setup.exe https://github.com/chrislanz20/eskew-phone-desktop/releases/download/v1.0.21/Eskew-Phone-1.0.21-Setup.exe ;;
+            both) git worktree add ../older "$ONE_WINDOW_OLD"; HERE=$(pwd -W); (cd ../older && npm ci && npm run build:ts && npx --no-install electron-builder --win --publish never -c.directories.output="$HERE/out-old") ;;
+          esac
+          ls -l out-old/*.exe out-new/*.exe out-new/latest.yml; sha256sum out-old/*Setup.exe
+      - name: From here both sites and the real place for updates are this machine
+        if: env.GO
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/tls"; cd "$RUNNER_TEMP/tls"; export MSYS_NO_PATHCONV=1
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Made up for this machine" -addext basicConstraints=critical,CA:TRUE -keyout ca.key -out ca.pem
+          openssl req -newkey rsa:2048 -nodes -subj "/CN=stand-in" -keyout site.key -out site.csr
+          printf 'subjectAltName=DNS:eskewphone.info,DNS:www.eskewphone.info,DNS:eskew-os.vercel.app,DNS:github.com,DNS:api.github.com\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' > ext
+          openssl x509 -req -in site.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile ext -out site.pem
+          certutil -addstore Root "$(cygpath -w ca.pem)" > /dev/null
+          echo "SITE_KEY=$(cygpath -w site.key)" >> "$GITHUB_ENV"; echo "SITE_CERT=$(cygpath -w site.pem)" >> "$GITHUB_ENV"
+          printf '\r\n127.0.0.1 eskewphone.info\r\n127.0.0.1 www.eskewphone.info\r\n127.0.0.1 eskew-os.vercel.app\r\n127.0.0.1 github.com\r\n127.0.0.1 api.github.com\r\n' >> /c/Windows/System32/drivers/etc/hosts; ipconfig /flushdns > /dev/null
+      - name: A bigger screen
+        if: env.GO
+        shell: pwsh
+        run: try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "$_" }
+      - name: Update
+        if: env.GO && matrix.what == 'update'
+        timeout-minutes: 15
+        shell: bash
+        run: node test/windows/update.js ${{ matrix.from }} ${{ matrix.way }} "$(ls out-old/*-Setup.exe | head -1)" out-new 1.0.99
+      - name: Install it the way staff do
+        if: env.GO && matrix.what != 'update'
+        shell: pwsh
+        run: Start-Process (Get-ChildItem out-new\*-Setup.exe | Select-Object -First 1).FullName -ArgumentList '/S' -Wait; Start-Sleep 4
+      - name: Alerts
+        if: env.GO && matrix.what == 'alerts'
+        timeout-minutes: 12
+        shell: bash
+        run: node test/windows/alerts.js
+      - name: No microphone at all
+        if: env.GO && matrix.what == 'mic'
+        timeout-minutes: 6
+        shell: bash
+        run: node test/windows/mic.js none
+      - name: A virtual sound device
+        if: env.GO && matrix.what == 'mic' && !cancelled()
+        uses: LABSN/sound-ci-helpers@55846af113d30a2e6aa99be178b41a59ea92c759
+      - name: The microphone switches of Windows
+        if: env.GO && matrix.what == 'mic' && !cancelled()
+        timeout-minutes: 10
+        shell: bash
+        run: node test/windows/mic.js all
+      - uses: actions/upload-artifact@v4
+        if: always() && env.GO
+        with: { name: "windows-real-${{ matrix.name }}", path: windows-logs, retention-days: 7 }

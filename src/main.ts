@@ -1107,6 +1107,9 @@ function wipeCaseLogin(): Promise<void> {
 }
 
 app.whenReady().then(() => {
+  // Windows: the name the installer puts on the Start menu shortcut (build.appId). Without it an alert says
+  // "electron.app.Eskew Phone", and Windows doesn't promise to show it at all. Nothing on a Mac. Before any window or alert.
+  app.setAppUserModelId("com.saveyatech.eskewphone.desktop");
   // First line of every session — pins version/platform/render-path so the
   // log file reads standalone when pulled off a staffer's machine.
   log.info(
