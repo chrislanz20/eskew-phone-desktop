@@ -395,8 +395,8 @@ const tests = {
     ok("Show it opens the folder", (await a.main("out")).some((u) => u.startsWith("show:")));
     await a.click("cases", "#second");
     ok("a new-window link opens a second case window", await until(() => a.main("E.BrowserWindow.getAllWindows().length === 2"), 4000));
-    await a.main(`E.BrowserWindow.getAllWindows().forEach((w) => { if (w !== main_()) w.close(); })`); await sleep(400);
-    ok("which closes by itself", (await a.main("E.BrowserWindow.getAllWindows().length")) === 1);
+    await a.main(`E.BrowserWindow.getAllWindows().forEach((w) => { if (w !== main_()) w.close(); })`);
+    ok("which closes by itself", await until(() => a.main("E.BrowserWindow.getAllWindows().length === 1"), 4000), JSON.stringify((await a.bar()).words || ""));
     await a.click("bar", '[data-id="chrome"]');
     ok("Open in Chrome opens this very page", (await a.main("out")).some((u) => u === "spawn:https://eskew-os.vercel.app/" || u === "https://eskew-os.vercel.app/"), (await a.main("out")).slice(-1)[0]);
     const pdf = await a.main(`page("https://eskew-os.vercel.app").printToPDF({}).then((b) => b.length)`);
@@ -846,7 +846,7 @@ const tests = {
     await a.in("phone", "ring(true)"); await a.click("phone", "#answer"); await sleep(1000);
     ok("switched on in a call: nothing is asked and the call goes on", (await a.main("boxes.length")) === 0 && !a.gone);
     a.in("phone", "document.getElementById('end').click()").catch(() => {});
-    ok("the call is over, one press on Open my cases: the app closes by itself", (await Promise.race([a.exited, sleep(8000).then(() => "still open")])) === 0);
+    ok("the call is over, one press on Open my cases: the app closes by itself", (await Promise.race([a.exited, sleep(1500).then(() => a.ws.close()).then(() => a.exited), sleep(9500).then(() => "still open")])) === 0); // our own debugger holds it: let go
     ok("and opens again by itself, once", fs.existsSync(mark) && fs.readFileSync(mark, "utf8") === "x");
     state.on = true;
     await a.start();
@@ -871,7 +871,7 @@ const tests = {
     ok("left closed, opened again: the phone is closed", await a.shut(), JSON.stringify(await a.bounds()));
     await a.in("phone", "ring(true)");
     ok("a call rings: the phone is there", await until(() => a.beside(), 3000));
-    await a.main("E.app.exit(0)").catch(() => {}); await a.exited; await a.start({ size: [1500, 800] }); await until(async () => (await a.cases()).seen, 15000); await settle(a);
+    await a.stop(); await a.start({ size: [1500, 800] }); await until(async () => (await a.cases()).seen, 15000); await settle(a);
     ok("the app went while a ring had it open: it starts closed, as they left it", await a.shut(), JSON.stringify(await a.bounds()));
     await a.quit();
   },

@@ -72,3 +72,27 @@ jobs:
           name: phone-bar-mac-before
           path: shots
           retention-days: 7
+
+  # Red now and then: is it the phone bar, or a slow test machine? The same tests, five times each, on both.
+  same:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        code: [old, new]
+        set: ["a Call link starts the app", "links, files, windows|a second copy, and Call links from outside"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.code == 'old' && '177807cf5422bb2a13aecf721491b0dbc4b838de' || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci && npm run build:ts
+      - env:
+          SET: ${{ matrix.set }}
+        run: |
+          for i in 1 2 3 4 5; do node test/one-window/run.js --out "shots/$i" --only "$SET" | grep -E "FAIL|passed" | sed "s/^/$i: /" || true; done
