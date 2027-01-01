@@ -1770,7 +1770,7 @@ tests["a switch counts, and nothing opens while it ends"] = async function () {
 
   state.on = null;
   a = await launch("reset", { saved: true });
-  await until(async () => (await a.in("phone", "document.readyState")) === "complete"); await sleep(1500);
+  await until(async () => (await a.main(`!!page("https://eskewphone.info")`)) && (await a.in("phone", "document.readyState")) === "complete", 30000); await sleep(1500); // the page itself: the empty one before it is "complete" too
   await a.main(`(() => { globalThis.exits = 0; E.app.relaunch = () => {}; E.app.exit = () => { exits++; }; const s = page("https://eskewphone.info").session; s.clearCache = () => new Promise((r) => setTimeout(r, 4000)); })()`);
   await a.in("phone", "eskewDesktop.resetReload()"); await sleep(1200);
   await a.in("phone", "eskewDesktop.phonePerson('ana', true)"); await sleep(1800);
