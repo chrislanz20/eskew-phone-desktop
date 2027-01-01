@@ -64,5 +64,5 @@ ipcRenderer.on("typing:look", (_e, answerTo: string) => {
   leaving.initEvent("beforeunload", false, true);
   window.dispatchEvent(leaving);
   const asks = leaving.defaultPrevented || leaving.returnValue !== "";
-  ipcRenderer.send(answerTo, typed || asks ? `${performance.timeOrigin} ${times}${asks ? ` ${presses}` : ""}` : "");
+  ipcRenderer.send(answerTo, typed || asks ? `${performance.timeOrigin} ${times}${asks ? ` ${presses}` : ""}` : "", typed);
 });

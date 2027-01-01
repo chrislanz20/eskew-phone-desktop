@@ -67,10 +67,10 @@
       #line #call button:not(#who):hover:enabled { background: #f3f9f5; }
       #line #call button[aria-pressed="true"] { background: #174f2f; border-color: #174f2f; color: #fff; }
       #line #call button:disabled { color: #7f948a; }
-      #line #call #call-notes { background: var(--green); border-color: var(--green); color: #fff; }
-      #line #call #call-notes:hover { background: #196339; }
-      #line #call #call-end { background: var(--red); border-color: var(--red); color: #fff; }
-      #line #call #call-end:hover { background: #8f1d17; }
+      #line #call button#call-notes { background: var(--green); border-color: var(--green); color: #fff; }
+      #line #call button#call-notes:hover:enabled { background: #196339; }
+      #line #call button#call-end { background: var(--red); border-color: var(--red); color: #fff; }
+      #line #call button#call-end:hover:enabled { background: #8f1d17; }
       [hidden] { display: none !important; }
       /* In a call there is no room for the words in a narrower window: the icons and counts stay, and a screen reader still hears the words. */
       @media (max-width: 1180px) {

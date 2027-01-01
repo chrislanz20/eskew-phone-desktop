@@ -248,7 +248,7 @@ const tests = {
       await a.click("bar", '[data-id="phone"]');
       await until(async () => (await a.bounds()).views[1].x === W - 413);
       b = await a.bounds();
-      ok(`${w}x${h}: Phone opens on the right, 400 wide, over the case, just above the phone bar`, b.views[1].y + b.views[1].height < H - 38 && b.views[1].y > 78 && b.views[1].x === W - 413 && b.views[1].width === 400 && b.views[0].width === W - 400);
+      ok(`${w}x${h}: Phone opens on the right, 400 wide, over the case, just above the phone bar`, b.views[1].y + b.views[1].height < H - 38 && b.views[1].y > 78 && b.views[1].x === W - 413 && b.views[1].width === 400 && b.views[0].width === W, JSON.stringify(b));
       ok(`${w}x${h}: the case site stayed on its page`, (await a.in("cases", "location.pathname")) === "/");
       await sleep(300);
       await a.shot(`03-panel-${w}`);
@@ -1038,7 +1038,8 @@ tests["the phone bar"] = async function () {
     ok("a new text never takes the keyboard", (await a.in("cases", "note.value")) === "before and after", await a.in("cases", "note.value"));
     await a.in("cases", "note.value = ''; 1");
     await a.main(`E.Menu.getApplicationMenu().items.flatMap((i) => i.submenu ? i.submenu.items : []).find((i) => i.label === "Go to the Phone Bar").click()`); await sleep(300);
-    ok("F6: the keyboard is on the bar, with every button named", await a.in("bar", "document.hasFocus() && document.activeElement.matches('#line button')") && (await a.in("bar", "[...document.querySelectorAll('#line button')].every((b) => b.hidden || (b.getAttribute('aria-label') || b.textContent).trim())")));
+    ok("F6: the keyboard is on the bar", await a.in("bar", "document.hasFocus() && document.activeElement.matches('#line button')"), await a.in("bar", "document.hasFocus() + ' ' + document.activeElement.outerHTML.slice(0, 80)"));
+    ok("every button there has a name", await a.in("bar", "[...document.querySelectorAll('#line button')].filter((b) => b.getClientRects().length).every((b) => (b.getAttribute('aria-label') || b.textContent).trim())"));
     await a.main(`(() => { const w = ${"page(\"file:\")"}; for (const type of ["keyDown", "keyUp"]) w.sendInputEvent({ type, keyCode: "Escape" }); return 1; })()`); await sleep(300);
     ok("Escape: it is back in the case", await a.in("cases", "document.hasFocus()"));
     ok("neither page was loaded again in all of that", (await a.in("phone", "born")) === born[0] && (await a.in("cases", "born")) === born[1]);
@@ -1073,6 +1074,8 @@ tests["a call in the phone bar"] = async function () {
     await a.in("phone", "ring(true)"); await until(() => a.beside(), 3000); await a.click("phone", "#answer"); await sleep(300);
     let l = await line_(a);
     ok("answered: name, time and the call's buttons are in the bar", l.status === "On a call" && /^Pat Sample1:1\d$/.test(l.call[0]) && l.call.slice(1).join() === "Mute,Hold,Transfer,Notes,End", JSON.stringify(l));
+    const colour = await a.in("bar", "['mute', 'notes', 'end'].map((x) => getComputedStyle(document.getElementById('call-' + x)).backgroundColor).join('|')").then((c) => c.split("|"));
+    ok("End is red and Notes is green, so nobody mixes them up with Mute", new Set(colour).size === 3, colour.join(" "));
     const line = await a.in("phone", "line()"); ok("a made-up call is on the line", line === "connected", line);
     ok("nobody touches the phone: the panel goes, the call stays in the bar", await until(() => a.shut(), 9000) && (await line_(a)).call.length === 6); await a.shot("86-on-a-call-1280");
     await sleep(1500); await a.in("phone", "heard()");

@@ -22,6 +22,10 @@ jobs:
         include:
           - { name: "moves", more: '--only "a live call never notices that the phone moves"' }
           - { name: "bar", more: '--only "the phone bar|a call in the phone bar|the phone starts closed, and the way they left it|a panel that a call opened closes again|a ring never takes the keyboard|sound and wake during a call"' }
+          - { name: "all-1", more: "--part 1/4" }
+          - { name: "all-2", more: "--part 2/4" }
+          - { name: "all-3", more: "--part 3/4" }
+          - { name: "all-4", more: "--part 4/4" }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4

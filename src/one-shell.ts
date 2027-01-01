@@ -989,13 +989,14 @@ export class OneShell {
   private closeWhenLeftAlone(): void {
     if (this.aloneTimer) clearTimeout(this.aloneTimer);
     this.aloneTimer = null;
-    // An answered call has its buttons on the phone bar: the panel needn't stay for it.
+    // An answered call has its buttons on the phone bar: the panel needn't stay for it. In a call the page always
+    // asks before it is left (the call would end). Closing the panel leaves nothing, so then only typed words count.
     const quiet = (): boolean => this.deps.phoneCall() === null || (this.deps.phoneCall() === "call" && !!this.bar?.call);
     const may = (): boolean => this.openForNow && !this.win.isDestroyed() && quiet();
     if (!may()) return;
     this.aloneTimer = setTimeout(async () => {
       const p = this.phonePage, busy = (): boolean => Date.now() - this.phonePressedAt < LEFT_ALONE_MS || !this.phoneUp || this.onSignIn() || p.why.size > 0 || !!p.question || !!this.ask || !!this.lifted || !!this.bar?.asks;
-      if (may() && !busy() && (await unsaved(p.wc)) === "" && may() && !busy()) this.setPanel("closed");
+      if (may() && !busy() && (await unsaved(p.wc, undefined, this.deps.phoneCall() === "call")) === "" && may() && !busy()) this.setPanel("closed");
       else this.closeWhenLeftAlone();
     }, LEFT_ALONE_MS);
   }
