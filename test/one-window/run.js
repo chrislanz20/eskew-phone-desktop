@@ -1008,7 +1008,7 @@ const item = (id) => `.item[data-about="${id}"]`;
 
 // A laptop of 1920 by 1080 at 150 percent has 1280 by 688 to give, and the phone bar is the lowest thing in the window.
 tests["the window opens inside the screen"] = async function () {
-  for (const scale of !WIN ? [null] : SCALE ? [SCALE] : ["1", "1.75", "2"]) {
+  for (const scale of !WIN ? [null] : SCALE ? [SCALE] : /^laptop/.test(process.env.SIZE || "") ? ["1"] /* 1366 by 768: nobody has that at 200 percent */ : ["1", "1.75", "2"]) {
     const at = scale ? `at ${scale * 100} percent` : "here"; let a;
     await alone_(); state.speaks = true;
     try {

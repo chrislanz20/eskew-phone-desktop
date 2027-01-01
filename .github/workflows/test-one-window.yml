@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       jobs:
-        description: "Which machines: starts 100 125 150 rules (empty = all of them)"
+        description: "Which machines: starts 100 125 150 175 200 laptop100 laptop125 rules (empty = all of them)"
         default: ""
       only:
         description: "Only these tests, by name, with | between them, at each of those sizes (empty = every test)"
@@ -42,8 +42,8 @@ jobs:
           node - >> "$GITHUB_OUTPUT" <<'JS'
           const only = (process.env.ONLY || "").trim(), want = (process.env.JOBS || "").split(/[\s,]+/).filter(Boolean);
           const shares = (size, of) => only ? [{ name: size, size }] : Array.from({ length: of }, (_, i) => ({ name: `${size}-${i + 1}`, size, part: `${i + 1}/${of}` }));
-          const all = [{ name: "starts", size: "starts" }, ...["100", "125", "150"].flatMap((s) => shares(s, 3)), ...[1, 2, 3, 4].map((i) => ({ name: `rules-${i}`, size: "rules", part: `${i}of4` }))];
-          const some = all.filter((m) => want.length ? want.includes(m.size) || want.includes(m.name) : !only || /^\d/.test(m.size));
+          const all = [{ name: "starts", size: "starts" }, ...["100", "125", "150", "175", "200", "laptop100", "laptop125"].flatMap((s) => shares(s, 3)), ...[1, 2, 3, 4].map((i) => ({ name: `rules-${i}`, size: "rules", part: `${i}of4` }))];
+          const some = all.filter((m) => want.length ? want.includes(m.size) || want.includes(m.name) : !only || /\d$/.test(m.size));
           if (!some.length) throw new Error("no such machine: " + want);
           console.log("machines=" + JSON.stringify(some));
           console.log("all=" + (some.length === all.length && !only));
@@ -100,13 +100,18 @@ jobs:
           "EXE=$($exe.FullName)" >> $env:GITHUB_ENV
       - name: A bigger screen, if this machine allows it
         shell: pwsh
-        continue-on-error: true
-        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+        run: |
+          # laptop = the small one many offices still have: 1366 by 768
+          $w, $h = if ($env:SIZE -like 'laptop*') { 1366, 768 } else { 1920, 1080 }
+          try { Set-DisplayResolution -Width $w -Height $h -Force } catch { "$_" }
+          Start-Sleep 3
+          $got = (Get-CimInstance Win32_VideoController | Select-Object -First 1); "asked $w x $h, got $($got.CurrentHorizontalResolution) x $($got.CurrentVerticalResolution)"
+          if ($env:SIZE -like 'laptop*' -and $got.CurrentHorizontalResolution -ne 1366) { throw 'this machine has no such screen' }
       - name: Drive the installed app (rules = take each hard rule out, and check that the test notices)
         timeout-minutes: 45
         shell: bash
         run: |
-          size=(); case "$SIZE" in 125) size=(--scale 1.25) ;; 150) size=(--scale 1.5) ;; esac
+          size=(); case "$SIZE" in 125) size=(--scale 1.25) ;; 150) size=(--scale 1.5) ;; 175) size=(--scale 1.75) ;; 200) size=(--scale 2) ;; laptop125) size=(--scale 1.25) ;; esac
           some=(); [ -z "$PART" ] || some=(--part "$PART"); [ -z "$ONLY" ] || some=(--only "$ONLY")
           case "$SIZE" in
             starts) node test/one-window/run.js --app "$EXE" --out shots/starts --only "opens every time" --starts 40 ;;
@@ -136,4 +141,4 @@ jobs:
           pattern: one-window-*
           path: shots
           merge-multiple: true
-      - run: node test/one-window/all-ran.js shots starts 100=100-1+100-2+100-3 125=125-1+125-2+125-3 150=150-1+150-2+150-3 rules=rules-1+rules-2+rules-3+rules-4
+      - run: node test/one-window/all-ran.js shots starts 100=100-1+100-2+100-3 125=125-1+125-2+125-3 150=150-1+150-2+150-3 175=175-1+175-2+175-3 200=200-1+200-2+200-3 laptop100=laptop100-1+laptop100-2+laptop100-3 laptop125=laptop125-1+laptop125-2+laptop125-3 rules=rules-1+rules-2+rules-3+rules-4
