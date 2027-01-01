@@ -1168,6 +1168,22 @@ tests["a call in the phone bar"] = async function () {
       await hears("but nobody asked for what lies there, so a missed call is not read", "open by itself"); await a.in("phone", "document.getElementById('end').click(); 1"); await a.front(); await asked();
       await a.click("bar", item("calls")); await sleep(300); ok("they press for it: now it is seen", (await inOrder()) === "go calls, open"); await a.click("bar", item("texts")); await sleep(300); await inOrder(); await asked();
     }
+    // Something else brings the window up, with Calls left open in it: a Call link in another program, the notice of a call, a question of the app's own.
+    await a.main(`(() => { const N = E.Notification.prototype, show = N.show; globalThis.notes = {}; N.show = function () { notes[this.title] = this; return show.call(this); }; return 1; })()`);
+    await a.in("phone", `eskewDesktop.incomingCall({ from: "+13175550100", callerName: "Pat Sample", bringToFront: false }); eskewDesktop.callEnded(); 1`); await sleep(400);
+    const link = () => a.main(`E.app.emit("${WIN ? "second-instance" : "open-url"}", ${WIN ? '{}, ["eskewphone://dial?number=3175550166&name=Robin"]' : '{ preventDefault() {} }, "eskewphone://dial?number=3175550166&name=Robin"'})`);
+    const ways = [["a Call link in another program", link], ["the notice of a call is pressed", () => a.main('(notes["Incoming call"].emit("click"), 1)')], ["the page asks before it goes", () => a.main(`(() => { const d = E.dialog, was = d.showMessageBoxSync; d.showMessageBoxSync = () => 0; page("https://eskewphone.info").emit("will-prevent-unload", { preventDefault() {} }); d.showMessageBoxSync = was; return 1; })()`)]];
+    for (const size of ["the panel", "the full page"]) for (const off of ["hide", "minimize"]) for (const [what, does] of ways) {
+      const is = size === "the panel" ? "open" : "wide"; await a.front();
+      if (await a.shut()) await a.click("bar", item("calls")); if (is === "wide") await a.click("panel", "#wide"); await sleep(300); await inOrder(); await asked();
+      await a.main(`main_().${off}(); 1`); await until(async () => (await a.in("phone", "panelNow")) === "closed", 3000); await inOrder(); await does(); await until(() => a.main("main_().isVisible() && !main_().isMinimized()"), 4000); await sleep(900); heard = await inOrder();
+      ok(`${size}, ${off === "hide" ? "hidden" : "minimized"}, then ${what}: the window comes, and nothing there is read`, heard.split(", ").at(-1) === `${is} by itself` && !heard.split(", ").includes(is), heard);
+      await a.in("phone", "document.getElementById('confirm').style.display = 'none'; 1"); await a.front(); if (is === "wide") await a.click("bar", '[data-id="narrow"]'); if (!(await a.shut())) await a.click("panel", "#close"); await until(() => a.shut(), 3000);
+    }
+    for (const [what, does] of [["the tray icon or the app started again", () => a.main('(E.app.emit("second-instance", {}, []), 1)')], ["the Dock icon", () => a.main('(E.app.emit("activate", {}, true), 1)')]]) {
+      await a.click("bar", item("calls")); await sleep(300); await a.main("main_().hide(); 1"); await sleep(500); await inOrder(); await does(); await sleep(900); heard = await inOrder(); ok(`they come back themselves by ${what}: it is seen`, heard.split(", ").at(-1) === "open", heard); await a.front(); await a.click("panel", "#close"); await until(() => a.shut(), 3000);
+    }
+    await a.click("bar", item("calls")); await sleep(300); await inOrder(); await link(); await sleep(900); ok("a Call link with the panel open in front of them: it stays seen", (await inOrder()) === "" && (await a.in("phone", "panelNow")) === "open"); await a.in("phone", "document.getElementById('confirm').style.display = 'none'; 1");
     await a.click("panel", "#wide"); await sleep(400); await inOrder(); await a.main("main_().hide(); 1"); await hears("the full page, hidden", "closed"); ok("it hears that it is still the full page, so nothing on it is drawn another way", (await a.in("phone", "sizeNow")) === "wide");
     await a.main("main_().show(); 1"); await hears("and shown", "wide"); await a.front(); await a.click("bar", '[data-id="narrow"]'); await a.click("panel", "#close"); await until(() => a.shut(), 3000);
 
