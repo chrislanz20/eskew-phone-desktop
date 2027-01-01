@@ -44,6 +44,8 @@
         if (!s) return;
         const other = n !== s.n;
         n = s.n;
+        // Every text gets buttons of its own, as every call does on the bar: a press begun on the one before is no press on this one.
+        if (other) for (const b of document.querySelectorAll("#go button")) b.replaceWith(b.cloneNode(true));
         $("kind").textContent = s.more ? `New text, and ${s.more} more` : "New text";
         $("name").textContent = s.name;
         $("words").textContent = s.words;
