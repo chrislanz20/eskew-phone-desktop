@@ -261,7 +261,7 @@ export class OneShell {
       const closed = this.panel === "closed";
       if (closed && (this.phoneUsed || phoneLeftOpen())) this.panel = "open";
       if (closed && !this.phoneUsed) this.lastFocused = "cases";
-      if (closed) this.openForNow = this.phoneUsed && !phoneLeftOpen(); // open already: a ring did that, or they did
+      this.openForNow = (closed ? this.phoneUsed : this.openForNow) && !phoneLeftOpen(); // open already: a ring did that, or they did
       this.phoneUsed = false;
       this.closeWhenLeftAlone();
     } else {
