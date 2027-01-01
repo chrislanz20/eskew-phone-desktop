@@ -28,7 +28,18 @@ const results = [];
 const ok = (name, pass, note = "") => { results.push({ name, pass: !!pass }); console.log(`${pass ? "PASS" : "FAIL"}  ${name}${note !== "" ? "  [" + note + "]" : ""}`); };
 const info = (m) => console.log(`      ${m}`);
 let lastError = null;
-async function until(f, ms = 8000) { const t = Date.now(); let v; lastError = null; do { try { v = await f(); if (v) return v; } catch (e) { lastError = e; } await sleep(100); } while (Date.now() - t < ms); return v; }
+/** Ask until it is so, for so long and no longer. A question put to a page at the very moment it is replaced never gets an
+    answer (Jan 1, on the Mac: the phone was there again in 0.2 s, and this waited 20 s for the old page). So it asks again beside one that is out. */
+async function until(f, ms = 8000) {
+  const t = Date.now(), out = new Set(); let v, hit = null, over = false; lastError = null;
+  do {
+    const one = (async () => f())().then((x) => { if (over) return; v = x; if (x) hit ||= { x }; }, (e) => { if (!over) lastError = e; }).finally(() => out.delete(one));
+    out.add(one); await Promise.race([...out, sleep(1500)]);
+    if (!hit) await sleep(100);
+  } while (!hit && Date.now() - t < ms);
+  if (!hit && out.size) await Promise.race([Promise.all(out), sleep(1500)]); // asked in time, answered a moment late: counts, as it always did
+  over = true; return hit ? hit.x : v;
+}
 
 function cert() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-cert-"));
