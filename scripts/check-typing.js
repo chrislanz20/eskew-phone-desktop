@@ -113,7 +113,7 @@ const CASES = [
     ws.close();
   } finally {
     chrome.kill(); await Promise.race([gone, sleep(5000)]);
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch (e) { console.log(`its own folder is still in use, left behind: ${e.code}`); } // not a fault of the app
   }
   console.log(`check-typing: ${n - bad} of ${n} right`);
   process.exit(bad ? 1 : 0);
