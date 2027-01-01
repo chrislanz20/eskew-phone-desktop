@@ -1150,8 +1150,8 @@ tests["a call's card in the corner"] = async function () {
     a = await speaking("card", [1512, 860]);
     const born = [await a.in("phone", "born"), await a.in("cases", "born")], asked = () => a.in("phone", "asks.splice(0).map((x) => x.do + (x.to || x.chat || x.number || x.call || '')).join()");
     await a.in("phone", "cards(); 1");
-    /** The card is there, so high, in the corner right above the bar, and with no top of its own. */
-    const high = async (n) => { const b = await a.bounds(), v = b.views[1]; return v.x === b.content[0] - 413 && v.width === 400 && v.height === n && v.y + v.height === b.content[1] - 63; };
+    /** The card is there, so high (on a low screen: as high as fits), in the corner right above the bar, and with no top of its own. */
+    const high = async (n) => { const b = await a.bounds(), v = b.views[1]; return v.x === b.content[0] - 413 && v.width === 400 && v.height === Math.min(n, b.content[1] - 116) && v.y + v.height === b.content[1] - 63; };
     const top = () => a.in("panel", "!!document.getElementById('top').getClientRects().length"), where = async () => JSON.stringify(await a.bounds());
     const note = () => a.in("cases", "note.value"), there = () => a.in("cases", "document.hasFocus() && document.activeElement.id === 'note'");
     const notes = async () => { const [is, pressed] = await a.in("bar", "(() => { const b = document.getElementById('call-notes'); return [getComputedStyle(b).backgroundColor, b.getAttribute('aria-pressed')]; })()"); return `${pressed} ${is}`; };
@@ -1185,7 +1185,7 @@ tests["a call's card in the corner"] = async function () {
     await a.click("bar", "#call-notes"); await until(() => high(520), 3000); ok("and once more: the words are still there", (await a.in("phone", "notes.value")) === "half a thought");
     await a.in("phone", "tell({ card: 440 }); 1"); ok("the card gets smaller: the panel with it", await until(() => high(440), 2000), await where());
     await a.in("phone", "notes.value = ''; 1"); await a.click("bar", "#call-end");
-    let big = false; ok("End: the card goes with the call", await until(async () => { const v = (await a.bounds()).views[1], w = (await a.bounds()).content[0]; big ||= v.x < w && v.height > 600; return a.shut(); }, 3000));
+    let big = false; ok("End: the card goes with the call", await until(async () => { const v = (await a.bounds()).views[1], w = (await a.bounds()).content[0]; big ||= v.x < w && v.height > 530; return a.shut(); }, 3000));
     ok("and no big panel flashes up in between", !big);
 
     // Touched once in a call that opened it by itself: it stays too. And Decline.
@@ -1198,7 +1198,7 @@ tests["a call's card in the corner"] = async function () {
     info(`F6 while it rings: the keyboard is in ${await a.main("(E.webContents.getFocusedWebContents() || { getURL: () => 'nothing' }).getURL().slice(-30)")}`);
     await a.in("phone", "document.getElementById('end').click(); 1"); await until(() => a.shut(), 2500);
     await a.click("bar", item("texts")); await until(() => a.beside(), 3000); await sleep(200); b = await a.bounds();
-    ok("Texts after all that: the whole panel with its top, as ever", b.views[1].height > 600 && (await top()), await where());
+    ok("Texts after all that: the whole panel with its top, as ever", b.views[1].height === Math.min(677, b.content[1] - 157) && (await top()), await where());
     await a.in("phone", "ring(true); 1"); await sleep(600); ok("it rings with Texts open: the panel stays as it is", (await a.bounds()).views[1].height === b.views[1].height && (await top()));
     await a.in("phone", "document.getElementById('end').click(); 1"); await sleep(1500); ok("and stays open after it: it is theirs", await a.beside()); await a.click("panel", "#close"); await until(() => a.shut(), 3000); await asked();
 

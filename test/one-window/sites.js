@@ -12,10 +12,10 @@ const names = { calls: "Calls", texts: "Texts", voicemail: "Voicemail", chat: "C
 window.tell = (x) => { Object.assign(says, x); b.say(says); };
 window.textComes = (name, words, number, about) => { says.counts.texts++; tell({}); return b.newText({ name, words, number: number || "+13175550100", about }); };
 // The page that has a card for a call says how high it is, each time it changes. The ringing one goes before the call's own comes.
-let cardsOn = false; window.line_on = () => says.call !== null && says.call.id === "CA-one";
+let cardsOn = false, unaskedNow = false; window.line_on = () => says.call !== null && says.call.id === "CA-one";
 window.cards = () => {
   cardsOn = true; const rings = window.ring; $("live").insertAdjacentHTML("afterend", "<textarea id=notes placeholder=Notes></textarea>");
-  window.ring = (front) => { rings(front); setTimeout(() => tell({ card: 300 }), 80); };
+  window.ring = (front) => { rings(front); setTimeout(() => (panelNow !== "open" || unaskedNow) && tell({ card: 300 }), 80); }; // in a page they have open themselves it lies in a corner of it
   $("answer").addEventListener("click", () => { tell({ card: null }); setTimeout(() => tell({ at: "call", title: "On a call", card: 520 }), 150); });
   $("end").addEventListener("click", () => tell({ at: "calls", title: "Calls", card: null }));
   tell({ card: null });
@@ -25,7 +25,7 @@ window.onCall = (on) => { clearInterval(ticks); tell({ call: on ? { id: "CA-one"
 window.nextCall = () => tell({ call: { id: "CA-two", name: "Robin Example", seconds: 1, muted: false, held: false, canTransfer: true, canNotes: true } });
 b.onAsk((a) => {
   heardAll.push(a.do === "panel" ? a.panel + (a.unasked ? " by itself" : "") : a.do + (a.to ? " " + a.to : "")); // in the order the real page hears it
-  if (a.do === "panel") { panelNow = a.panel; sizeNow = a.size; return; }
+  if (a.do === "panel") { unaskedNow = !!a.unasked; panelNow = a.panel; sizeNow = a.size; return; }
   asks.push(a);
   if (a.do === "go") tell({ at: a.to, title: names[a.to] });
   if (cardsOn && (a.do === "notes" || a.do === "call")) tell({ at: "call", title: "On a call" });
