@@ -1001,7 +1001,7 @@ tests["the window opens inside the screen"] = async function () {
     try {
       a = new App("fits"); a.scale = scale; apps.push(a); await a.start({ saved: true, size: null });
       await until(async () => (await a.cases()).seen, 15000); await settle(a); await until(async () => (await line_(a)).items.length === 5, 8000);
-      const all = (w) => a.main(`(() => { const b = ${w}.getContentBounds(), r = E.screen.getDisplayMatching(b).workArea; return { in: b.x >= r.x && b.y >= r.y && b.x + b.width <= r.x + r.width && b.y + b.height <= r.y + r.height, window: b, room: r }; })()`);
+      const all = /* 1: at 175 percent Windows' own numbers are rounded */ (w) => a.main(`(() => { const b = ${w}.getContentBounds(), r = E.screen.getDisplayMatching(b).workArea; return { in: b.x >= r.x - 1 && b.y >= r.y - 1 && b.x + b.width <= r.x + r.width + 1 && b.y + b.height <= r.y + r.height + 1, window: b, room: r }; })()`);
       const main = await all("main_()"); ok(`${at}: all of the window is on the screen, none of it under the taskbar`, main.in, JSON.stringify(main));
       await a.shot(`89-opens-${scale || "mac"}`);
       /** Pressed where it is on the screen, by Windows itself: what lies on top there gets it. */
@@ -1217,7 +1217,7 @@ tests["a call in the phone bar"] = async function () {
     // Something else brings the window up, with Calls left open in it: a Call link in another program, the notice of a call, a question of the app's own.
     await a.main(`(() => { const N = E.Notification.prototype, show = N.show; globalThis.notes = {}; N.show = function () { notes[this.title] = this; return show.call(this); }; return 1; })()`);
     await a.in("phone", `eskewDesktop.incomingCall({ from: "+13175550100", callerName: "Pat Sample", bringToFront: false }); eskewDesktop.callEnded(); 1`); await sleep(400);
-    const link = () => a.main(`E.app.emit("${WIN ? "second-instance" : "open-url"}", ${WIN ? '{}, ["eskewphone://dial?number=3175550166&name=Robin"]' : '{ preventDefault() {} }, "eskewphone://dial?number=3175550166&name=Robin"'})`);
+    const link = () => a.main(`E.app.emit("${WIN ? "second-instance" : "open-url"}", ${WIN ? '{}, ["Eskew Phone.exe", "eskewphone://dial?number=3175550166&name=Robin"]' : '{ preventDefault() {} }, "eskewphone://dial?number=3175550166&name=Robin"'})`);
     const ways = [["a Call link in another program", link], ["the notice of a call is pressed", () => a.main('(notes["Incoming call"].emit("click"), 1)')], ["the page asks before it goes", () => a.main(`(() => { const d = E.dialog, was = d.showMessageBoxSync; d.showMessageBoxSync = () => 0; page("https://eskewphone.info").emit("will-prevent-unload", { preventDefault() {} }); d.showMessageBoxSync = was; return 1; })()`)]];
     for (const size of ["the panel", "the full page"]) for (const off of ["hide", "minimize"]) for (const [what, does] of ways) {
       const is = size === "the panel" ? "open" : "wide"; await a.front();
