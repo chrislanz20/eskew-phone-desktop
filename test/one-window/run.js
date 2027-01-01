@@ -1043,7 +1043,7 @@ tests["the phone bar"] = async function () {
     ok("two at the same moment: the newest, and that there is one more", both === "[true,true]" && two === "New text, and 1 more|Just now|Robin Example|The second of two|Reply|Later", `${both} ${two}`); await a.shot("84-two-new-texts-1280");
     await a.click("note", "#reply"); await sleep(200); ok("Reply opens the newest", (await asked()) === "thread+13175550123");
     // Reply held on one person's text while the next person's comes: letting go opens nobody.
-    await a.click("panel", "#close").catch(() => {}); await a.in("phone", `textComes("Pat Sample", "Held on this one")`); await until(() => noteUp(a), 2000); await sleep(200);
+    await a.in("phone", `textComes("Pat Sample", "Held on this one")`); await until(() => noteUp(a), 2000); await sleep(200);
     { const at = await a.in("note", "(() => { const r = document.getElementById('reply').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()"); await asked();
       const mouse = (type) => a.main(`(() => { main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")).webContents.sendInputEvent({ type: "${type}", x: ${at.x}, y: ${at.y}, button: "left", clickCount: 1 }); return 1; })()`);
       await mouse("mouseDown"); await sleep(100); await a.in("phone", `textComes("Robin Example", "Came in between", "+13175550123")`); await sleep(300); await mouse("mouseUp"); await sleep(300);
