@@ -132,11 +132,24 @@
       });
       const names = { calls: ["Calls", "missed call", "missed calls"], texts: ["Texts", "new text", "new texts"], voicemail: ["Voicemail", "new voicemail", "new voicemails"], chat: ["Chat", "new message", "new messages"], more: ["More"] };
       const time = (s) => { const two = (n) => String(n).padStart(2, "0"), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return (h ? h + ":" + two(m) : m) + ":" + two(s % 60); };
+      // Every call gets buttons of its own, as a notice does below. One pressed (mouse, Space or Enter) on a call that is
+      // over by the time it is let go presses nothing on the next call.
+      let madeFor = null;
+      function callButtons(id) {
+        if (madeFor === id) return;
+        madeFor = id;
+        for (const b of document.querySelectorAll("#call button")) {
+          const own = b.cloneNode(true);
+          own.dataset.about = id || "";
+          b.replaceWith(own);
+        }
+      }
       /** All of it is the phone page's own word (src/phone-bar.ts). Without one there is one button: Phone. */
       function drawLine(s) {
         const bar = s.phone === "signin" || s.phone === "offline" ? null : s.bar, call = bar && bar.call;
         document.body.classList.toggle("line", s.line);
         document.body.classList.toggle("calling", !!call);
+        callButtons(call ? call.id : null);
         $("status").hidden = !bar;
         $("phone").hidden = !!bar;
         $("phone-label").textContent = labels[s.phone] || "Phone";
@@ -159,7 +172,6 @@
         $("status-text").textContent = s.phone === "ringing" ? "Ringing" : call && call.held ? "On hold" : busy ? "On a call" : bar.status.text;
         $("status").title = busy ? "" : bar.status.more;
         $("status").querySelector(".dot").className = "dot " + (busy || bar.status.tone === "ok" ? "ok" : "");
-        for (const b of document.querySelectorAll("#call button")) b.dataset.about = call ? call.id : "";
         if (!call) return;
         $("name").textContent = call.name;
         $("time").textContent = time(call.seconds);

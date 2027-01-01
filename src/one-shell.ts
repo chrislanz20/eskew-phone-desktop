@@ -218,6 +218,8 @@ export class OneShell {
   private openForNow = false;
   /** A Call link opened it: for that call, not for the screen that lies there. */
   private openForCall = false;
+  /** A ring brought the window up, not a person: what lay in the open panel is not read for that. */
+  private upForRing = false;
   private phonePressedAt = 0;
   private aloneTimer: NodeJS.Timeout | null = null;
   private lastOpened = { url: "", at: 0 };
@@ -254,6 +256,11 @@ export class OneShell {
     loadBar();
     win.on("resize", () => this.place());
     win.on("restore", () => this.place());
+    for (const e of ["show", "restore", "focus"]) win.on(e as "show", () => this.tellPanel());
+    for (const e of ["hide", "minimize"]) win.on(e as "hide", () => {
+      this.upForRing = false;
+      this.tellPanel();
+    });
     win.on("focus", () => this.focusLast());
     win.on("focus", () => setImmediate(() => this.keysOnScreen())); // and after the event: in it, Windows may ignore the first
     this.mouseButtons(win);
@@ -464,6 +471,7 @@ export class OneShell {
     this.panel = next;
     this.openForNow = opts.why === "by itself";
     this.openForCall = opts.why === "for a call";
+    this.upForRing = false;
     if (next !== "closed" && opts.focus) {
       this.lastFocused = "phone";
       this.phone.webContents.focus();
@@ -982,6 +990,7 @@ export class OneShell {
   onRing(): void {
     if (this.panel === "closed") this.showForNow();
     else this.push();
+    this.upForRing = this.away();
     this.keepCallInReach();
   }
 
@@ -1073,19 +1082,27 @@ export class OneShell {
     if (!wc.isDestroyed() && !wc.isCrashed()) wc.send("bar:ask", ask);
   }
 
-  /** Is the phone page on the screen? It marks nothing as read behind a closed panel. `again`: it has just loaded. */
+  /** Hidden or minimized: nobody sees what is in the window. */
+  private away(): boolean {
+    return !this.win.isVisible() || this.win.isMinimized();
+  }
+
+  /** Does anybody see the phone page? It marks nothing as read behind a closed panel, or in a window that is hidden or
+      minimized. The page is only told: the call, its sound and the panel stay as they are. `again`: it has just loaded. */
   tellPanel(again = false): void {
-    const panel = this.lifted ? "open" : this.panelNow(), unasked = panel === "open" && (this.openForNow || this.openForCall), now = `${panel} ${unasked}`;
+    if (this.win.isDestroyed()) return;
+    const size = this.lifted ? "open" : this.panelNow(), panel = !this.lifted && this.away() ? "closed" : size;
+    const unasked = (panel === "open" && (this.openForNow || this.openForCall)) || (panel !== "closed" && this.upForRing), now = `${panel} ${size} ${unasked}`;
     if (!again && this.toldPanel === now) return;
     this.toldPanel = now;
-    this.askPhone({ do: "panel", panel, unasked });
+    this.askPhone({ do: "panel", panel, unasked, size });
   }
 
   /** A new text: a small card above the phone bar. true = the card is drawn and the person has it in front of them, so
       the page needs no other notice for it. One card: with more than one it shows the newest, and how many more. */
   async newText(said: unknown): Promise<boolean> {
     const text = readText(said);
-    if (!text || !this.hasLine() || this.lifted || this.locked || !this.win.isVisible() || this.win.isMinimized()) return false;
+    if (!text || !this.hasLine() || this.lifted || this.locked || this.away()) return false;
     const n = ++this.notices;
     this.note = { ...text, n, more: this.note ? this.note.more + 1 : 0 };
     this.noteView ??= this.drawn("note.html");
