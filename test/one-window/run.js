@@ -1109,6 +1109,31 @@ tests["a call in the phone bar"] = async function () {
     await a.click("bar", "#call-transfer"); ok("Transfer: the page's own", await until(() => a.beside(), 3000) && (await asked()) === "transferCA-one"); await a.click("panel", "#close"); await until(() => a.shut(), 3000);
     await a.in("bar", "shell.press('call-end', 'CA-other'); shell.press('call-mute'); shell.press('call-answer', 'CA-one'); 1"); await sleep(200);
     ok("a press for another call, or a button that isn't there, does nothing", (await asked()) === "" && (await line_(a)).call.length === 6);
+
+    // Pressed on one call, let go on the next: nothing. By the mouse, Space, and an Enter that is held down.
+    const wrong = [], works = [], call = (id) => a.in("phone", id === "one" ? "clearInterval(ticks); onCall(true); 1" : id ? "nextCall(); 1" : "clearInterval(ticks); tell({ call: null }); 1");
+    await a.in("phone", "keepLine = true"); // End is only counted here: the made-up line goes on
+    for (const b of ["who", "call-mute", "call-hold", "call-transfer", "call-notes", "call-end"]) for (const way of ["the mouse", "Space", "Enter"]) for (const then of ["the same call", "the next call", "none, then the next call"]) {
+      await call("one"); await sleep(120); await a.main(`main_().webContents.focus()`);
+      const at = await a.in("bar", `(() => { const e = document.getElementById("${b}"), r = e.getBoundingClientRect(); e.focus(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`), send = (e) => a.main(`(main_().webContents.sendInputEvent(${JSON.stringify(e)}), 1)`);
+      if (way === "Enter" && then !== "the same call") { await send({ type: "keyDown", keyCode: "Enter" }); await send({ type: "char", keyCode: "\r" }); await sleep(60); await asked(); await call("one"); } // its first press was for the first call, and did its work
+      else if (way === "the mouse") await send({ type: "mouseDown", ...at, button: "left", clickCount: 1 });
+      else await send({ type: "keyDown", keyCode: way });
+      await sleep(60); await asked();
+      if (then[0] === "n") await call(null), await sleep(60);
+      if (then !== "the same call") await call("two");
+      await sleep(120);
+      if (way === "the mouse") await send({ type: "mouseUp", ...at, button: "left", clickCount: 1 });
+      else if (way === "Enter") { await send({ type: "keyDown", keyCode: "Enter", modifiers: ["isautorepeat"] }); await send({ type: "char", keyCode: "\r", modifiers: ["isautorepeat"] }); await send({ type: "keyUp", keyCode: "Enter" }); }
+      else { await send({ type: "char", keyCode: " " }); await send({ type: "keyUp", keyCode: "Space" }); }
+      await sleep(120); const did = await asked(), want = `${b === "who" ? "call" : b.slice(5)}CA-one`;
+      if (then === "the same call") works.push(did === want ? "" : `${b}, ${way}: ${did || "nothing"}`); else if (did) wrong.push(`${b}, ${way}, ${then}: ${did}`);
+    }
+    ok("each button of the call, pressed and let go on the same call, works: by the mouse, Space and Enter", works.length === 18 && !works.join(""), works.filter(Boolean).join("; "));
+    ok("pressed on one call and let go on the next one: nothing happens to the next", !wrong.length, wrong.join("; "));
+    await call("two"); await sleep(150); await a.click("bar", "#call-mute"); ok("and a press of its own works on the next call", (await asked()) === "muteCA-two");
+    await a.in("phone", "keepLine = false"); await call("one"); await sleep(200); await a.click("panel", "#close"); await until(() => a.shut(), 3000);
+
     await a.size(1000, 700); l = await line_(a); ok("at 1000 wide all of it fits, and each button still has its name", l.over === 0 && l.call.length === 6 && l.items.length === 5, JSON.stringify(l)); await a.shot("88-on-a-call-1000"); await a.size(1280, 760);
 
     // The whole day's presses on one live call.
@@ -1122,8 +1147,29 @@ tests["a call in the phone bar"] = async function () {
     const share = (h) => h.madeUpMs / h.seconds / 1000;
     ok("20 presses on the bar, the full page and back, and another window size, three times, in one live call: no gap, nothing lost, never muted", busy.every((h) => h.longestGapMs <= 20 && h.lost === 0 && h.muted === 0 && !h.paused && h.line === "connected/connected" && h.tracks === "live/live" && share(h) < 0.1), JSON.stringify(busy));
     ok("and no more filled in than when nobody touches it", Math.min(...busy.map(share)) <= Math.max(...alone.map(share)) + 0.002, `${busy.map((h) => h.madeUpMs)} ms / left alone ${alone.map((h) => h.madeUpMs)} ms`);
+    await a.in("phone", "heard()"); await a.main("main_().hide(); 1"); await sleep(1500); await a.main("main_().show(); 1"); await sleep(800); await a.main("main_().minimize(); 1"); await sleep(1500); await a.main("main_().restore(); 1"); await sleep(800); await a.front();
+    const away = await a.in("phone", "heard()"); ok("the window hidden, back, minimized and back in the live call: no gap, nothing lost, never muted, and the call is still in the bar", away.longestGapMs <= 20 && away.lost === 0 && away.muted === 0 && !away.paused && away.line === "connected/connected" && away.tracks === "live/live" && (await line_(a)).call.length === 6, JSON.stringify(away)); await asked();
     await a.click("bar", "#call-end"); await sleep(300); l = await line_(a);
     ok("End ends it, and the bar is the bar again", l.call.length === 0 && l.status === "Available" && (await a.shut()), JSON.stringify(l));
+
+    // Out of sight, with the panel open.
+    await a.click("bar", item("texts")); await until(() => a.beside(), 3000); await sleep(200); await inOrder();
+    const hears = async (what, want) => { let h = ""; await until(async () => (h = [h, await inOrder()].filter(Boolean).join(", ")) === want, 3000); await sleep(300); h = [h, await inOrder()].filter(Boolean).join(", "); ok(what, h === want, h); };
+    await a.main("main_().hide(); 1"); await hears("the window is hidden: the page hears that nobody sees it", "closed");
+    await a.main("main_().show(); 1"); await hears("shown: it is seen again", "open");
+    await a.main("main_().minimize(); 1"); await hears("minimized: nobody sees it", "closed");
+    await a.main("main_().restore(); 1"); await hears("and back", "open");
+    if (!WIN) { await a.main("E.app.hide(); 1"); await hears("the whole app hidden (Cmd+H): nobody sees it", "closed"); await a.main("E.app.show(); 1"); await hears("and back again", "open"); await a.front(); }
+    await a.main(`(() => { const b = main_().getBounds(); globalThis.lid = new E.BrowserWindow({ ...b, alwaysOnTop: true, title: "Cases" }); return 1; })()`); await sleep(1500); info(`another window right over it: visible ${await a.main("main_().isVisible()")}, the page heard "${await inOrder()}"`);
+    await a.main("lid.destroy(); 1"); await a.front(); await sleep(500); ok("another window lay over it and went: the page is seen", (await a.in("phone", "panelNow")) === "open", await inOrder()); await inOrder();
+    for (const [how, off] of [["hidden", "hide"], ["minimized", "minimize"]]) {
+      await a.main(`main_().${off}(); 1`); await hears(`${how}, panel open`, "closed");
+      await a.in("phone", "ring(true)"); ok(`${how}, and it rings: the window comes up with the call, as always`, await until(() => a.main("main_().isVisible() && !main_().isMinimized()"), 3000) && (await a.beside()) && (await line_(a)).status === "Ringing");
+      await hears("but nobody asked for what lies there, so a missed call is not read", "open by itself"); await a.in("phone", "document.getElementById('end').click(); 1"); await a.front(); await asked();
+      await a.click("bar", item("calls")); await sleep(300); ok("they press for it: now it is seen", (await inOrder()) === "go calls, open"); await a.click("bar", item("texts")); await sleep(300); await inOrder(); await asked();
+    }
+    await a.click("panel", "#wide"); await sleep(400); await inOrder(); await a.main("main_().hide(); 1"); await hears("the full page, hidden", "closed"); ok("it hears that it is still the full page, so nothing on it is drawn another way", (await a.in("phone", "sizeNow")) === "wide");
+    await a.main("main_().show(); 1"); await hears("and shown", "wide"); await a.front(); await a.click("bar", '[data-id="narrow"]'); await a.click("panel", "#close"); await until(() => a.shut(), 3000);
 
     // Something half typed keeps a panel that opened by itself.
     await a.in("phone", "ring(true)"); await until(() => a.beside(), 3000); await a.click("phone", "#answer"); await a.in("phone", "document.getElementById('ring').style.display = 'none'; 1"); await a.click("phone", "#text"); await a.write("phone", "half a text"); await sleep(12000);
