@@ -3052,12 +3052,19 @@ process.on("exit", () => apps.forEach((a) => a.gone || a.proc?.kill("SIGKILL")))
 (async () => {
   server = await sites.start(cert(), state);
   const ctx = {}, ran = [], all = Object.keys(tests), mine = new Set(all.filter((_, i) => Math.floor((i * PARTS) / all.length) === PART - 1));
+  // --only: a test's whole name, or else a piece of it. One that fits no test is red: a try that runs nothing must never look green (Jan 1).
+  const wanted = ONLY && new Set(ONLY === "opens every time" ? [] : ["layout"]);
+  for (const piece of ONLY ? ONLY.split("|").map((n) => n.trim()) : []) {
+    const fits = all.includes(piece) ? [piece] : piece ? all.filter((n) => n.includes(piece)) : [];
+    if (!fits.length) { console.log(`FAIL  --only: no test is called "${piece}"`); process.exit(2); }
+    fits.forEach((n) => wanted.add(n));
+  }
   // Written after every test, so a run that is cut off says itself how far it came: all-ran.js.
   const say = (finished) => fs.writeFileSync(path.join(OUT, "ran.json"), JSON.stringify({ all, ran, finished, red: results.filter((r) => !r.pass).map((r) => r.name) }, null, 1));
   say(false);
   try {
     for (const [name, fn] of Object.entries(tests)) {
-      if (ONLY && ![...(ONLY === "opens every time" ? [] : ["layout"]), ...ONLY.split("|")].includes(name)) continue;
+      if (wanted && !wanted.has(name)) continue;
       if (!ONLY && name !== "layout" && !mine.has(name)) continue;
       console.log(`\n${name}`);
       try { await Promise.race([fn.call(ctx), new Promise((_, no) => setTimeout(() => no(new Error("took too long")), Math.max(/^whoever asks|left open can be pressed$|never notices|^the phone bar$|in the phone bar$/.test(name) ? 900000 : 200000, STARTS * 15000)).unref())]); } catch (e) { ok(name + ": ran to the end", false, e.message.split("\n")[0]); }
