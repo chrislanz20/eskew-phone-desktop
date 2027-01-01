@@ -39,22 +39,24 @@ export function saveOwner(o: Owner): boolean {
   }
 }
 
-// The phone opens beside the cases until somebody closes it; then it stays the way they left it.
-const phoneSide = (): string => path.join(app.getPath("userData"), "phone-side.json");
+// The phone starts closed until somebody opens it with its button; from then on it starts the way they left it.
+// (Chris Eskew, 31 Dec 2026: "Keep the panel closed by default, and remember how I left it." A new file: what the
+// trial of that day wrote in phone-side.json came from a panel that opened by itself.)
+const phonePanel = (): string => path.join(app.getPath("userData"), "phone-panel.json");
 
-export function phoneOpensBeside(): boolean {
+export function phoneLeftOpen(): boolean {
   try {
-    return (JSON.parse(fs.readFileSync(phoneSide(), "utf8")) as { open?: unknown } | null)?.open !== false;
+    return (JSON.parse(fs.readFileSync(phonePanel(), "utf8")) as { open?: unknown } | null)?.open === true;
   } catch {
-    return true;
+    return false;
   }
 }
 
-export function keepPhoneSide(open: boolean): void {
+export function keepPhonePanel(open: boolean): void {
   try {
-    fs.writeFileSync(phoneSide(), JSON.stringify({ open }));
+    fs.writeFileSync(phonePanel(), JSON.stringify({ open }));
   } catch {
-    // it opens beside the cases next time, as for anybody new
+    // it starts closed next time, as for anybody new
   }
 }
 

@@ -15,9 +15,6 @@ export const PANEL_W = 400;
 /** Under this many pixels the panel lies over the case instead of squeezing it. */
 export const COVER_BELOW = 1000;
 
-/** From this width on, the phone is open beside the cases when they come on the screen. */
-export const BESIDE_FROM = 1400;
-
 export type Panel = "closed" | "open" | "wide";
 export type Rect = { x: number; y: number; width: number; height: number };
 

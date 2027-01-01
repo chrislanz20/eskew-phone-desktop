@@ -33,7 +33,6 @@ import { attachContextMenu } from "./edit-menu";
 import { log } from "./logger";
 import {
   BAR_H,
-  BESIDE_FROM,
   browserLink,
   CASES_ORIGIN,
   freeName,
@@ -49,7 +48,7 @@ import {
   type Panel,
 } from "./one-window";
 import { micFromTheComputer } from "./mic";
-import { CASES_PARTITION, keepPhoneSide, phoneOpensBeside } from "./one-switch";
+import { CASES_PARTITION, keepPhonePanel, phoneLeftOpen } from "./one-switch";
 import { isEmptyPage, neverFilled, unsaved } from "./page-watch";
 import type { Call } from "./phone-call";
 
@@ -66,6 +65,9 @@ const BAR_BUTTONS = new Set(["phone", "close", "wide", "narrow", "calls-to-file"
 
 /** Windows' own minimize, maximize and close buttons, inside our bar. */
 export const WINDOW_BUTTONS = { color: PAPER, symbolColor: "#241f1b", height: BAR_H - 1 };
+
+/** A panel that opened by itself closes after the phone has been left alone for so long. */
+export const LEFT_ALONE_MS = 5000;
 
 export type PhoneStatus = "ok" | "ringing" | "call" | "signin" | "offline";
 
@@ -196,6 +198,11 @@ export class OneShell {
   private casesPage: Page | null = null;
   /** Somebody has used the phone page while it had the window to itself. */
   private phoneUsed = false;
+  /** Nobody asked for the open panel: a call rang, or the cases came while somebody used the phone. It closes
+      again by itself (closeWhenLeftAlone). Any press that is about the panel makes it theirs. */
+  private openForNow = false;
+  private phonePressedAt = 0;
+  private aloneTimer: NodeJS.Timeout | null = null;
   private lastOpened = { url: "", at: 0 };
   private readonly caseWindows = new Map<BrowserWindow, Page>();
   /** The phone page's own window, while a system box locks ours in a call. */
@@ -251,12 +258,12 @@ export class OneShell {
     for (const p of this.allPages().slice(1)) p.wc.setAudioMuted(!shown);
     if (shown) {
       // Somebody is in the middle of something on the phone: it stays on screen.
-      if (this.phoneUsed) this.panel = "open";
-      if (this.panel === "closed") {
-        this.lastFocused = "cases";
-        if (this.win.getContentSize()[0] >= BESIDE_FROM && phoneOpensBeside()) this.panel = "open";
-      }
+      const closed = this.panel === "closed";
+      if (closed && (this.phoneUsed || phoneLeftOpen())) this.panel = "open";
+      if (closed && !this.phoneUsed) this.lastFocused = "cases";
+      this.openForNow = closed && this.phoneUsed && !phoneLeftOpen();
       this.phoneUsed = false;
+      this.closeWhenLeftAlone();
     } else {
       this.lastFocused = "phone";
       // A question or a file name from a case is not for the next person.
@@ -424,6 +431,7 @@ export class OneShell {
   setPanel(next: Panel, opts: { focus?: boolean } = {}): void {
     const was = this.panel;
     this.panel = next;
+    this.openForNow = false;
     if (next !== "closed" && opts.focus) {
       this.lastFocused = "phone";
       this.phone.webContents.focus();
@@ -631,7 +639,9 @@ export class OneShell {
       if (!["mouseDown", "rawKeyDown", "keyDown", "char", "touchStart"].includes(input.type)) return;
       if (own && input.type === "mouseDown") this.askedIn = null;
       p.used = true;
-      if (p === this.phonePage && !this.casesShown) this.phoneUsed = true;
+      if (p !== this.phonePage) return;
+      this.phonePressedAt = Date.now();
+      if (!this.casesShown) this.phoneUsed = true;
     });
     if (own) p.wc.on("focus", () => setImmediate(() => this.keysOnScreen())); // after the event, as above
     // Neither the keyboard nor a page that takes it for itself gets past a cover.
@@ -860,11 +870,11 @@ export class OneShell {
       const closes = this.panel !== "closed" && this.win.isVisible();
       if (closes) this.setPanel("closed");
       else this.showPhone();
-      keepPhoneSide(!closes);
+      keepPhonePanel(!closes);
     },
     close: () => {
       this.setPanel("closed");
-      keepPhoneSide(false);
+      keepPhonePanel(false);
     },
     wide: () => this.setPanel("wide", { focus: true }),
     narrow: () => {
@@ -929,15 +939,37 @@ export class OneShell {
 
   /** A call is ringing: the panel opens by itself. The keyboard stays put. */
   onRing(): void {
-    if (this.panel === "closed") this.setPanel("open");
+    if (this.panel === "closed") this.showForNow();
     else this.push();
     this.keepCallInReach();
+  }
+
+  /** Nobody asked for it: a ring, or the phone was signed out. So it is never remembered, and closes again by itself. */
+  private showForNow(): void {
+    this.setPanel("open");
+    this.openForNow = true;
+    this.closeWhenLeftAlone();
+  }
+
+  /** The panel that opened by itself closes again once the call is over and nobody has touched the phone for a
+      moment. It waits for as long as something typed there isn't saved, or the phone has something to say. */
+  private closeWhenLeftAlone(): void {
+    if (this.aloneTimer) clearTimeout(this.aloneTimer);
+    this.aloneTimer = null;
+    const may = (): boolean => this.openForNow && !this.win.isDestroyed() && this.deps.phoneCall() === null;
+    if (!may()) return;
+    this.aloneTimer = setTimeout(async () => {
+      const p = this.phonePage, busy = (): boolean => Date.now() - this.phonePressedAt < LEFT_ALONE_MS || !this.phoneUp || this.signinSeen || p.why.size > 0 || !!p.question || !!this.lifted;
+      if (may() && !busy() && (await unsaved(p.wc)) === "" && may() && !busy()) this.setPanel("closed");
+      else this.closeWhenLeftAlone();
+    }, LEFT_ALONE_MS);
   }
 
   /** Something about the call is another way now, whatever it is: draw what is so. */
   callChanged(): void {
     this.push();
     this.keepCallInReach();
+    this.closeWhenLeftAlone();
   }
 
   /** What the Phone button says. Worked out from what is so each time it is drawn, and kept nowhere. */
@@ -1005,7 +1037,7 @@ export class OneShell {
       if (this.win.isDestroyed() || !this.onSignIn()) return;
       this.signinSeen = true;
       this.push();
-      if (this.panel === "closed") this.setPanel("open");
+      if (this.panel === "closed") this.showForNow();
     }, 1500);
   }
 
@@ -1637,7 +1669,7 @@ export class OneShell {
 
   /** Take everything down with the window. */
   dispose(): void {
-    for (const t of [this.slideTimer, this.loadTimer, this.signinTimer, this.infoTimer]) if (t) clearTimeout(t);
+    for (const t of [this.slideTimer, this.loadTimer, this.signinTimer, this.infoTimer, this.aloneTimer]) if (t) clearTimeout(t);
     this.slideTimer = null;
     if (this.callTimer) clearInterval(this.callTimer);
     this.lifted?.destroy();

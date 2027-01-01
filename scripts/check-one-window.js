@@ -242,13 +242,13 @@ eq(/!ipcRenderer\.sendSync\("cases:may-box"\)/.test(read("cases-preload.ts")) &&
 // Every other place that opens the panel is on this list, with why it is no person asking.
 const opens = S.split("\n").filter((l) => /setPanel\((?!"closed"\)|next)/.test(l)).map((l) => l.trim());
 const NOBODY_ASKED = [
-  /^if \(this\.panel === "closed"\) this\.setPanel\("open"\);$/, // a ring; the phone was signed out
   /^if \(this\.panel === "wide"\) this\.setPanel\("open"\);$/, // smaller: Calls to file
   /^if \(wide\) this\.setPanel\("open"\);/, /^if \(wide && this\.panel === "open"\) this\.setPanel\("wide"\);$/, // smaller: a case is wanted; and back as it was, they said no
-  /^wide: /, /^this\.setPanel\("open"\);$/, // bigger and smaller, pressed on the open panel (wide, narrow)
+  /^wide: /, /^this\.setPanel\("open"\);$/, // bigger and smaller, pressed on the open panel (wide, narrow); and showForNow
   /^this\.setPanel\(this\.isWide\(\) \? "wide" : "open", \{ focus: true \}\);$/, // showPhone itself
 ];
-eq(NOBODY_ASKED.map((x) => opens.filter((l) => x.test(l)).length).join(), "2,1,1,1,1,1,1", "who opens the panel");
+eq(NOBODY_ASKED.map((x) => opens.filter((l) => x.test(l)).length).join(), "1,1,1,1,2,1", "who opens the panel");
+eq((S.match(/if \(this\.panel === "closed"\) this\.showForNow\(\);/g) || []).length + "," + (S.match(/showForNow\(/g) || []).length, "2,3", "by itself only for a ring and a signed-out phone, and only when it was closed");
 eq(opens.some((l) => !NOBODY_ASKED.some((x) => x.test(l))), false, "a person's way to the phone goes past showPhone");
 eq((M.match(/\.setPanel\(/g) || []).length, 0, "main.ts opens the panel by itself");
 eq((M.match(/(?<![\w.])showWindow\(\)/g) || []).length, 3, "main.ts: showWindow itself, bringToFront, and the Dock icon with the window there");

@@ -46,9 +46,7 @@ class App {
     return [`--user-data-dir=${this.dir}`, `--host-resolver-rules=${rules}`, "--ignore-certificate-errors", "--mute-audio", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required", ...(SCALE ? [`--force-device-scale-factor=${SCALE}`] : [])];
   }
   exe() { return EXE ? [EXE, []] : [require(path.join(ROOT, "node_modules", "electron")), [ROOT]]; }
-  /** `beside`: as for somebody new, who never closed the phone. Everywhere else it starts closed, in the size these tests were written for. */
-  async start({ saved = false, link = null, beside = false } = {}) {
-    if (!beside) fs.writeFileSync(path.join(this.dir, "phone-side.json"), JSON.stringify({ open: false }));
+  async start({ saved = false, link = null, size = [1280, 800] } = {}) {
     if (saved) fs.writeFileSync(path.join(this.dir, "one-window.json"), JSON.stringify({ who: "ana", out: false, wipe: false, win: true }));
     const [exe, first] = this.exe();
     this.proc = cp.spawn(exe, ["--inspect=127.0.0.1:0", ...first, ...this.args(), ...(link ? [link] : [])], { stdio: ["ignore", "pipe", "pipe"] });
@@ -83,7 +81,7 @@ class App {
       return e.app.isReady() && !!main_(); })()`), 20000);
     if (this.gone) throw new Error(`the app died as it opened, code ${this.code}`);
     if (!ready) throw new Error("the app did not get ready: " + (lastError?.message ?? "not yet"));
-    if (!beside) await this.main("main_().setSize(1280, 800)");
+    await this.main(`main_().setSize(${size})`);
     await this.front();
     return this;
   }
@@ -183,6 +181,8 @@ class App {
     await sleep(200);
   }
   bounds() { return this.main(`(() => { const w = main_(); return { content: w.getContentSize(), views: w.contentView.children.filter((v) => !v.webContents.getURL().includes("cover.html")).map((v) => v.getBounds()) }; })()`); }
+  /** The phone is open on the right of the cases. */
+  async beside() { const b = await this.bounds(), [W] = b.content; return b.views.length === 2 && b.views[0].width === W - 400 && b.views[1].x === W - 400 && b.views[1].width === 400; }
   size(w, h) { return this.main(`main_().setContentSize(${w}, ${h})`).then(() => sleep(400)); }
   bar() { return this.in("bar", `({ cls: document.body.className, phone: document.body.dataset.phone, words: document.body.classList.contains("notice") ? document.getElementById("words").textContent : null })`); }
   /** Every button in the bar can be seen and pressed: none under Windows' own. */
@@ -851,31 +851,66 @@ const tests = {
     await a.quit();
   },
 
-  async "the phone opens beside the cases"() {
-    state.on = null;
-    let a = await launch("beside", { saved: true, beside: true });
-    await until(async () => (await a.in("phone", "document.readyState")) === "complete"); await sleep(500);
-    await a.size(1500, 800);
-    const beside = async () => { const b = await a.bounds(); return b.views.length === 2 && b.views[0].width === b.content[0] - 400 && b.views[1].x === b.content[0] - 400 && b.views[1].width === 400; };
-    const shut = async () => { const b = await a.bounds(); return b.views.length === 2 && b.views[0].width === b.content[0] && b.views[1].x === b.content[0]; };
-    await a.in("phone", "eskewDesktop.phonePerson('ana', true)");
-    ok("somebody new, a wide window: cases on the left, the phone on the right", (await until(async () => (await a.cases()).seen, 15000)) && (await until(beside, 3000)), JSON.stringify(await a.bounds()));
-    await a.shot("30-beside");
+  async "the phone starts closed, and the way they left it"() {
+    let a = await launch("left", { saved: true, size: [1500, 800] });
+    await until(async () => (await a.cases()).seen, 15000); await settle(a);
+    ok("somebody new, a wide window: the cases have it all, the phone is closed", (await a.shut()) && (await a.beside()) === false, JSON.stringify(await a.bounds()));
+    await a.shot("30-closed");
+    const again = async () => { await a.quit(); await a.start({ size: [1500, 800] }); await until(async () => (await a.cases()).seen, 15000); await settle(a); };
     await a.click("bar", "#phone");
-    ok("the phone closed: the cases have the window", await until(shut, 3000), JSON.stringify(await a.bounds()));
-    await a.quit();
-    await a.start({ beside: true });
-    await a.size(1500, 800); await a.in("phone", "eskewDesktop.phonePerson('ana', true)");
-    ok("opened again: the phone stays closed, the way they left it", (await until(async () => (await a.cases()).seen, 15000)) && (await until(shut, 3000)));
+    ok("one press opens it beside the cases", await until(() => a.beside(), 3000));
+    await again();
+    ok("left open, opened again: the phone is open", await a.beside(), JSON.stringify(await a.bounds()));
+    await a.shot("31-left-open");
     await a.click("bar", "#phone");
-    ok("one press brings it back beside the cases", await until(beside, 3000));
+    ok("one press closes it", await until(() => a.shut(), 3000));
+    await again();
+    ok("left closed, opened again: the phone is closed", await a.shut(), JSON.stringify(await a.bounds()));
+    await a.in("phone", "ring(true)");
+    ok("a call rings: the phone is there", await until(() => a.beside(), 3000));
+    await a.main("E.app.exit(0)").catch(() => {}); await a.exited; await a.start({ size: [1500, 800] }); await until(async () => (await a.cases()).seen, 15000); await settle(a);
+    ok("the app went while a ring had it open: it starts closed, as they left it", await a.shut(), JSON.stringify(await a.bounds()));
     await a.quit();
-    a = await launch("narrow", { saved: true, beside: true });
-    await until(async () => (await a.in("phone", "document.readyState")) === "complete"); await sleep(500);
-    await a.size(1280, 800); await a.in("phone", "eskewDesktop.phonePerson('ana', true)");
-    ok("a narrow window: the cases have it all until Phone is pressed", (await until(async () => (await a.cases()).seen, 15000)) && (await until(shut, 3000)));
+  },
+
+  async "a panel that a call opened closes again"() {
+    const a = await launch("rang", { saved: true, size: [1500, 800] });
+    await until(async () => (await a.cases()).seen, 15000); await settle(a);
+    const born = await a.in("phone", "born"), caseBorn = await a.in("cases", "born"), end = () => a.in("phone", "document.getElementById('end').click(); 1");
+    const stays = async (ms) => { const t = Date.now(); while (Date.now() - t < ms) { if (!(await a.beside())) return false; await sleep(250); } return true; };
+    await a.click("cases", "#note");
+    await a.in("phone", "ring(true)");
+    ok("a ring opens it", await until(() => a.beside(), 3000));
+    ok("and it stays for as long as it rings", await stays(7000));
+    await a.shot("32-ringing");
+    await end();
+    ok("nobody answered: it closes again by itself", await until(() => a.shut(), 9000));
+    await a.in("phone", "ring(true)"); await until(() => a.beside(), 3000);
+    await a.click("phone", "#answer");
+    const s1 = await a.in("phone", "sound()");
+    ok("answered: it stays during the call, with nobody touching it", await stays(8000));
+    const s2 = await a.in("phone", "sound()");
+    ok("and the call never stops", s2.state === "running" && s2.t - s1.t > 6 && s2.level > 0.5, JSON.stringify([s1, s2]));
+    await a.click("bar", "#phone"); await until(() => a.shut(), 3000); await sleep(6000);
+    const s3 = await a.in("phone", "sound()");
+    ok("closed by hand in a call: the call goes on, and it stays closed", s3.state === "running" && s3.t - s2.t > 5 && s3.level > 0.5 && (await a.shut()) && (await a.bar()).phone === "call");
+    await a.click("bar", "#phone"); await until(() => a.beside(), 3000);
+    await a.click("phone", "#end");
+    ok("opened by hand in a call: it is theirs, and stays after it", await stays(8000));
+    await a.click("bar", "#phone"); await until(() => a.shut(), 3000);
+    await a.in("phone", "ring(true)"); await until(() => a.beside(), 3000);
+    await a.click("phone", "#answer"); await a.click("phone", "#end");
+    await a.click("phone", "#text"); await a.write("phone", "half a text");
+    ok("something typed there after the call: it waits", await stays(12000) && (await a.in("phone", "text.value")) === "half a text");
+    await a.in("phone", "text.value = ''; 1");
+    ok("sent: it closes", await until(() => a.shut(), 12000));
+    await a.in("phone", "ring(true)"); await until(() => a.beside(), 3000); await end(); await sleep(2500);
+    await a.in("phone", "ring(true)");
+    ok("the next call rings just before it would close: it stays", await stays(8000));
+    await end();
+    ok("and closes after that one", await until(() => a.shut(), 9000));
+    ok("no page was loaded again in all of that", (await a.in("phone", "born")) === born && (await a.in("cases", "born")) === caseBorn);
     await a.quit();
-    state.on = true;
   },
 };
 

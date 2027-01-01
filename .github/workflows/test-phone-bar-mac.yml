@@ -1,0 +1,49 @@
+name: Test the phone bar (Mac)
+
+# A TEST ONLY: read-only permission, no secrets, no signing, nothing is released.
+on:
+  push:
+    branches: [feat/phone-bar-dec31]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phone-bar-mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "panel", more: '--only "the phone starts closed, and the way they left it|a panel that a call opened closes again|a ring never takes the keyboard|sound and wake during a call"' }
+          - { name: "all", more: "" }
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: |
+          npm run check:one-window
+          npm run check:orders
+          npm run check:cover
+          npm run check:typing
+          npm run check:dial-link
+          npm run check:ring-focus
+        if: matrix.name == 'panel'
+      - run: npm run build:ts && node test/one-window/run.js --out "shots/${{ matrix.name }}" ${{ matrix.more }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phone-bar-mac-${{ matrix.name }}
+          path: shots
+          retention-days: 7
