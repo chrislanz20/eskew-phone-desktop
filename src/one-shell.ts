@@ -1036,12 +1036,12 @@ export class OneShell {
 
   /** A call is ringing: the panel opens by itself. The keyboard stays put. */
   onRing(): void {
-    this.talksSince = null; // the page says "busy" a moment before it says that it rings
     if (this.panel === "closed") this.beforeRing();
     if (this.panel === "closed") this.showForNow();
     else this.push();
     this.comingUp();
     this.keepCallInReach();
+    this.talksSince = null; // the page says "busy" a moment before it says that it rings
   }
 
   /** A ring is about to open the panel. */
