@@ -41,10 +41,10 @@ const state = { on: true, who: "ana", readFails: false, phoneSlow: null, slowPic
 let server;
 
 class App {
-  constructor(name) { this.name = name; this.dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-user-")); }
+  constructor(name) { this.name = name; this.scale = SCALE; this.dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-user-")); }
   args() {
     const rules = `MAP eskewphone.info 127.0.0.1:${server.phonePort},MAP eskew-os.vercel.app 127.0.0.1:${server.casesPort},MAP * ~NOTFOUND`;
-    return [`--user-data-dir=${this.dir}`, `--host-resolver-rules=${rules}`, "--ignore-certificate-errors", "--mute-audio", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required", "--disable-features=WebRtcHideLocalIpsWithMdns", ...(SCALE ? [`--force-device-scale-factor=${SCALE}`] : [])];
+    return [`--user-data-dir=${this.dir}`, `--host-resolver-rules=${rules}`, "--ignore-certificate-errors", "--mute-audio", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required", "--disable-features=WebRtcHideLocalIpsWithMdns", ...(this.scale ? [`--force-device-scale-factor=${this.scale}`] : [])];
   }
   exe() { return EXE ? [EXE, []] : [require(path.join(ROOT, "node_modules", "electron")), [ROOT]]; }
   async start({ saved = false, link = null, size = [1280, 800] } = {}) {
@@ -82,7 +82,7 @@ class App {
       return e.app.isReady() && !!main_(); })()`), 20000);
     if (this.gone) throw new Error(`the app died as it opened, code ${this.code}`);
     if (!ready) throw new Error("the app did not get ready: " + (lastError?.message ?? "not yet"));
-    await this.main(`main_().setSize(${size})`);
+    if (size) await this.sized(size); // null: as the app itself opens
     await this.front();
     return this;
   }
@@ -124,8 +124,9 @@ class App {
   /** Press a thing on a page with the mouse, the way a person does. */
   async click(site, sel) {
     if (site === "bar" && /"(close|wide|calls-to-file)"/.test(sel) && !/wide/.test((await this.bar()).cls)) site = "panel"; // the panel's own top
-    const p = await this.in(site, `(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; e.scrollIntoView({ block: "nearest" }); const r = e.getClientRects()[0]; return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`);
+    const p = await this.in(site, `(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; e.scrollIntoView({ block: "nearest" }); const r = e.getClientRects()[0]; return !r ? "hidden" : { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`);
     if (!p) throw new Error("not found: " + sel);
+    if (p === "hidden") throw new Error("there, but not on the screen: " + sel);
     await this.main(`(() => { const w = ${view_(site)}; w.focus(); for (const type of ["mouseDown", "mouseUp"]) w.sendInputEvent({ type, x: ${p.x}, y: ${p.y}, button: "left", clickCount: 1 }); })()`);
     await sleep(250);
   }
@@ -187,7 +188,14 @@ class App {
   async beside() { const b = await this.bounds(), [W] = b.content; return b.views.length === 2 && b.views[0].width === W && b.views[1].x === W - 413 && b.views[1].width === 400; }
   /** The phone lies beside the window, out of sight. */
   async shut() { const b = await this.bounds(), [W] = b.content; return b.views.length === 2 && b.views[0].width === W && b.views[1].x >= W; }
-  size(w, h) { return this.main(`main_().setContentSize(${w}, ${h})`).then(() => sleep(400)); }
+  size(w, h) { return (WIN ? this.sized([w, h]) : this.main(`main_().setContentSize(${w}, ${h})`)).then(() => sleep(400)); }
+  /** That big, or on Windows as big as the screen gives beside the taskbar, and all of it on the screen: 800 high at 150 percent,
+      the window's lowest part lay under the taskbar, and a real click there was the taskbar's (Dec 31). How big the app opens by
+      itself is a test of its own: "the window opens inside the screen". */
+  sized([w, h]) {
+    return this.main(!WIN ? `main_().setSize(${w}, ${h})` : `(() => { const m = main_(), b = m.getBounds(), r = E.screen.getDisplayMatching(b).workArea, width = Math.min(${w}, r.width), height = Math.min(${h}, r.height), on = (at, from, room, size) => Math.max(from, Math.min(at, from + room - size));
+      m.setBounds({ x: on(b.x, r.x, r.width, width), y: on(b.y, r.y, r.height, height), width, height }); return 1; })()`);
+  }
   bar() { return this.in("bar", `({ cls: document.body.className, phone: document.body.dataset.phone, words: document.body.classList.contains("notice") ? document.getElementById("words").textContent : null })`); }
   /** Every button in the bar can be seen and pressed: none under Windows' own. */
   async barClear(where) {
@@ -984,6 +992,37 @@ const line_ = (a) => a.in("bar", `(() => { const seen = (e) => !!e && e.getClien
 const noteUp = (a) => a.main(`(() => { const v = main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")); return v && v.on_ ? v.getBounds() : null; })()`);
 const speaking = async (name, size) => { state.speaks = true; const a = await launch(name, { saved: true, size }); await until(async () => (await a.cases()).seen, 15000); await settle(a); await until(async () => (await line_(a)).items.length === 5, 8000); return a; };
 const item = (id) => `.item[data-about="${id}"]`;
+
+// A laptop of 1920 by 1080 at 150 percent has 1280 by 688 to give, and the phone bar is the lowest thing in the window.
+tests["the window opens inside the screen"] = async function () {
+  for (const scale of !WIN ? [null] : SCALE ? [SCALE] : ["1", "1.75", "2"]) {
+    const at = scale ? `at ${scale * 100} percent` : "here"; let a;
+    state.speaks = true;
+    try {
+      a = new App("fits"); a.scale = scale; apps.push(a); await a.start({ saved: true, size: null });
+      await until(async () => (await a.cases()).seen, 15000); await settle(a); await until(async () => (await line_(a)).items.length === 5, 8000);
+      const all = (w) => a.main(`(() => { const b = ${w}.getContentBounds(), r = E.screen.getDisplayMatching(b).workArea; return { in: b.x >= r.x && b.y >= r.y && b.x + b.width <= r.x + r.width && b.y + b.height <= r.y + r.height, window: b, room: r }; })()`);
+      const main = await all("main_()"); ok(`${at}: all of the window is on the screen, none of it under the taskbar`, main.in, JSON.stringify(main));
+      await a.shot(`89-opens-${scale || "mac"}`);
+      /** Pressed where it is on the screen, by Windows itself: what lies on top there gets it. */
+      const press = async (site, sel) => {
+        if (!WIN) return a.click(site, sel);
+        const p = await a.main(`(async () => { const c = ${view_(site)}, v = main_().contentView.children.find((v) => v.webContents === c), b = main_().getContentBounds(), o = v ? v.getBounds() : { x: 0, y: 0 }, [x, y] = await c.mainFrame.executeJavaScript(${JSON.stringify(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`)}); return E.screen.dipToScreenPoint({ x: Math.round(b.x + o.x + x), y: Math.round(b.y + o.y + y) }); })()`);
+        winClick(p.x, p.y); await sleep(400);
+      };
+      await a.front(); await press("bar", item("texts"));
+      ok(`${at}: a real click on Texts in the phone bar opens the phone`, await until(() => a.beside(), 3000), JSON.stringify(await a.bounds()));
+      await a.front(); await press("panel", "#close"); await until(() => a.shut(), 3000);
+      await a.in("phone", "ring(true)"); await until(() => a.beside(), 3000); await sleep(300);
+      await a.shot(`89-rings-${scale || "mac"}`);
+      await press("phone", "#answer"); await sleep(300); const l = await line_(a);
+      ok(`${at}: it rings, and a real click answers`, l.status === "On a call" && l.call.length === 6, JSON.stringify(l));
+      await press("bar", "#call-end"); ok(`${at}: and a real click on End in the phone bar ends it`, await until(async () => (await line_(a)).status === "Available", 3000), JSON.stringify(await line_(a)));
+      await a.in("cases", 'window.open("/", "_blank"); 1'); const two = `E.BrowserWindow.getAllWindows().find((w) => w !== main_())`; await until(() => a.main(`!!${two} && ${two}.isVisible()`), 8000); await sleep(500);
+      const second = await all(two); ok(`${at}: a second Cases window too`, second.in, JSON.stringify(second));
+    } finally { state.speaks = false; await a?.stop(); }
+  }
+};
 
 tests["the phone bar"] = async function () {
   let a;
@@ -2731,6 +2770,8 @@ const ours = () => {
 };
 const mousePress = (p) => ours() && (WIN ? winClick(p.x, p.y) : cp.spawnSync("cliclick", [`c:${p.x},${p.y}`]));
 const keyPresses = (text, ms = 25) => { if (!ours()) return Promise.resolve(); const kid = WIN ? cp.spawn("powershell", ["-NoProfile", "-Command", `Add-Type -AssemblyName System.Windows.Forms; foreach ($c in '${text}'.ToCharArray()) { [System.Windows.Forms.SendKeys]::SendWait([string]$c); Start-Sleep -Milliseconds ${ms} }`]) : cp.spawn("cliclick", [`w:${Math.max(ms, 20)}`, `t:${text}`]); const eye = WIN ? null : setInterval(() => ours() || kid.kill(), 150); return new Promise((r) => kid.on("exit", (x) => (clearInterval(eye), r(x)))); };
+/** A real click at `p` must be on the app: under the taskbar or beside the screen it is somebody else's, and says nothing about the app. */
+const FREE = WIN ? `{ const r = E.screen.getDisplayNearestPoint(p).workArea; if (p.x < r.x || p.x >= r.x + r.width || p.y < r.y || p.y >= r.y + r.height) throw new Error("nobody can click there, it is under the taskbar or beside the screen: " + JSON.stringify([p, r, win.getBounds()])); }` : "";
 const SECOND = "E.BrowserWindow.getAllWindows().find((w) => w !== main_())";
 /** Who has the keyboard now, asked the computer itself and the app: the window in front and its program, what in it has the keys, what lies under
     the mouse there, and which of our pages thinks it has them. `ours`: a test app is in front, so a key that doesn't land is our own fault. */
@@ -2804,7 +2845,7 @@ async function typingIn(name, where) {
   a.js = (w, code) => a.main(`${on[w]}.mainFrame.executeJavaScript(${JSON.stringify(code)}, true)`);
   a.words = async () => Object.fromEntries(await Promise.all(["cases", "phone", ...(await a.main(`!!${SECOND}`) ? ["second"] : [])].map(async (w) => [w, await a.js(w, `(document.getElementById("${box[w]}") || {}).value || ""`).catch(() => "?")])));
   /** Where that spot of a page, or of the bar, is on the computer's screen. */
-  a.place = (w, js) => a.main(`(async () => { const c = ${w === "bar" ? "main_().webContents" : on[w]}, win = E.BrowserWindow.getAllWindows().find((x) => x.webContents === c || x.contentView.children.some((v) => v.webContents === c)), v = win.contentView.children.find((v) => v.webContents === c), b = win.getContentBounds(), o = v ? v.getBounds() : { x: 0, y: 0 }, [x, y] = await c.mainFrame.executeJavaScript(${JSON.stringify(js)}), p = { x: Math.round(b.x + o.x + x), y: Math.round(b.y + o.y + y) }; return E.screen.dipToScreenPoint ? E.screen.dipToScreenPoint(p) : p; })()`);
+  a.place = (w, js) => a.main(`(async () => { const c = ${w === "bar" ? "main_().webContents" : on[w]}, win = E.BrowserWindow.getAllWindows().find((x) => x.webContents === c || x.contentView.children.some((v) => v.webContents === c)), v = win.contentView.children.find((v) => v.webContents === c), b = win.getContentBounds(), o = v ? v.getBounds() : { x: 0, y: 0 }, [x, y] = await c.mainFrame.executeJavaScript(${JSON.stringify(js)}), p = { x: Math.round(b.x + o.x + x), y: Math.round(b.y + o.y + y) }; ${FREE} return E.screen.dipToScreenPoint ? E.screen.dipToScreenPoint(p) : p; })()`);
   a.boxAt = (w) => a.place(w, `(() => { const r = document.getElementById("${box[w]}").getBoundingClientRect(); return [r.x + 40, r.y + 15]; })()`);
   a.inFront = (w) => a.main(`(() => { const w = ${w === "second" ? SECOND : "main_()"}; E.app.focus({ steal: true }); w.show(); w.focus(); return w.isFocused(); })()`);
   await until(() => a.inFront(where)); await sleep(300);

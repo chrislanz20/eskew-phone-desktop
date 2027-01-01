@@ -2,9 +2,18 @@ name: Test one window (Windows)
 
 # A TEST ONLY. It can never release: read-only permission, no secrets, no
 # signing, "--publish never", and nothing is uploaded except this run's own
-# pictures and logs. Runs on the feature branch, or by hand.
+# pictures and logs. Runs on the feature branch, or by hand: all of it, or for a
+# quick try one test at one size:
+#   gh workflow run test-one-window.yml --ref <branch> -f jobs=150 -f only="the phone bar"
 on:
   workflow_dispatch:
+    inputs:
+      jobs:
+        description: "Which machines: starts 100 125 150 rules (empty = all of them)"
+        default: ""
+      only:
+        description: "Only these tests, by name, with | between them, at each of those sizes (empty = every test)"
+        default: ""
   push:
     branches: [feat/cases-tab-dec28]
 
@@ -18,26 +27,43 @@ concurrency:
 # Side by side, each on its own machine with its own limit, so one that is cut
 # off can't hide another. The last job says whether every test really ran.
 jobs:
+  pick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      machines: ${{ steps.pick.outputs.machines }}
+      all: ${{ steps.pick.outputs.all }}
+    steps:
+      - id: pick
+        env:
+          JOBS: ${{ inputs.jobs }}
+          ONLY: ${{ inputs.only }}
+        run: |
+          node - >> "$GITHUB_OUTPUT" <<'JS'
+          const only = (process.env.ONLY || "").trim(), want = (process.env.JOBS || "").split(/[\s,]+/).filter(Boolean);
+          const shares = (size, of) => only ? [{ name: size, size }] : Array.from({ length: of }, (_, i) => ({ name: `${size}-${i + 1}`, size, part: `${i + 1}/${of}` }));
+          const all = [{ name: "starts", size: "starts" }, ...["100", "125", "150"].flatMap((s) => shares(s, 3)), ...[1, 2, 3, 4].map((i) => ({ name: `rules-${i}`, size: "rules", part: `${i}of4` }))];
+          const some = all.filter((m) => want.length ? want.includes(m.size) || want.includes(m.name) : !only || /^\d/.test(m.size));
+          if (!some.length) throw new Error("no such machine: " + want);
+          console.log("machines=" + JSON.stringify(some));
+          console.log("all=" + (some.length === all.length && !only));
+          JS
+
   windows:
+    needs: pick
     runs-on: windows-latest
     timeout-minutes: 65
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: "starts", what: "Open the installed app 40 times" }
-          - { name: "100", what: "Drive the installed app", more: "" }
-          - { name: "125", what: "Again at 125 percent", more: "--scale 1.25" }
-          - { name: "150", what: "Again at 150 percent", more: "--scale 1.5" }
-          - { name: "rules-1", what: "Take each hard rule out and check the test notices", part: "1of4" }
-          - { name: "rules-2", what: "Take each hard rule out and check the test notices", part: "2of4" }
-          - { name: "rules-3", what: "Take each hard rule out and check the test notices", part: "3of4" }
-          - { name: "rules-4", what: "Take each hard rule out and check the test notices", part: "4of4" }
+        include: ${{ fromJSON(needs.pick.outputs.machines) }}
     name: ${{ matrix.name }}
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
       NAME: ${{ matrix.name }}
+      SIZE: ${{ matrix.size }}
       PART: ${{ matrix.part }}
+      ONLY: ${{ inputs.only }}
     steps:
       - name: Keep line endings as they are in the repo
         run: git config --global core.autocrlf false
@@ -76,14 +102,16 @@ jobs:
         shell: pwsh
         continue-on-error: true
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
-      - name: ${{ matrix.what }}
+      - name: Drive the installed app (rules = take each hard rule out, and check that the test notices)
         timeout-minutes: 45
         shell: bash
         run: |
-          case "$NAME" in
+          size=(); case "$SIZE" in 125) size=(--scale 1.25) ;; 150) size=(--scale 1.5) ;; esac
+          some=(); [ -z "$PART" ] || some=(--part "$PART"); [ -z "$ONLY" ] || some=(--only "$ONLY")
+          case "$SIZE" in
             starts) node test/one-window/run.js --app "$EXE" --out shots/starts --only "opens every time" --starts 40 ;;
-            rules-*) node test/one-window/prove-rules.js "shots/$NAME" "$PART" ;;
-            *) node test/one-window/run.js --app "$EXE" --out "shots/$NAME" ${{ matrix.more }} ;;
+            rules) node test/one-window/prove-rules.js "shots/$NAME" "$PART" ;;
+            *) node test/one-window/run.js --app "$EXE" --out "shots/$NAME" "${size[@]}" "${some[@]}" ;;
           esac
       - uses: actions/upload-artifact@v4
         if: always()
@@ -94,8 +122,8 @@ jobs:
 
   # Red when a job was cut off, however far it came, or when a test ran in none or in two.
   all-ran:
-    needs: windows
-    if: always()
+    needs: [pick, windows]
+    if: always() && needs.pick.outputs.all == 'true' # a quick try of a few tests proves only those
     runs-on: ubuntu-latest
     timeout-minutes: 10
     name: every test ran, once
@@ -108,4 +136,4 @@ jobs:
           pattern: one-window-*
           path: shots
           merge-multiple: true
-      - run: node test/one-window/all-ran.js shots starts 100 125 150 rules=rules-1+rules-2+rules-3+rules-4
+      - run: node test/one-window/all-ran.js shots starts 100=100-1+100-2+100-3 125=125-1+125-2+125-3 150=150-1+150-2+150-3 rules=rules-1+rules-2+rules-3+rules-4

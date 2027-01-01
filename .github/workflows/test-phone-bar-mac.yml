@@ -2,6 +2,7 @@ name: Test the phone bar (Mac)
 
 # A TEST ONLY: read-only permission, no secrets, no signing, nothing is released.
 on:
+  workflow_dispatch:
   push:
     branches: [feat/phone-bar-2-dec31]
 

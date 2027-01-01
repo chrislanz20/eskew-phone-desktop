@@ -11,6 +11,7 @@ const path = require("path");
 const [where, ...lists] = process.argv.slice(2);
 if (!lists.length) throw new Error("say which lists");
 const only = { starts: ["opens every time"] }; // this one is a single test, forty times
+const shared = ["layout"]; // opens the app that the tests after it use, so every share of a list runs it (run.js --part)
 let bad = 0;
 for (const list of lists) {
   const [name, dirs] = list.split("=");
@@ -19,7 +20,7 @@ for (const list of lists) {
   });
   const all = only[name] || parts.find((p) => p.all.length)?.all || [];
   const ran = parts.flatMap((p) => p.ran);
-  const missing = all.filter((t) => !ran.includes(t)), twice = [...new Set(ran.filter((t, i) => ran.indexOf(t) !== i))], strange = ran.filter((t) => !all.includes(t));
+  const missing = all.filter((t) => !ran.includes(t)), twice = [...new Set(ran.filter((t, i) => ran.indexOf(t) !== i && !shared.includes(t)))], strange = ran.filter((t) => !all.includes(t));
   const other = parts.filter((p) => !p.none && !only[name] && JSON.stringify(p.all) !== JSON.stringify(all)).map((p) => p.d);
   const cut = parts.filter((p) => !p.finished).map((p) => p.d + (p.none ? " (nothing there)" : "")), red = parts.flatMap((p) => p.red);
   const done = all.length > 0 && !missing.length && !cut.length;
