@@ -27,7 +27,7 @@
   </head>
   <body>
     <div id="card" role="status">
-      <div id="first"><span>New text</span><span>Just now</span></div>
+      <div id="first"><span id="kind">New text</span><span>Just now</span></div>
       <div id="name"></div>
       <div id="words"></div>
       <div id="go"><button data-id="text-reply" id="reply">Reply</button><button data-id="text-later" id="later">Later</button></div>
@@ -42,10 +42,13 @@
       });
       window.shell.onState((s) => {
         if (!s) return;
+        const other = n !== s.n;
         n = s.n;
+        $("kind").textContent = s.more ? `New text, and ${s.more} more` : "New text";
         $("name").textContent = s.name;
         $("words").textContent = s.words;
         $("reply").setAttribute("aria-label", `Reply to ${s.name}`);
+        if (other) window.shell.press("text-drawn", n); // only now does the page do without its own notice
       });
     </script>
   </body>

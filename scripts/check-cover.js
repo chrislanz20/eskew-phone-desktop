@@ -118,6 +118,7 @@ class Contents extends EventEmitter {
   /** What typing-preload.ts answers: nothing about pictures still coming. */
   send(channel, ...a) {
     if (this.gone || this.crashed) return;
+    if (channel === "shell:state" && this.card && a[0] && a[0].n !== this.shown) return void setTimeout(() => !this.gone && !this.crashed && day.shell.press("text-drawn", (this.shown = a[0].n)), day.r() * 40); // note.html
     if (channel === "shell:state") return this === day.win.webContents ? day.sees(a[0]) : undefined; // the top of the panel and the card of a text get their own
     if (channel === "bar:ask") return day.askedOfThePhone(a[0]);
     if (channel === "cases:calls-to-file") return this.whenAwake(() => (day.shell.mayFile ? day.shell.mayFile() : !day.shell.may || day.shell.may("calls-to-file")) && this.clicked()); // cases-preload.ts
@@ -138,7 +139,7 @@ class Contents extends EventEmitter {
     if (!/marks/.test(code)) return Promise.resolve();
     return new Promise((r) => { const go = () => (this.pictures ? (this.whenLoaded ??= []).push(go) : this.whenAwake(() => r([...this.words.map((w) => w.id), ...(this.guard && this.words.length && /if \(true\)/.test(code) ? ["asks"] : [])]))); go(); });
   }
-  loadFile(file, o = {}) { this.loads++; this.drawn = /panel\.html|note\.html/.test(file); this.shows = o.search; if (this.cover) { this.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, url: "file://" + file }); setTimeout(() => this.takesKeys(), 1); return Promise.resolve(); } if (o.search === "stopped") day.saysStopped(); return this.goes("file://" + file, true); }
+  loadFile(file, o = {}) { this.loads++; this.drawn = /panel\.html|note\.html/.test(file); this.card = /note\.html/.test(file); this.shown = null; this.shows = o.search; if (this.cover) { this.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, url: "file://" + file }); setTimeout(() => this.takesKeys(), 1); return Promise.resolve(); } if (o.search === "stopped") day.saysStopped(); return this.goes("file://" + file, true); }
   loadURL(url) { return this.goes(url, true); }
   reload() { const at = this.getURL(); return this.goes(this === day.phone && at.startsWith("file:") ? PHONE + "/calls" : at, true); } reloadIgnoringCache() { return this.reload(); }
   /** One trip, as the browser engine makes it. */

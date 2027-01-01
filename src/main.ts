@@ -471,7 +471,7 @@ let phoneLeaving = false;
 /** A phone link, with or without a number: Phone is opened now, once, and stays open while Cases
     comes up beside it or fails to. Nothing opens it later, so if they close it, it stays closed. */
 function offerInPanel(req: DialRequest | null): void {
-  one?.command("open-phone");
+  one?.command("open-phone", !!req);
   if (!req) return;
   void waitingCall.press(req);
   if (callTimer) return;

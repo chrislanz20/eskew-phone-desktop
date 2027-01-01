@@ -205,8 +205,8 @@ const from = S.indexOf("  private readonly does:"), to = S.indexOf("\n  };", fro
 const OWN = { // calls between the deeds themselves, and what is not a press
   reloadCases: 1, reloadPhone: 1, step: 1, // Reload, Back and Forward on whichever has the keyboard
   goBackFrom: 1, // a cover that crashed
-  askPhone: 1, // whether the panel is on the screen
-  dropNote: 2, // the card of a text: its time is up, or the bar under it goes
+  askPhone: 2, // whether the panel is on the screen, and before that which screen they asked for (showPhone)
+  dropNote: 3, // the card of a text: its time is up, the bar under it goes, or it was never drawn
 };
 for (const deed of new Set([...deeds.matchAll(/this\.(?!deps|setPanel|isWide|panelNow|notice|tell)(\w+)\(/g)].map((m) => m[1]))) {
   const calls = rest.split("\n").filter((l) => l.includes(`this.${deed}(`) && !/this\.may\("/.test(l));
@@ -267,8 +267,8 @@ const NOBODY_ASKED = [
   /^if \(this\.panel === "wide"\) this\.setPanel\(this\.before\);$/, // smaller: Calls to file
   /^if \(wide\) this\.setPanel\(this\.before\);/, /^if \(wide && this\.panel === this\.before\) this\.setPanel\("wide"\);$/, // smaller: a case is wanted; and back as it was, they said no
   /^wide: /, /^this\.setPanel\(this\.before\);$/, // bigger and smaller, pressed on the open panel (wide, narrow)
-  /^this\.setPanel\("open"\);$/, // showForNow
-  /^this\.setPanel\(how, \{ focus: true \}\);$/, // showPhone itself
+  /^this\.setPanel\("open", \{ why: "by itself" \}\);$/, // showForNow
+  /^this\.setPanel\(how, \{ focus: true, why: forCall && !theirs \? "for a call" : undefined \}\);$/, // showPhone itself
 ];
 eq(NOBODY_ASKED.map((x) => opens.filter((l) => x.test(l)).length).join(), "1,1,1,1,1,1,1", "who opens the panel");
 eq((S.match(/if \(this\.panel === "closed"\) this\.showForNow\(\);/g) || []).length + "," + (S.match(/showForNow\(/g) || []).length, "2,4", "by itself only for a ring, a signed-out phone, and a question on the phone page, and only when it was closed");
@@ -276,7 +276,9 @@ eq(/if \(this\.bar\?\.asks && !was\?\.asks && this\.panel === "closed"\) this\.s
 eq(opens.some((l) => !NOBODY_ASKED.some((x) => x.test(l))), false, "a person's way to the phone goes past showPhone");
 eq((M.match(/\.setPanel\(/g) || []).length, 0, "main.ts opens the panel by itself");
 eq((M.match(/(?<![\w.])showWindow\(\)/g) || []).length, 3, "main.ts: showWindow itself, bringToFront, and the Dock icon with the window there");
-eq(/private showPhone\(how: Panel = [^)]*\)[^)]*\): void \{\s+this\.deps\.bringToFront\(\);\s+this\.setPanel/.test(S), true, "showPhone brings the window, then opens the panel");
+eq(/private showPhone\(how: Panel = [^)]*\)[^)]*\): void \{\s+this\.deps\.bringToFront\(\);\s+if \(first\) this\.askPhone\(first\);[^\n]*\s+const theirs = [^\n]*\s+this\.setPanel/.test(S), true, "showPhone brings the window, says where to, and only then opens the panel");
+// WHAT LAY ON THE PAGE IS NOT READ ON THE WAY: nothing sends the page somewhere after the panel has opened for it.
+eq(/this\.showPhone\([^)]*\);(?:(?!\n    ["\w-]+: )[\s\S])*?this\.askPhone\(/.test(deeds.replace(/else this\.askPhone\(ask\);/, "")), false, "a page is sent on after it was shown");
 eq(/if \(first && one\) offerInPanel\(first\.req\);/.test(M), true, "a phone link that started the app opens Phone, with or without a number");
 eq(M.split("offerInPanel(").length - 1, 2, "a Call goes through the gate: only the one that opened the app doesn't");
 

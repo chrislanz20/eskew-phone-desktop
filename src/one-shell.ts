@@ -61,6 +61,8 @@ const PAPER = "#f6f6f6"; // the case site's own page colour
 const LOAD_TIMEOUT_MS = 25000;
 /** How long the card of a new text stays. The count on the bar stays. */
 export const NOTE_MS = 8000;
+/** A card that isn't drawn by then is no card. */
+const DRAWN_MS = 3000;
 
 const BAR_BUTTONS = new Set(["phone", "item", "call-button", "text-reply", "text-later", "close", "wide", "narrow", "calls-to-file", "bar-back", "bar-forward", "bar-reload", "chrome", "yes", "no"]);
 
@@ -168,11 +170,13 @@ export class OneShell {
   private readonly frame: WebContentsView;
   /** The card of a new text. Made when the first one comes. */
   private noteView: WebContentsView | null = null;
-  private note: (NewText & { n: number }) | null = null;
+  private note: (NewText & { n: number; more: number }) | null = null;
+  /** New texts whose card isn't drawn yet: the page waits to hear whether it is. */
+  private undrawn: { n: number; tell: (drawn: boolean) => void }[] = [];
   private noteTimer: NodeJS.Timeout | null = null;
   /** The phone page's last word for the phone bar. null = none: that page is loading, gone, signed out, or an older one. */
   private bar: Bar | null = null;
-  private toldPanel: Panel | null = null;
+  private toldPanel: string | null = null;
   /** Is the phone site's own page there? null = none has come yet. false = the last one failed, crashed, or
       is the app's own "can't connect" page. */
   private phoneUp: boolean | null = null;
@@ -212,6 +216,8 @@ export class OneShell {
   /** Nobody asked for the open panel: a call rang, or the cases came while somebody used the phone. It closes
       again by itself (closeWhenLeftAlone). Any press that is about the panel makes it theirs. */
   private openForNow = false;
+  /** A Call link opened it: for that call, not for the screen that lies there. */
+  private openForCall = false;
   private phonePressedAt = 0;
   private aloneTimer: NodeJS.Timeout | null = null;
   private lastOpened = { url: "", at: 0 };
@@ -451,17 +457,20 @@ export class OneShell {
     return this.casesShown ? this.panel : "wide";
   }
 
-  setPanel(next: Panel, opts: { focus?: boolean } = {}): void {
+  /** `why`: nobody asked for the page that lies there. Said with it, never a moment later: the page marks what is seen as read. */
+  setPanel(next: Panel, opts: { focus?: boolean; why?: "by itself" | "for a call" } = {}): void {
     const was = this.panel;
     if (next === "wide" && was !== "wide") this.before = this.openForNow ? "closed" : was;
     this.panel = next;
-    this.openForNow = false;
+    this.openForNow = opts.why === "by itself";
+    this.openForCall = opts.why === "for a call";
     if (next !== "closed" && opts.focus) {
       this.lastFocused = "phone";
       this.phone.webContents.focus();
     }
     this.keysOnScreen();
     if (was !== next) this.place();
+    else this.tellPanel();
   }
 
   isWide(): boolean {
@@ -890,22 +899,21 @@ export class OneShell {
       if (!this.bar || !isTab(to)) return;
       const there = this.bar.at === to;
       if (there && this.panel === "open" && this.win.isVisible() && this.deps.phoneCall() !== "ringing") return this.does.close!(null);
-      this.showPhone();
+      this.showPhone(undefined, there ? undefined : { do: "go", to });
       keepPhonePanel(true);
-      if (!there) this.askPhone({ do: "go", to });
     },
     "call-button": ([what, call]: [unknown, unknown]) => {
       if (!isCallButton(what) || !this.bar?.call || this.bar.call.id !== call) return; // pressed for a call that is over
-      if (what === "transfer" || what === "notes" || what === "call") this.showPhone();
-      this.askPhone({ do: what, call: this.bar.call.id });
+      const ask: Ask = { do: what, call: this.bar.call.id };
+      if (what === "transfer" || what === "notes" || what === "call") this.showPhone(undefined, ask);
+      else this.askPhone(ask);
     },
     "text-reply": (n) => {
       const text = this.note;
       if (!text || text.n !== n) return;
       this.dropNote();
-      this.showPhone();
+      this.showPhone(undefined, { do: "thread", number: text.number });
       keepPhonePanel(true);
-      this.askPhone({ do: "thread", number: text.number });
     },
     "text-later": (n) => void (this.note?.n === n && this.dropNote()),
     "bar-keys": () => {
@@ -917,7 +925,7 @@ export class OneShell {
     "phone-item": () => this.phoneItem(),
     "case-phone-item": () => this.showPhone("wide"), // "Phone" in the case site's own menu is the full phone page
     "case-tell": ([text, yes, forMs]: [string, string?, number?]) => this.tell(text, yes, undefined, forMs),
-    "open-phone": () => this.showPhone(),
+    "open-phone": (forCall) => this.showPhone(undefined, undefined, forCall === true),
   };
 
   /** The person said yes to leaving the phone page: its own warning needn't ask again. */
@@ -979,8 +987,7 @@ export class OneShell {
 
   /** Nobody asked for it: a ring, or the phone was signed out. So it is never remembered, and closes again by itself. */
   private showForNow(): void {
-    this.setPanel("open");
-    this.openForNow = true;
+    this.setPanel("open", { why: "by itself" });
     this.closeWhenLeftAlone();
   }
 
@@ -1068,32 +1075,43 @@ export class OneShell {
 
   /** Is the phone page on the screen? It marks nothing as read behind a closed panel. `again`: it has just loaded. */
   tellPanel(again = false): void {
-    const now = this.lifted ? "open" : this.panelNow();
+    const panel = this.lifted ? "open" : this.panelNow(), unasked = panel === "open" && (this.openForNow || this.openForCall), now = `${panel} ${unasked}`;
     if (!again && this.toldPanel === now) return;
     this.toldPanel = now;
-    this.askPhone({ do: "panel", panel: now });
+    this.askPhone({ do: "panel", panel, unasked });
   }
 
-  /** A new text: a small card above the phone bar. true = the person has it in front of them, so the page needs no
-      other notice for it. */
-  newText(said: unknown): boolean {
+  /** A new text: a small card above the phone bar. true = the card is drawn and the person has it in front of them, so
+      the page needs no other notice for it. One card: with more than one it shows the newest, and how many more. */
+  async newText(said: unknown): Promise<boolean> {
     const text = readText(said);
     if (!text || !this.hasLine() || this.lifted || this.locked || !this.win.isVisible() || this.win.isMinimized()) return false;
-    this.note = { ...text, n: ++this.notices };
-    if (!this.noteView) {
-      this.noteView = this.drawn("note.html");
-      this.win.contentView.addChildView(this.noteView);
-    }
+    const n = ++this.notices;
+    this.note = { ...text, n, more: this.note ? this.note.more + 1 : 0 };
+    this.noteView ??= this.drawn("note.html");
+    this.win.contentView.addChildView(this.noteView); // on top, also of a phone page that was out of the window meanwhile
     if (this.noteTimer) clearTimeout(this.noteTimer);
     this.noteTimer = setTimeout(() => this.dropNote(), NOTE_MS);
     this.place();
     this.noteView.setVisible(true);
-    return this.win.isFocused();
+    const drawn = await new Promise<boolean>((tell) => {
+      this.undrawn.push({ n, tell });
+      setTimeout(() => tell(false), DRAWN_MS);
+    });
+    if (!drawn && this.note?.n === n) this.dropNote(); // an empty card is no use to anybody
+    return drawn && !this.win.isDestroyed() && this.win.isFocused();
+  }
+
+  /** The card says which text it shows now. Those before it are the "and 1 more". */
+  private noteDrawn(n: unknown): void {
+    if (typeof n !== "number" || this.note?.n !== n) return;
+    for (const w of this.undrawn.splice(0)) w.tell(w.n <= n);
   }
 
   private dropNote(): void {
     if (!this.note) return;
     this.note = null;
+    for (const w of this.undrawn.splice(0)) w.tell(false);
     if (this.noteTimer) clearTimeout(this.noteTimer);
     this.noteTimer = null;
     const v = this.noteView!, hadKeys = v.webContents.isFocused();
@@ -1499,9 +1517,11 @@ export class OneShell {
       restored, shown and brought to the front, as in today's app, with the panel open.
       Nothing else opens the panel for a person. What nobody asked for (a ring, a load, a
       sign-in that ended) never comes here. The keyboard goes to the phone too: they pressed for it. */
-  private showPhone(how: Panel = this.isWide() ? "wide" : "open"): void {
+  private showPhone(how: Panel = this.isWide() ? "wide" : "open", first?: Ask, forCall = false): void {
     this.deps.bringToFront();
-    this.setPanel(how, { focus: true });
+    if (first) this.askPhone(first); // where to, BEFORE it hears that it is seen: what lies there now is not read
+    const theirs = this.panel !== "closed" && !this.openForNow && !this.openForCall; // they had it open themselves
+    this.setPanel(how, { focus: true, why: forCall && !theirs ? "for a call" : undefined });
   }
 
   private reloadCases(): void {
@@ -1630,6 +1650,7 @@ export class OneShell {
 
   /** `n`: for the buttons of a notice, which one they were drawn for. */
   press(id: string, n?: unknown): void {
+    if (id === "text-drawn") return this.noteDrawn(n); // nobody's press: the card of a text is on the screen
     if (id === "blank") return this.focusLast(); // a click beside the buttons, or Escape: the keyboard goes back
     const [name, about] = id.startsWith("call-") && id !== "calls-to-file" ? ["call-button", [id.slice(5), n]] : [({ back: "bar-back", forward: "bar-forward", reload: "bar-reload" } as Record<string, string>)[id] ?? id, n];
     if (!BAR_BUTTONS.has(name)) return;
@@ -1797,6 +1818,8 @@ export class OneShell {
     this.lifted?.destroy();
     this.dropCases();
     this.bare(this.phonePage);
+    this.note = null;
+    for (const w of this.undrawn.splice(0)) w.tell(false);
     for (const v of [this.phone, this.frame, this.noteView]) if (v && !v.webContents.isDestroyed()) v.webContents.close();
   }
 

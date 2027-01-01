@@ -26,7 +26,8 @@ export interface Bar {
 export interface NewText { name: string; words: string; number: string }
 
 export type Ask =
-  | { do: "panel"; panel: "closed" | "open" | "wide" }
+  /** `unasked`: it came up by itself or for a call, so what lies on the page then is not read. */
+  | { do: "panel"; panel: "closed" | "open" | "wide"; unasked: boolean }
   | { do: "go"; to: Tab }
   | { do: "thread"; number: string }
   | { do: CallButton; call: string };
