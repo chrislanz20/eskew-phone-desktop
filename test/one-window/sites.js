@@ -6,7 +6,7 @@ const https = require("https");
 // The phone page that talks to the phone bar, as the real one does (its lib/phone-bar.ts). Only when a test asks for it:
 // the page without it is the older phone site, which must work as well.
 const SPEAKS = String.raw`
-const b = window.eskewPhoneBar; window.asks = []; window.panelNow = null;
+const b = window.eskewPhoneBar; window.asks = []; window.heardAll = []; window.panelNow = null;
 window.says = { status: { text: "Available", more: "Calls ring here.", tone: "ok" }, counts: { calls: 1, texts: 3, voicemail: 0, chat: 2 }, at: "calls", title: "Calls", call: null, asks: false };
 const names = { calls: "Calls", texts: "Texts", voicemail: "Voicemail", chat: "Chat", more: "More" };
 window.tell = (x) => { Object.assign(says, x); b.say(says); };
@@ -14,6 +14,7 @@ window.textComes = (name, words, number) => { says.counts.texts++; tell({}); ret
 let ticks;
 window.onCall = (on) => { clearInterval(ticks); tell({ call: on ? { id: "CA-one", name: "Pat Sample", seconds: 72, muted: false, held: false, canTransfer: true, canNotes: true } : null }); if (on) ticks = setInterval(() => { says.call.seconds++; tell({}); }, 1000); };
 b.onAsk((a) => {
+  heardAll.push(a.do === "panel" ? a.panel + (a.unasked ? " by itself" : "") : a.do + (a.to ? " " + a.to : "")); // in the order the real page hears it
   if (a.do === "panel") { panelNow = a.panel; return; }
   asks.push(a);
   if (a.do === "go") tell({ at: a.to, title: names[a.to] });

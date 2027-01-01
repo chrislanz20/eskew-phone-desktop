@@ -402,8 +402,12 @@ const tests = {
     ok("Show it opens the folder", (await a.main("out")).some((u) => u.startsWith("show:")));
     await a.click("cases", "#second");
     ok("a new-window link opens a second case window", await until(() => a.main("E.BrowserWindow.getAllWindows().length === 2"), 4000));
+    await a.main(`(() => { globalThis.saw = []; for (const w of E.BrowserWindow.getAllWindows()) { saw.push("has " + w.id + " " + w.getTitle() + (w === main_() ? " main" : "")); for (const e of ["close", "closed"]) w.on(e, () => saw.push(e + " " + Date.now() % 100000)); } return 1; })()`);
     await a.main(`E.BrowserWindow.getAllWindows().forEach((w) => { if (w !== main_()) w.close(); })`);
     ok("which closes by itself", await until(() => a.main("E.BrowserWindow.getAllWindows().length === 1"), 4000), JSON.stringify((await a.bar()).words || ""));
+    const left = () => a.main(`JSON.stringify([Date.now() % 100000, saw, E.BrowserWindow.getAllWindows().map((w) => [w.id, w.getTitle(), w.isVisible(), w.isFocused(), w.webContents.getURL(), w.webContents.isLoading(), w.contentView.children.length])])`);
+    info(await left()); await sleep(3000); info(await left());
+    await a.main(`E.BrowserWindow.getAllWindows().forEach((w) => { if (w !== main_()) w.close(); })`); await sleep(3000); info("again: " + await left());
     await a.click("bar", '[data-id="chrome"]');
     ok("Open in Chrome opens this very page", (await a.main("out")).some((u) => u === "spawn:https://eskew-os.vercel.app/" || u === "https://eskew-os.vercel.app/"), (await a.main("out")).slice(-1)[0]);
     const pdf = await a.main(`page("https://eskew-os.vercel.app").printToPDF({}).then((b) => b.length)`);
@@ -995,6 +999,8 @@ tests["the phone bar"] = async function () {
     ok("Texts: the panel opens on the texts page, and the case doesn't move", (await a.beside()) && JSON.stringify(b.views[0]) === caseAt && (await asked()) === "gotexts" && l.items[1] === "Texts, 3 new texts *" && (await a.in("panel", "document.getElementById('title').textContent")) === "Texts", JSON.stringify([b, l]));
     ok("it lies just above the bar", b.views[1].y + b.views[1].height <= b.content[1] - 38 && b.views[1].y + b.views[1].height > b.content[1] - 60, JSON.stringify(b));
     ok("and now the page knows that it is seen", (await a.in("phone", "panelNow")) === "open");
+    const inOrder = () => a.in("phone", "heardAll.splice(0).join(', ')");
+    let heard = await inOrder(); ok("it is sent to the texts page BEFORE it hears that it is seen: what lay there before is not read", heard === "closed, go texts, open", heard);
     await a.shot("81-texts-1280");
     await a.click("bar", item("texts"));
     ok("Texts again: it closes", await until(() => a.shut(), 3000) && (await asked()) === "");
@@ -1026,9 +1032,20 @@ tests["the phone bar"] = async function () {
     ok("Later: it goes at once, nothing opens, and the count stays", !(await noteUp(a)) && (await a.shut()) && (await asked()) === "" && (await count()) === "1,5,2");
     await a.in("phone", `textComes("Robin Example", "One more", "+13175550123")`); await until(() => noteUp(a), 2000); await sleep(200); await a.click("note", "#reply");
     ok("Reply: the panel opens on that conversation", await until(() => a.beside(), 3000) && (await asked()) === "thread+13175550123" && !(await noteUp(a)));
+    heard = (await inOrder()).split(", ").slice(-2).join(", "); ok("and it is sent there before it hears that it is seen", heard === "thread, open", heard);
     await a.in("phone", `textComes("Pat Sample", "With the panel open")`); const beside = await until(() => noteUp(a), 2000); b = await a.bounds(); await sleep(200);
     ok("with the panel open the card is beside it", beside && beside.x + beside.width - 10 <= b.views[1].x, JSON.stringify([beside, b]));
     await a.shot("84-new-text-beside-the-panel-1280");
+    await a.click("note", "#later"); await a.front();
+    const both = await a.in("phone", `Promise.all([textComes("Pat Sample", "The first of two"), textComes("Robin Example", "The second of two", "+13175550123")]).then(JSON.stringify)`), two = await a.in("note", "document.getElementById('card').innerText.split('\\n').filter(Boolean).join('|')");
+    ok("two at the same moment: the newest, and that there is one more", both === "[true,true]" && two === "New text, and 1 more|Just now|Robin Example|The second of two|Reply|Later", `${both} ${two}`); await a.shot("84-two-new-texts-1280");
+    await a.click("note", "#reply"); await sleep(200); ok("Reply opens the newest", (await asked()) === "thread+13175550123");
+    await a.in("phone", `textComes("Pat Sample", "Later on")`); await until(() => noteUp(a), 2000); await sleep(200);
+    ok("the next one starts again at one", (await a.in("note", "document.getElementById('kind').textContent").catch(() => "")) === "New text"); await a.click("note", "#later");
+    await a.main(`(() => { const v = main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")); v.webContents.send = () => {}; return 1; })()`); await a.front();
+    const cannot = await a.in("phone", `textComes("Pat Sample", "No card can be drawn")`);
+    ok("a card that isn't drawn: the page is told so and makes its own notice, and no empty card stays", cannot === false && !(await noteUp(a)), String(cannot));
+    await a.main(`(() => { const v = main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")); delete v.webContents.send; return 1; })()`);
     await a.click("panel", "#wide"); await sleep(300);
     ok("on the full page there is no card, and the page makes its own notice", !(await noteUp(a)) && (await a.in("phone", `textComes("Pat Sample", "On the full page")`)) === false && !(await noteUp(a)));
     await a.click("bar", '[data-id="narrow"]'); await sleep(300); await asked();
@@ -1059,6 +1076,8 @@ tests["the phone bar"] = async function () {
     await a.in("phone", "tell({}); 1"); await until(async () => (await line_(a)).items.length === 5, 3000);
     await a.in("phone", "tell({ status: { text: 'Do not disturb', more: 'Office calls skip you, 20 min left.', tone: 'away' } }); 1"); await sleep(200); l = await line_(a);
     ok("Do not disturb: the bar says what is so", l.status === "Do not disturb", JSON.stringify(l));
+    await a.click("panel", "#close"); await until(() => a.shut(), 3000); await a.in("phone", "heardAll.splice(0); 1"); await a.click("cases", "#call"); await until(() => a.beside(), 3000); await sleep(300);
+    ok("a Call link in a case opens the phone for that call, not for what lies there", (await a.in("phone", "heardAll.join(', ')")) === "open by itself", await a.in("phone", "heardAll.join(', ')"));
     await a.quit();
   } finally { state.speaks = false; await a?.stop(); }
 };
@@ -1069,7 +1088,8 @@ tests["a call in the phone bar"] = async function () {
     a = await speaking("bar-call", [1280, 800]);
     const born = [await a.in("phone", "born"), await a.in("cases", "born")], asked = () => a.in("phone", "asks.splice(0).map((x) => x.do + (x.call || x.to || '')).join()");
     await a.in("phone", "ring(true)");
-    ok("a ring: the phone page comes up by itself", await until(() => a.beside(), 3000) && (await line_(a)).status === "Ringing"); await sleep(300); await a.shot("85-ringing-1280");
+    ok("a ring: the phone page comes up by itself", await until(() => a.beside(), 3000) && (await line_(a)).status === "Ringing");
+    const inOrder = () => a.in("phone", "heardAll.splice(0).join(', ')"); let heard = await inOrder(); ok("and it knows that nobody asked for it, so nothing on it is read", heard === "closed, open by itself", heard); await sleep(300); await a.shot("85-ringing-1280");
     await a.click("bar", item("calls")); ok("Calls pressed while it rings: Answer stays in sight", await a.beside());
     await a.click("panel", "#close"); await until(() => a.shut(), 3000); await a.in("phone", "document.getElementById('end').click(); 1"); await asked();
     await a.in("phone", "ring(true)"); await until(() => a.beside(), 3000); await a.click("phone", "#answer"); await sleep(300);
@@ -1082,7 +1102,7 @@ tests["a call in the phone bar"] = async function () {
     await sleep(1500); await a.in("phone", "heard()");
     await a.click("bar", "#call-mute"); await sleep(250); l = await line_(a); ok("Mute presses the page's own, and shows what the page says", (await asked()) === "muteCA-one" && l.call[1] === "Unmute", JSON.stringify(l)); await a.click("bar", "#call-mute");
     await a.click("bar", "#call-hold"); await sleep(250); l = await line_(a); ok("Hold: the bar says so, and Mute waits", (await asked()) === "muteCA-one,holdCA-one" && l.status === "On hold" && l.call[2] === "Resume" && l.call[1] === "Mute -", JSON.stringify(l)); await a.shot("87-on-hold-1280"); await a.click("bar", "#call-hold"); await asked();
-    await a.click("bar", "#call-notes"); ok("Notes: the panel comes up with them", await until(() => a.beside(), 3000) && (await asked()) === "notesCA-one"); await a.click("bar", item("texts")); await sleep(200);
+    await a.click("bar", "#call-notes"); ok("Notes: the panel comes up with them", await until(() => a.beside(), 3000) && (await asked()) === "notesCA-one"); heard = (await inOrder()).split(", ").slice(-2).join(", "); ok("and they come before it hears that it is seen", heard === "notes, open", heard); await a.click("bar", item("texts")); await sleep(200);
     ok("Texts in a call: the page goes there", (await a.beside()) && (await asked()) === "gotexts"); await a.click("panel", "#close");
     await a.click("bar", "#call-transfer"); ok("Transfer: the page's own", await until(() => a.beside(), 3000) && (await asked()) === "transferCA-one"); await a.click("panel", "#close"); await until(() => a.shut(), 3000);
     await a.in("bar", "shell.press('call-end', 'CA-other'); shell.press('call-mute'); shell.press('call-answer', 'CA-one'); 1"); await sleep(200);
