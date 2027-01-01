@@ -876,7 +876,7 @@ const tests = {
   },
 
   async "the phone starts closed, and the way they left it"() {
-    let a = await launch("left", { saved: true, size: [1500, 800] });
+    await alone_(); let a = await launch("left", { saved: true, size: [1500, 800] });
     await until(async () => (await a.cases()).seen, 15000); await settle(a);
     ok("somebody new, a wide window: the cases have it all, the phone is closed", (await a.shut()) && (await a.beside()) === false, JSON.stringify(await a.bounds()));
     await a.shot("30-closed");
@@ -898,7 +898,7 @@ const tests = {
   },
 
   async "a panel that a call opened closes again"() {
-    const a = await launch("rang", { saved: true, size: [1500, 800] });
+    await alone_(); const a = await launch("rang", { saved: true, size: [1500, 800] });
     await until(async () => (await a.cases()).seen, 15000); await settle(a);
     const born = await a.in("phone", "born"), caseBorn = await a.in("cases", "born"), end = () => a.in("phone", "document.getElementById('end').click(); 1");
     const stays = async (ms) => { const t = Date.now(); while (Date.now() - t < ms) { if (!(await a.beside())) return false; await sleep(250); } return true; };
@@ -990,14 +990,16 @@ const line_ = (a) => a.in("bar", `(() => { const seen = (e) => !!e && e.getClien
     items: [...L.querySelectorAll(".item")].filter(seen).map((b) => b.getAttribute("aria-label") + (b.getAttribute("aria-pressed") === "true" ? " *" : "")), counts: [...L.querySelectorAll(".count")].filter(seen).map((c) => c.textContent).join(),
     call: [...document.querySelectorAll("#call button")].filter(seen).map((b) => b.id === "who" ? b.textContent : b.textContent + (b.disabled ? " -" : "")), over: [...L.querySelectorAll("button")].filter(seen).filter((b) => { const r = b.getBoundingClientRect(); return r.left < 0 || r.right > innerWidth; }).length }; })()`);
 const noteUp = (a) => a.main(`(() => { const v = main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")); return v && v.on_ ? v.getBounds() : null; })()`);
-const speaking = async (name, size) => { state.speaks = true; const a = await launch(name, { saved: true, size }); await until(async () => (await a.cases()).seen, 15000); await settle(a); await until(async () => (await line_(a)).items.length === 5, 8000); return a; };
+/** Apps that earlier tests left open go out of sight: a picture of the Windows screen shows whichever lies on top (Jan 1: another one than the test's). */
+const alone_ = async () => { for (const o of apps) if (!o.gone) await o.main("main_().hide(); 1").catch(() => {}); };
+const speaking = async (name, size) => { await alone_(); state.speaks = true; const a = await launch(name, { saved: true, size }); await until(async () => (await a.cases()).seen, 15000); await settle(a); await until(async () => (await line_(a)).items.length === 5, 8000); return a; };
 const item = (id) => `.item[data-about="${id}"]`;
 
 // A laptop of 1920 by 1080 at 150 percent has 1280 by 688 to give, and the phone bar is the lowest thing in the window.
 tests["the window opens inside the screen"] = async function () {
   for (const scale of !WIN ? [null] : SCALE ? [SCALE] : ["1", "1.75", "2"]) {
     const at = scale ? `at ${scale * 100} percent` : "here"; let a;
-    state.speaks = true;
+    await alone_(); state.speaks = true;
     try {
       a = new App("fits"); a.scale = scale; apps.push(a); await a.start({ saved: true, size: null });
       await until(async () => (await a.cases()).seen, 15000); await settle(a); await until(async () => (await line_(a)).items.length === 5, 8000);
@@ -2839,7 +2841,7 @@ async function typingIn(name, where) {
   if (where === "phone") { await a.click("bar", '[data-id="phone"]'); await sleep(500); }
   a.second = async () => {
     await a.in("cases", 'window.open("/", "_blank"); 1'); await until(() => a.main("E.BrowserWindow.getAllWindows().length === 2")); await until(() => a.main(`${SECOND}.webContents.mainFrame.executeJavaScript("document.readyState === 'complete'")`).catch(() => false)); await sleep(800);
-    await a.main(`(() => { const s = E.screen.getPrimaryDisplay().workArea, half = Math.floor(s.width / 2); ${SECOND}.setBounds({ x: s.x, y: s.y, width: half, height: Math.min(700, s.height) }); main_().setBounds({ x: s.x + half, y: s.y, width: s.width - half, height: Math.min(760, s.height) }); return 1; })()`); await sleep(600);
+    await a.main(`(() => { const s = E.screen.getPrimaryDisplay().workArea, half = Math.floor(s.width / 2); ${SECOND}.setBounds({ x: s.x, y: s.y, width: half, height: Math.min(700, s.height) }); const wide = Math.max(main_().getMinimumSize()[0], s.width - half); main_().setBounds({ x: s.x + s.width - wide, y: s.y, width: wide, height: Math.min(760, s.height) }); return 1; })()`); await sleep(600); // never beside the screen: on a small one they overlap
   };
   if (where === "second") await a.second();
   a.js = (w, code) => a.main(`${on[w]}.mainFrame.executeJavaScript(${JSON.stringify(code)}, true)`);
