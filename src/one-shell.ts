@@ -1,22 +1,20 @@
-// The one-window app: the case site filling the window, the phone site in a
-// panel on the right, and one thin bar above both. Built only for a person whose
+// The one-window app: the case site filling the window, a thin bar above it, the
+// slim phone bar along the bottom, and the phone site in a small panel over the case. Built only for a person whose
 // switch is on; without it none of this runs and the app is what it always was.
 // While nobody's cases may be shown (somebody else signed in, or nobody), the
 // phone has the window to itself.
 //
-// The BrowserWindow's own page is the bar (assets/shell.html), full size behind
+// The BrowserWindow's own page is the two bars (assets/shell.html), full size behind
 // everything. The two sites are separate views on top of it, each with its own
-// login storage. All the rules live in one-window.ts; this file carries them out.
+// login storage, and the panel's edge and top (panel.html) lies between them. All the rules live in one-window.ts; this file carries them out.
 
 import {
   app,
   BrowserWindow,
   dialog,
   Notification,
-  nativeTheme,
   session,
   shell,
-  systemPreferences,
   WebContentsView,
   webContents,
   type Menu,
@@ -43,6 +41,7 @@ import {
   leaveQuestion,
   PHONE_ORIGIN,
   redirectTarget,
+  ROUND,
   routeFromCases,
   routeFromPhone,
   type Panel,
@@ -50,6 +49,7 @@ import {
 import { micFromTheComputer } from "./mic";
 import { CASES_PARTITION, keepPhonePanel, phoneLeftOpen } from "./one-switch";
 import { isEmptyPage, neverFilled, unsaved } from "./page-watch";
+import { isCallButton, isTab, readBar, readText, type Ask, type Bar, type NewText } from "./phone-bar";
 import type { Call } from "./phone-call";
 
 const ASSETS = path.join(__dirname, "..", "assets");
@@ -59,9 +59,10 @@ export const TYPING_PRELOAD = path.join(__dirname, "typing-preload.js");
 export const PHONE_PRELOAD = path.join(__dirname, "phone-preload.js");
 const PAPER = "#f6f6f6"; // the case site's own page colour
 const LOAD_TIMEOUT_MS = 25000;
-const SLIDE_MS = 150;
+/** How long the card of a new text stays. The count on the bar stays. */
+export const NOTE_MS = 8000;
 
-const BAR_BUTTONS = new Set(["phone", "close", "wide", "narrow", "calls-to-file", "bar-back", "bar-forward", "bar-reload", "chrome", "yes", "no"]);
+const BAR_BUTTONS = new Set(["phone", "item", "call-button", "text-reply", "text-later", "close", "wide", "narrow", "calls-to-file", "bar-back", "bar-forward", "bar-reload", "chrome", "yes", "no"]);
 
 /** Windows' own minimize, maximize and close buttons, inside our bar. */
 export const WINDOW_BUTTONS = { color: PAPER, symbolColor: "#241f1b", height: BAR_H - 1 };
@@ -161,6 +162,17 @@ export class OneShell {
   private casesShown = false;
   private page: CasePage = NO_PAGE;
   private panel: Panel = "closed";
+  /** What the phone was before it was made full size: "Back to Cases" goes back to that. */
+  private before: "closed" | "open" = "closed";
+  /** The panel's edge and top, under the phone page. */
+  private readonly frame: WebContentsView;
+  /** The card of a new text. Made when the first one comes. */
+  private noteView: WebContentsView | null = null;
+  private note: (NewText & { n: number }) | null = null;
+  private noteTimer: NodeJS.Timeout | null = null;
+  /** The phone page's last word for the phone bar. null = none: that page is loading, gone, signed out, or an older one. */
+  private bar: Bar | null = null;
+  private toldPanel: Panel | null = null;
   /** Is the phone site's own page there? null = none has come yet. false = the last one failed, crashed, or
       is the app's own "can't connect" page. */
   private phoneUp: boolean | null = null;
@@ -171,7 +183,6 @@ export class OneShell {
   private askedIn: BrowserWindow | null = null;
   private casesUrl = CASES_ORIGIN;
   private loadTimer: NodeJS.Timeout | null = null;
-  private slideTimer: NodeJS.Timeout | null = null;
   private signinTimer: NodeJS.Timeout | null = null;
   private ask: Notice | null = null;
   private info: Notice | null = null;
@@ -222,6 +233,8 @@ export class OneShell {
       },
     });
     this.phone.setBackgroundColor("#171b22"); // the phone site's own dark: no white on open
+    this.frame = this.drawn("panel.html");
+    win.contentView.addChildView(this.frame);
     win.contentView.addChildView(this.phone);
     this.phonePage = this.pageIn(this.phone, win);
     this.setUpPhone();
@@ -343,16 +356,26 @@ export class OneShell {
 
   private place(): void {
     if (this.win.isDestroyed()) return;
-    if (this.slideTimer) clearInterval(this.slideTimer);
-    this.slideTimer = null;
     // Minimized, Windows says the window is a few dots big. "restore" places it.
     if (this.win.isMinimized()) return this.push();
     const [w, h] = this.win.getContentSize();
     const at = layout(w, h, this.panelNow());
     this.cases?.setBounds(at.cases);
+    const open = this.panelNow() === "open" && !this.lifted;
+    this.round();
     this.phone.setBounds(this.lifted ? this.fill(this.lifted) : at.phone);
+    this.frame.setBounds(at.frame);
+    this.frame.setVisible(open);
+    if (!this.hasLine() || this.lifted) this.dropNote();
+    this.noteView?.setBounds(at.note);
+    this.tellPanel();
     this.keysOnScreen();
     this.push();
+  }
+
+  /** Round corners in the small panel, square on the full page. Its cover has the same. */
+  private round(): void {
+    for (const v of [this.phone, this.phonePage.cover]) v?.setBorderRadius(this.panelNow() === "wide" || this.lifted ? 0 : ROUND);
   }
 
   private fill(w: BrowserWindow): Electron.Rectangle {
@@ -430,6 +453,7 @@ export class OneShell {
 
   setPanel(next: Panel, opts: { focus?: boolean } = {}): void {
     const was = this.panel;
+    if (next === "wide" && was !== "wide") this.before = this.openForNow ? "closed" : was;
     this.panel = next;
     this.openForNow = false;
     if (next !== "closed" && opts.focus) {
@@ -437,28 +461,7 @@ export class OneShell {
       this.phone.webContents.focus();
     }
     this.keysOnScreen();
-    if (was === next) return;
-    const slides = this.casesShown && !this.lifted && ((was === "closed" && next === "open") || (was === "open" && next === "closed"));
-    if (!slides || !this.win.isVisible() || this.win.isMinimized() || !richAnimation()) {
-      this.place();
-      return;
-    }
-    // The panel slides over the case; the case is resized once, at the end when
-    // opening and at the start when closing, so nothing is ever left uncovered.
-    const [w, h] = this.win.getContentSize();
-    const end = layout(w, h, next);
-    const from = this.phone.getBounds().x;
-    if (next === "closed") this.cases?.setBounds(end.cases);
-    this.push();
-    if (this.slideTimer) clearInterval(this.slideTimer);
-    const t0 = Date.now();
-    this.slideTimer = setInterval(() => {
-      if (this.win.isDestroyed()) return this.dispose();
-      const t = Math.min(1, (Date.now() - t0) / SLIDE_MS);
-      if (t >= 1) return this.place();
-      const eased = 1 - (1 - t) ** 3;
-      this.phone.setBounds({ ...end.phone, x: Math.round(from + (end.phone.x - from) * eased) });
-    }, 12);
+    if (was !== next) this.place();
   }
 
   isWide(): boolean {
@@ -710,6 +713,7 @@ export class OneShell {
       p.host.addChildView(p.cover, p.host.children.findIndex((v) => v === p.view) + 1);
     }
     const wc = p.cover.webContents;
+    if (p === this.phonePage) this.round();
     p.cover.setBounds(p.area());
     p.cover.setVisible(true);
     if (p.wc.isFocused()) wc.focus();
@@ -878,11 +882,40 @@ export class OneShell {
     },
     wide: () => this.setPanel("wide", { focus: true }),
     narrow: () => {
-      this.setPanel("open");
+      this.setPanel(this.before);
       this.lastFocused = "cases";
     },
-    "phone-item": () => this.phoneItem(null),
-    "case-phone-item": (from: WebContents) => this.phoneItem(from),
+    // Pressed again it closes the panel, unless a call rings in it.
+    item: (to) => {
+      if (!this.bar || !isTab(to)) return;
+      const there = this.bar.at === to;
+      if (there && this.panel === "open" && this.win.isVisible() && this.deps.phoneCall() !== "ringing") return this.does.close!(null);
+      this.showPhone();
+      keepPhonePanel(true);
+      if (!there) this.askPhone({ do: "go", to });
+    },
+    "call-button": ([what, call]: [unknown, unknown]) => {
+      if (!isCallButton(what) || !this.bar?.call || this.bar.call.id !== call) return; // pressed for a call that is over
+      if (what === "transfer" || what === "notes" || what === "call") this.showPhone();
+      this.askPhone({ do: what, call: this.bar.call.id });
+    },
+    "text-reply": (n) => {
+      const text = this.note;
+      if (!text || text.n !== n) return;
+      this.dropNote();
+      this.showPhone();
+      keepPhonePanel(true);
+      this.askPhone({ do: "thread", number: text.number });
+    },
+    "text-later": (n) => void (this.note?.n === n && this.dropNote()),
+    "bar-keys": () => {
+      if (this.win.isDestroyed() || !this.win.isFocused()) return;
+      const bars = this.win.webContents, to = bars.isFocused() && this.panelNow() === "open" && !this.lifted ? this.frame.webContents : bars;
+      to.focus();
+      to.send("shell:keys");
+    },
+    "phone-item": () => this.phoneItem(),
+    "case-phone-item": () => this.showPhone("wide"), // "Phone" in the case site's own menu is the full phone page
     "case-tell": ([text, yes, forMs]: [string, string?, number?]) => this.tell(text, yes, undefined, forMs),
     "open-phone": () => this.showPhone(),
   };
@@ -956,10 +989,12 @@ export class OneShell {
   private closeWhenLeftAlone(): void {
     if (this.aloneTimer) clearTimeout(this.aloneTimer);
     this.aloneTimer = null;
-    const may = (): boolean => this.openForNow && !this.win.isDestroyed() && this.deps.phoneCall() === null;
+    // An answered call has its buttons on the phone bar: the panel needn't stay for it.
+    const quiet = (): boolean => this.deps.phoneCall() === null || (this.deps.phoneCall() === "call" && !!this.bar?.call);
+    const may = (): boolean => this.openForNow && !this.win.isDestroyed() && quiet();
     if (!may()) return;
     this.aloneTimer = setTimeout(async () => {
-      const p = this.phonePage, busy = (): boolean => Date.now() - this.phonePressedAt < LEFT_ALONE_MS || !this.phoneUp || this.onSignIn() || p.why.size > 0 || !!p.question || !!this.ask || !!this.lifted;
+      const p = this.phonePage, busy = (): boolean => Date.now() - this.phonePressedAt < LEFT_ALONE_MS || !this.phoneUp || this.onSignIn() || p.why.size > 0 || !!p.question || !!this.ask || !!this.lifted || !!this.bar?.asks;
       if (may() && !busy() && (await unsaved(p.wc)) === "" && may() && !busy()) this.setPanel("closed");
       else this.closeWhenLeftAlone();
     }, LEFT_ALONE_MS);
@@ -987,6 +1022,84 @@ export class OneShell {
     }
   }
 
+  // ---- The phone bar ------------------------------------------------------
+
+  /** One of the app's own small pages, on top of Cases. */
+  private drawn(file: string): WebContentsView {
+    const v = new WebContentsView({ webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(__dirname, "shell-preload.js"), ...LEAVES_THE_KEYBOARD } });
+    v.setBackgroundColor("#00000000");
+    v.setVisible(false);
+    const load = (): void => {
+      if (!v.webContents.isDestroyed()) v.webContents.loadFile(path.join(ASSETS, file)).catch(() => log.error(`[one] ${file} did not load`));
+    };
+    this.mend(v.webContents, file, load, () => setTimeout(load, 5000));
+    load();
+    return v;
+  }
+
+  private draw(v: WebContentsView, state: unknown): void {
+    if (!v.webContents.isDestroyed() && !v.webContents.isCrashed()) v.webContents.send("shell:state", state);
+  }
+
+  /** A page that the app itself drew: only there are its buttons. */
+  isDrawn(wc: WebContents): boolean {
+    return wc === this.win.webContents || wc === this.frame.webContents || wc === this.noteView?.webContents;
+  }
+
+  /** Is the phone bar on the screen? */
+  private hasLine(): boolean {
+    return this.panelNow() !== "wide";
+  }
+
+  /** The phone page says what is so: counts, its screen, its call. */
+  heardBar(said: unknown): void {
+    const was = this.bar;
+    this.bar = said === null ? null : readBar(said);
+    this.push();
+    if (this.bar?.asks && !was?.asks && this.panel === "closed") this.showForNow();
+    else if (!!this.bar?.call !== !!was?.call || was?.asks !== this.bar?.asks) this.closeWhenLeftAlone();
+  }
+
+  private askPhone(ask: Ask): void {
+    const wc = this.phone.webContents;
+    if (!wc.isDestroyed() && !wc.isCrashed()) wc.send("bar:ask", ask);
+  }
+
+  /** Is the phone page on the screen? It marks nothing as read behind a closed panel. `again`: it has just loaded. */
+  tellPanel(again = false): void {
+    const now = this.lifted ? "open" : this.panelNow();
+    if (!again && this.toldPanel === now) return;
+    this.toldPanel = now;
+    this.askPhone({ do: "panel", panel: now });
+  }
+
+  /** A new text: a small card above the phone bar. true = the person has it in front of them, so the page needs no
+      other notice for it. */
+  newText(said: unknown): boolean {
+    const text = readText(said);
+    if (!text || !this.hasLine() || this.lifted || this.locked || !this.win.isVisible() || this.win.isMinimized()) return false;
+    this.note = { ...text, n: ++this.notices };
+    if (!this.noteView) {
+      this.noteView = this.drawn("note.html");
+      this.win.contentView.addChildView(this.noteView);
+    }
+    if (this.noteTimer) clearTimeout(this.noteTimer);
+    this.noteTimer = setTimeout(() => this.dropNote(), NOTE_MS);
+    this.place();
+    this.noteView.setVisible(true);
+    return this.win.isFocused();
+  }
+
+  private dropNote(): void {
+    if (!this.note) return;
+    this.note = null;
+    if (this.noteTimer) clearTimeout(this.noteTimer);
+    this.noteTimer = null;
+    const v = this.noteView!, hadKeys = v.webContents.isFocused();
+    v.setVisible(false);
+    if (hadKeys) this.focusLast();
+  }
+
   // ---- The phone site -----------------------------------------------------
 
   private setUpPhone(): void {
@@ -1008,9 +1121,14 @@ export class OneShell {
       this.phoneUp = up;
       this.push();
     };
-    wc.on("did-fail-load", (_e, code, _desc, _url, main) => main && code !== -3 && there(false));
-    wc.on("render-process-gone", () => there(false));
+    const gone = (): void => {
+      this.bar = this.toldPanel = null; // what it said goes with it
+      there(false);
+    };
+    wc.on("did-fail-load", (_e, code, _desc, _url, main) => main && code !== -3 && gone());
+    wc.on("render-process-gone", gone);
     wc.on("did-navigate", (_e, url) => {
+      this.bar = this.toldPanel = null;
       there(isPhoneUrl(url));
       this.signOutOver(); // the page that asked is gone
     });
@@ -1058,9 +1176,9 @@ export class OneShell {
     if (this.lastOpened.url === url && now - this.lastOpened.at < 1500) return;
     this.lastOpened = { url, at: now };
     const wide = this.panel === "wide";
-    if (wide) this.setPanel("open"); // the question is about what is typed there: they see it
+    if (wide) this.setPanel(this.before); // the question is about what is typed there: they see it
     if (wc.getURL() !== url && !(await this.leave(this.casesPage!, "Open the other case", () => this.loadCases(url)))) {
-      if (wide && this.panel === "open") this.setPanel("wide");
+      if (wide && this.panel === this.before) this.setPanel("wide");
       return; // all is as it was when they pressed, the keyboard too
     }
     this.lastFocused = "cases";
@@ -1380,9 +1498,9 @@ export class OneShell {
       restored, shown and brought to the front, as in today's app, with the panel open.
       Nothing else opens the panel for a person. What nobody asked for (a ring, a load, a
       sign-in that ended) never comes here. The keyboard goes to the phone too: they pressed for it. */
-  private showPhone(): void {
+  private showPhone(how: Panel = this.isWide() ? "wide" : "open"): void {
     this.deps.bringToFront();
-    this.setPanel(this.isWide() ? "wide" : "open", { focus: true });
+    this.setPanel(how, { focus: true });
   }
 
   private reloadCases(): void {
@@ -1511,15 +1629,16 @@ export class OneShell {
 
   /** `n`: for the buttons of a notice, which one they were drawn for. */
   press(id: string, n?: unknown): void {
-    const name = ({ back: "bar-back", forward: "bar-forward", reload: "bar-reload" } as Record<string, string>)[id] ?? id;
+    if (id === "blank") return this.focusLast(); // a click beside the buttons, or Escape: the keyboard goes back
+    const [name, about] = id.startsWith("call-") && id !== "calls-to-file" ? ["call-button", [id.slice(5), n]] : [({ back: "bar-back", forward: "bar-forward", reload: "bar-reload" } as Record<string, string>)[id] ?? id, n];
     if (!BAR_BUTTONS.has(name)) return;
     if (name !== "no") this.askedIn = null;
-    this.command(name as Command, n);
+    this.command(name as Command, about);
     if (id !== "wide") this.focusLast();
   }
 
   private callsToFile(): void {
-    if (this.panel === "wide") this.setPanel("open");
+    if (this.panel === "wide") this.setPanel(this.before);
     this.filing = true;
     this.cases?.webContents.send("cases:calls-to-file");
     this.lastFocused = "cases";
@@ -1556,11 +1675,11 @@ export class OneShell {
     return wc === this.cases?.webContents || [...this.caseWindows.keys()].some((w) => !w.isDestroyed() && w.webContents === wc);
   }
 
-  /** "Phone" in the case site's own menu, or "Show or Hide Phone" (null): opens it, pressed
-      again closes it. Pressed in any other window, it brings the phone. */
-  private phoneItem(from: WebContents | null): void {
+  /** "Show or Hide Phone" in the app's menu opens the panel, and pressed again closes it. Pressed in any other
+      window, it brings the phone. */
+  private phoneItem(): void {
     const w = BrowserWindow.getFocusedWindow();
-    if (from ? from !== this.cases?.webContents : w && w !== this.win) return this.command("open-phone");
+    if (w && w !== this.win) return this.command("open-phone");
     this.press("phone");
   }
 
@@ -1632,7 +1751,6 @@ export class OneShell {
     if (this.win.isDestroyed() || this.win.webContents.isCrashed()) return; // it asks when it is back
     const h = this.casesShown && !this.messageUp() ? this.cases?.webContents.navigationHistory : null;
     const panel = this.panelNow();
-    const [w] = this.win.getContentSize();
     const n = this.notice();
     if (n) {
       const text = typeof n.text === "string" ? n.text : n.text();
@@ -1640,17 +1758,20 @@ export class OneShell {
       n.said = text;
     }
     if (process.platform === "win32") {
-      const color = n ? (n.tone === "ask" ? "#771605" : "#241f1b") : panel === "closed" ? PAPER : "#171b22";
+      const color = n ? (n.tone === "ask" ? "#771605" : "#241f1b") : panel === "wide" ? "#171b22" : PAPER;
       if (color !== this.buttonsColor) {
         this.buttonsColor = color;
         this.win.setTitleBarOverlay({ ...WINDOW_BUTTONS, color, symbolColor: color === PAPER ? "#241f1b" : "#ffffff" });
       }
     }
+    this.draw(this.frame, { title: this.bar?.title ?? "Phone", filing: !this.bar || this.bar.at === "calls" });
+    if (this.noteView) this.draw(this.noteView, this.note);
     this.win.webContents.send("shell:state", {
       mac: process.platform === "darwin" && !this.win.isFullScreen(),
       panel,
       cases: this.casesShown,
-      panelW: layout(w, 0, "open").phone.width,
+      line: this.hasLine(),
+      bar: this.bar,
       phone: this.phoneStatus(),
       loading: this.casesShown && !!this.cases?.webContents.isLoading(),
       canBack: !!h?.canGoBack(),
@@ -1661,7 +1782,8 @@ export class OneShell {
 
   /** The bar has loaded, for the first time or again: it draws what is true now. A
       question still open is asked again, with a new number. */
-  ready(): void {
+  ready(which: WebContents = this.win.webContents): void {
+    if (which !== this.win.webContents) return this.push();
     for (const n of [this.ask, this.info, this.updateReady]) if (n) n.n = ++this.notices;
     this.push();
     this.focusLast();
@@ -1669,13 +1791,12 @@ export class OneShell {
 
   /** Take everything down with the window. */
   dispose(): void {
-    for (const t of [this.slideTimer, this.loadTimer, this.signinTimer, this.infoTimer, this.aloneTimer]) if (t) clearTimeout(t);
-    this.slideTimer = null;
+    for (const t of [this.loadTimer, this.signinTimer, this.infoTimer, this.aloneTimer, this.noteTimer]) if (t) clearTimeout(t);
     if (this.callTimer) clearInterval(this.callTimer);
     this.lifted?.destroy();
     this.dropCases();
     this.bare(this.phonePage);
-    if (!this.phone.webContents.isDestroyed()) this.phone.webContents.close();
+    for (const v of [this.phone, this.frame, this.noteView]) if (v && !v.webContents.isDestroyed()) v.webContents.close();
   }
 
   /** Everything is covered: nothing new is put on a page. */
@@ -1691,11 +1812,6 @@ export class OneShell {
   get phoneBusy(): boolean {
     return this.deps.phoneCall() !== null;
   }
-}
-
-function richAnimation(): boolean {
-  if (nativeTheme.shouldUseHighContrastColors) return false;
-  return systemPreferences.getAnimationSettings().shouldRenderRichAnimation;
 }
 
 function openOutside(url: string): void {

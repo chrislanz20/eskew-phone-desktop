@@ -37,7 +37,7 @@ function cert() {
   return { key: fs.readFileSync(path.join(dir, "k.pem")), cert: fs.readFileSync(path.join(dir, "c.pem")) };
 }
 
-const state = { on: true, who: "ana", readFails: false, phoneSlow: null, slowPicture: false, caseLogins: 0, phoneLoads: [], casesLoads: [], phoneDown: false, phoneBlank: false, casesDown: false, casesSlow: false, casesHeld: null, slowFiles: [], typed: [] };
+const state = { on: true, who: "ana", readFails: false, phoneSlow: null, slowPicture: false, caseLogins: 0, phoneLoads: [], casesLoads: [], phoneDown: false, phoneBlank: false, casesDown: false, casesSlow: false, casesHeld: null, slowFiles: [], typed: [], speaks: false };
 let server;
 
 class App {
@@ -120,13 +120,13 @@ class App {
       this.ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }));
     });
   }
-  in(site, js) { return this.main(`page(${JSON.stringify({ phone: "https://eskewphone.info", cases: "https://eskew-os.vercel.app", bar: "file:" }[site])}).mainFrame.executeJavaScript(${JSON.stringify(js)}, true)`); }
+  in(site, js) { return this.main(`${view_(site)}.mainFrame.executeJavaScript(${JSON.stringify(js)}, true)`); }
   /** Press a thing on a page with the mouse, the way a person does. */
   async click(site, sel) {
+    if (site === "bar" && /"(close|wide|calls-to-file)"/.test(sel) && !/wide/.test((await this.bar()).cls)) site = "panel"; // the panel's own top
     const p = await this.in(site, `(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; e.scrollIntoView({ block: "nearest" }); const r = e.getClientRects()[0]; return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`);
     if (!p) throw new Error("not found: " + sel);
-    const o = { phone: "https://eskewphone.info", cases: "https://eskew-os.vercel.app", bar: "file:" }[site];
-    await this.main(`(() => { const w = page(${JSON.stringify(o)}); w.focus(); for (const type of ["mouseDown", "mouseUp"]) w.sendInputEvent({ type, x: ${p.x}, y: ${p.y}, button: "left", clickCount: 1 }); })()`);
+    await this.main(`(() => { const w = ${view_(site)}; w.focus(); for (const type of ["mouseDown", "mouseUp"]) w.sendInputEvent({ type, x: ${p.x}, y: ${p.y}, button: "left", clickCount: 1 }); })()`);
     await sleep(250);
   }
   /** Type into whatever has the keyboard. Windows also gets real key presses. */
@@ -182,17 +182,17 @@ class App {
     for (const c of text) await this.main(`page(${JSON.stringify({ phone: "https://eskewphone.info", cases: "https://eskew-os.vercel.app" }[site])}).sendInputEvent({ type: "char", keyCode: ${JSON.stringify(c)} })`);
     await sleep(200);
   }
-  bounds() { return this.main(`(() => { const w = main_(); return { content: w.getContentSize(), views: w.contentView.children.filter((v) => !v.webContents.getURL().includes("cover.html")).map((v) => v.getBounds()) }; })()`); }
-  /** The phone is open on the right of the cases. */
-  async beside() { const b = await this.bounds(), [W] = b.content; return b.views.length === 2 && b.views[0].width === W - 400 && b.views[1].x === W - 400 && b.views[1].width === 400; }
-  /** The cases have the whole window, and the phone lies beside it, out of sight. */
+  bounds() { return this.main(`(() => { const w = main_(); return { content: w.getContentSize(), views: w.contentView.children.filter((v) => !/(cover|panel|note)\.html/.test(v.webContents.getURL())).map((v) => v.getBounds()) }; })()`); }
+  /** The phone is open in its panel, over the cases and just above the phone bar. */
+  async beside() { const b = await this.bounds(), [W] = b.content; return b.views.length === 2 && b.views[0].width === W && b.views[1].x === W - 413 && b.views[1].width === 400; }
+  /** The phone lies beside the window, out of sight. */
   async shut() { const b = await this.bounds(), [W] = b.content; return b.views.length === 2 && b.views[0].width === W && b.views[1].x >= W; }
   size(w, h) { return this.main(`main_().setContentSize(${w}, ${h})`).then(() => sleep(400)); }
   bar() { return this.in("bar", `({ cls: document.body.className, phone: document.body.dataset.phone, words: document.body.classList.contains("notice") ? document.getElementById("words").textContent : null })`); }
   /** Every button in the bar can be seen and pressed: none under Windows' own. */
   async barClear(where) {
     const over = await this.in("bar", `(() => { const o = navigator.windowControlsOverlay; const end = o && o.visible ? o.getTitlebarAreaRect().right : innerWidth;
-      return [...document.querySelectorAll("button")].filter((b) => b.getClientRects().length).filter((b) => { const r = b.getBoundingClientRect(); const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return b.contains(top) && (r.right > end || r.left < 0); }).map((b) => b.textContent.trim() || b.title); })()`);
+      return [...document.querySelectorAll("#bar button, #notice button")].filter((b) => b.getClientRects().length).filter((b) => { const r = b.getBoundingClientRect(); const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return b.contains(top) && (r.right > end || r.left < 0); }).map((b) => b.textContent.trim() || b.title); })()`);
     ok(`${where}: every button in the bar is clear of the window's own`, over.length === 0, over.join(", "));
   }
   async shot(name) {
@@ -213,6 +213,8 @@ class App {
 }
 
 const apps = [];
+/** One of the pages in the main window. "panel" and "note" are the app's own: the top of the phone panel, and the card of a new text. */
+const view_ = (site) => (["panel", "note"].includes(site) ? `pages().find((w) => w.getURL().includes("/${site}.html"))` : `page(${JSON.stringify({ phone: "https://eskewphone.info", cases: "https://eskew-os.vercel.app", bar: "file:" }[site])})`);
 async function launch(name, opts) { const a = new App(name); apps.push(a); return a.start(opts); }
 const settle = (a) => until(async () => (await a.in("phone", "document.readyState")) === "complete" && (await a.in("cases", "document.readyState")) === "complete", 20000).then(() => sleep(700));
 
@@ -241,24 +243,24 @@ const tests = {
       if ((await a.bounds()).content[0] !== w) info(`the screen only gave ${JSON.stringify((await a.bounds()).content)} for ${w}x${h}`);
       let b = await a.bounds();
       const W = b.content[0], H = b.content[1];
-      ok(`${w}x${h}: Cases fills the window`, b.views[0].width === W && b.views[0].height === H - 40 && b.views[1].x >= W);
+      ok(`${w}x${h}: Cases fills the window`, b.views[0].width === W && b.views[0].height === H - 78 && b.views[1].x >= W);
       await a.shot(`02-cases-${w}`);
-      await a.click("cases", W < 1024 ? "#openphone" : 'aside a[href="/phone-notes"]');
-      await until(async () => (await a.bounds()).views[1].x === W - 400);
+      await a.click("bar", '[data-id="phone"]');
+      await until(async () => (await a.bounds()).views[1].x === W - 413);
       b = await a.bounds();
-      ok(`${w}x${h}: Phone opens on the right, 400 wide, beside the case`, b.views[1].x === W - 400 && b.views[1].width === 400 && b.views[0].width === W - 400);
+      ok(`${w}x${h}: Phone opens on the right, 400 wide, over the case, just above the phone bar`, b.views[1].y + b.views[1].height < H - 38 && b.views[1].y > 78 && b.views[1].x === W - 413 && b.views[1].width === 400 && b.views[0].width === W - 400);
       ok(`${w}x${h}: the case site stayed on its page`, (await a.in("cases", "location.pathname")) === "/");
       await sleep(300);
       await a.shot(`03-panel-${w}`);
       await a.click("bar", '[data-id="close"]');
       await until(async () => (await a.bounds()).views[1].x === W);
-      ok(`${w}x${h}: the arrow closes it`, (await a.bounds()).views[0].width === W);
+      ok(`${w}x${h}: the X closes it`, (await a.bounds()).views[0].width === W);
     }
     await a.size(920, 640);
     await a.click("bar", '[data-id="phone"]');
     await sleep(400);
     const b = await a.bounds();
-    ok("under 1000: the panel lies over the case, which keeps its width", b.views[0].width === b.content[0] && b.views[1].x === b.content[0] - 400);
+    ok("a small window: the same", b.views[0].width === b.content[0] && b.views[1].x === b.content[0] - 413);
     await a.shot("04-panel-over-case");
     await a.click("bar", '[data-id="close"]');
     await a.size(1280, 720);
@@ -266,14 +268,17 @@ const tests = {
 
   async "phone item, wide, calls to file"() {
     const a = this.a;
-    // 1280 wide gives the case site its narrow layout once the panel is open, so use a wide window to press the item twice.
     await a.size(1440, 860);
-    const born = await a.in("cases", "born");
-    await a.click("cases", 'aside a[href="/phone-notes"]'); await sleep(300);
-    const wideEnough = (await a.in("cases", "innerWidth")) >= 1024;
-    if (wideEnough) await a.click("cases", 'aside a[href="/phone-notes"]'); else await a.click("bar", '[data-id="close"]');
-    await sleep(400);
-    ok("pressing Phone again closes it" + (wideEnough ? "" : " (screen too small here: used the arrow)"), /(^|\s)open/.test((await a.bar()).cls) === false);
+    const born = await a.in("cases", "born"), phoneBorn = await a.in("phone", "born");
+    await a.click("bar", '[data-id="phone"]'); await a.click("bar", '[data-id="phone"]'); await sleep(300);
+    ok("pressing Phone again closes it", await a.shut());
+    if ((await a.in("cases", "innerWidth")) >= 1024) {
+      await a.click("cases", 'aside a[href="/phone-notes"]'); await sleep(400);
+      const full = (await a.bounds()).views[1];
+      ok("Phone in the left menu of Cases is the full phone page", full.x === 0 && full.width === (await a.bounds()).content[0] && (await a.in("cases", "location.pathname")) === "/", JSON.stringify(full));
+      await a.click("bar", '[data-id="narrow"]'); await sleep(300);
+      ok("Back to Cases: the phone is closed, as it was", await a.shut());
+    }
     await a.click("bar", '[data-id="phone"]');
     await a.click("bar", '[data-id="wide"]'); await sleep(300);
     let b = await a.bounds();
@@ -281,10 +286,10 @@ const tests = {
     await a.shot("05-wide");
     await a.click("bar", '[data-id="narrow"]'); await sleep(300);
     b = await a.bounds();
-    ok("one press goes back to the case", b.views[1].width === 400 && b.views[1].x === b.content[0] - 400);
+    ok("one press goes back to the case", b.views[1].width === 400 && b.views[1].x === b.content[0] - 413);
     await a.click("bar", '[data-id="calls-to-file"]'); await sleep(300);
     ok("Calls to file shows the page behind the Phone item", (await a.in("cases", "location.pathname")) === "/phone-notes");
-    ok("none of that reloaded the case site", (await a.in("cases", "born")) === born);
+    ok("none of that reloaded either site", (await a.in("cases", "born")) === born && (await a.in("phone", "born")) === phoneBorn);
     await a.click("bar", '[data-id="back"]'); await sleep(300);
     ok("Back works", (await a.in("cases", "location.pathname")) === "/");
     await a.click("bar", '[data-id="close"]'); await sleep(300);
@@ -300,7 +305,7 @@ const tests = {
     await a.in("phone", "ring(true)");
     const typed = a.type(words.slice(15));
     await typed;
-    ok("ring: the panel opened by itself", (await a.bounds()).views[1].x === (await a.bounds()).content[0] - 400);
+    ok("ring: the panel opened by itself", (await a.bounds()).views[1].x === (await a.bounds()).content[0] - 413);
     ok("ring: every letter landed in the case box", (await a.in("cases", "note.value")) === words, await a.in("cases", "note.value"));
     ok("ring: the caret is still in that box", await a.in("cases", "document.hasFocus() && document.activeElement.id === 'note'"));
     ok("ring: none of it reached the phone", (await a.in("phone", "[text.value, document.querySelector('.dial').value].join('')")) === "");
@@ -335,7 +340,7 @@ const tests = {
     // again all the same: ringing matters more than a draft.
     await a.click("bar", '[data-id="phone"]');
     await a.click("phone", "#end");
-    ok("after hanging up the panel stays open", (await a.bounds()).views[1].x === (await a.bounds()).content[0] - 400);
+    ok("after hanging up the panel stays open", (await a.bounds()).views[1].x === (await a.bounds()).content[0] - 413);
     await a.click("phone", "#text"); await a.type("half a text");
     ok("hanging up by itself loads nothing", (await a.in("phone", "born")) === this.phoneBorn && (await a.in("phone", "text.value")) === "half a text");
     await a.main(`E.powerMonitor.emit("resume")`);
@@ -494,7 +499,7 @@ const tests = {
     } else if (WIN) await second("eskewphone://dial?number=3175550188&name=Robin");
     else await a.main(`E.app.emit("open-url", { preventDefault() {} }, "eskewphone://dial?number=3175550188&name=Robin")`);
     ok("a Call link from outside comes to the running app's phone", await until(async () => (await a.in("phone", "dials.length")) > before, 6000));
-    ok("and brings the window up with the phone open", await until(async () => (await a.main("main_().isMinimized()")) === false && (await a.bounds()).views[1].x === (await a.bounds()).content[0] - 400, 3000), JSON.stringify(await a.bounds()));
+    ok("and brings the window up with the phone open", await until(async () => (await a.main("main_().isMinimized()")) === false && (await a.bounds()).views[1].x === (await a.bounds()).content[0] - 413, 3000), JSON.stringify(await a.bounds()));
     await a.in("phone", "document.getElementById('confirm').style.display='none'");
   },
 
@@ -518,7 +523,7 @@ const tests = {
     await sleep(500); await a.shot("16-signed-out");
     await a.in("phone", "signIn('ana')").catch(() => {});
     ok("the same person back: their page and their words are there", await until(async () => (await a.cases()).seen && (await a.in("cases", "born")) === born && (await a.in("cases", "note.value")) === "anas note"));
-    ok("with the phone beside it", (await a.bounds()).views[1].x === (await a.bounds()).content[0] - 400);
+    ok("with the phone beside it", (await a.bounds()).views[1].x === (await a.bounds()).content[0] - 413);
     await sleep(600);
     a.in("phone", "signOut()").catch(() => {});
     await until(async () => (await a.bar()).words); await a.click("bar", "#yes");
@@ -635,7 +640,7 @@ const tests = {
     await until(() => state.phoneSlow.length > 0);
     const n = state.phoneLoads.length;
     await a.click("cases", "#call"); await a.click("cases", "#call"); await sleep(1500);
-    ok("phone still loading: Call opens the panel and loads nothing", (await a.bounds()).views[1].x === (await a.bounds()).content[0] - 400 && state.phoneLoads.length === n);
+    ok("phone still loading: Call opens the panel and loads nothing", (await a.bounds()).views[1].x === (await a.bounds()).content[0] - 413 && state.phoneLoads.length === n);
     const held = state.phoneSlow; state.phoneSlow = null; held.forEach((f) => f());
     ok("then the phone asks, once", await until(async () => (await a.in("phone", "dials.length")) === 1 && (await a.in("phone", "document.getElementById('confirm').style.display")) === "flex", 10000) && loads() === before);
     await sleep(1500);
@@ -963,6 +968,148 @@ tests["a live call never notices that the phone moves"] = async function () {
   } finally { await a.stop(); }
 };
 
+// ---- The phone bar, with a phone page that talks to it -----------------------------------------
+/** What the bar along the bottom says now, as a person reads it. */
+const line_ = (a) => a.in("bar", `(() => { const seen = (e) => !!e && e.getClientRects().length > 0, L = document.getElementById("line");
+  return { up: seen(L), status: seen(document.getElementById("status")) ? document.getElementById("status-text").textContent : null, phone: seen(document.getElementById("phone")) ? document.getElementById("phone-label").textContent : null,
+    items: [...L.querySelectorAll(".item")].filter(seen).map((b) => b.getAttribute("aria-label") + (b.getAttribute("aria-pressed") === "true" ? " *" : "")), counts: [...L.querySelectorAll(".count")].filter(seen).map((c) => c.textContent).join(),
+    call: [...document.querySelectorAll("#call button")].filter(seen).map((b) => b.id === "who" ? b.textContent : b.textContent + (b.disabled ? " -" : "")), over: [...L.querySelectorAll("button")].filter(seen).filter((b) => { const r = b.getBoundingClientRect(); return r.left < 0 || r.right > innerWidth; }).length }; })()`);
+const noteUp = (a) => a.main(`(() => { const v = main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")); return v && v.on_ ? v.getBounds() : null; })()`);
+const speaking = async (name, size) => { state.speaks = true; const a = await launch(name, { saved: true, size }); await until(async () => (await a.cases()).seen, 15000); await settle(a); await until(async () => (await line_(a)).items.length === 5, 8000); return a; };
+const item = (id) => `.item[data-about="${id}"]`;
+
+tests["the phone bar"] = async function () {
+  let a;
+  try {
+    a = await speaking("bar", [1280, 800]);
+    const born = [await a.in("phone", "born"), await a.in("cases", "born")], asked = () => a.in("phone", "asks.splice(0).map((x) => x.do + (x.to || x.number || x.call || '')).join()");
+    let l = await line_(a), b = await a.bounds();
+    ok("first start: the panel is closed and the bar is there", (await a.shut()) && l.up, JSON.stringify(l));
+    ok("the counts are the phone page's own, and nothing for none", l.items.join() === "Calls, 1 missed call,Texts, 3 new texts,Voicemail,Chat, 2 new messages,More" && l.counts === "1,3,2" && l.status === "Available", JSON.stringify(l));
+    ok("one way to the phone, not two: no Phone button any more", l.phone === null && (await a.in("bar", "document.querySelectorAll('#bar [data-id=phone]').length")) === 0);
+    ok("the page knows that nobody sees it", (await a.in("phone", "panelNow")) === "closed");
+    await a.shot("80-closed-1280");
+    const caseAt = JSON.stringify(b.views[0]);
+    await a.click("bar", item("texts")); await until(() => a.beside(), 3000); await sleep(300); b = await a.bounds(); l = await line_(a);
+    ok("Texts: the panel opens on the texts page, and the case doesn't move", (await a.beside()) && JSON.stringify(b.views[0]) === caseAt && (await asked()) === "gotexts" && l.items[1] === "Texts, 3 new texts *" && (await a.in("panel", "document.getElementById('title').textContent")) === "Texts", JSON.stringify([b, l]));
+    ok("it lies just above the bar", b.views[1].y + b.views[1].height <= b.content[1] - 38 && b.views[1].y + b.views[1].height > b.content[1] - 60, JSON.stringify(b));
+    ok("and now the page knows that it is seen", (await a.in("phone", "panelNow")) === "open");
+    await a.shot("81-texts-1280");
+    await a.click("bar", item("texts"));
+    ok("Texts again: it closes", await until(() => a.shut(), 3000) && (await asked()) === "");
+    await a.click("bar", item("texts")); await until(() => a.beside(), 3000);
+    ok("and again: it opens where it was, and nothing on the page moves", (await a.beside()) && (await asked()) === "");
+    for (const [id, title] of [["voicemail", "Voicemail"], ["chat", "Chat"], ["more", "More"], ["calls", "Calls"]]) {
+      await a.click("bar", item(id)); await sleep(250);
+      ok(`${title}: the same panel, the other page`, (await a.beside()) && (await asked()) === `go${id}` && (await a.in("panel", "document.getElementById('title').textContent")) === title);
+    }
+    await a.click("panel", "#wide"); await sleep(300); b = await a.bounds();
+    ok("Open full page: the phone has the window, and the bar is gone", b.views[1].x === 0 && b.views[1].width === b.content[0] && b.views[1].y + b.views[1].height === b.content[1] && !(await line_(a)).up && (await a.in("phone", "panelNow")) === "wide", JSON.stringify(b));
+    await a.shot("82-full-page-1280");
+    await a.click("bar", '[data-id="narrow"]');
+    ok("Back to Cases: the panel is open, as it was", await until(() => a.beside(), 3000));
+    await a.click("panel", "#close"); await until(() => a.shut(), 3000);
+    ok("the X closes it", await a.shut());
+
+    // A new text.
+    const count = async () => (await line_(a)).counts;
+    const front = await a.main("main_().isFocused()"), shown = await a.in("phone", `textComes("Pat Sample", "Running ten minutes late, is that okay?")`);
+    ok("a new text: a card above the bar, and the page hears that they have it", !!(await until(() => noteUp(a), 2000)) && shown === front, `${shown}, in front: ${front}`);
+    await sleep(300); const words = await a.in("note", "document.getElementById('card').innerText.split('\\n').filter(Boolean).join('|')");
+    ok("who, and the first words", words === "New text|Just now|Pat Sample|Running ten minutes late, is that okay?|Reply|Later", words);
+    const card = await noteUp(a); b = await a.bounds();
+    ok("above the bar, at the right", card.y + card.height - 10 < b.content[1] - 38 && card.x + card.width > b.content[0] - 20, JSON.stringify(card));
+    await a.shot("83-new-text-1280");
+    ok("it goes by itself, and the count stays", (await until(async () => !(await noteUp(a)), 9500)) === true && (await count()) === "1,4,2", await count());
+    await a.in("phone", `textComes("Robin Example", "Thank you")`); await until(() => noteUp(a), 2000); await sleep(200); await a.click("note", "#later");
+    ok("Later: it goes at once, nothing opens, and the count stays", !(await noteUp(a)) && (await a.shut()) && (await asked()) === "" && (await count()) === "1,5,2");
+    await a.in("phone", `textComes("Robin Example", "One more", "+13175550123")`); await until(() => noteUp(a), 2000); await sleep(200); await a.click("note", "#reply");
+    ok("Reply: the panel opens on that conversation", await until(() => a.beside(), 3000) && (await asked()) === "thread+13175550123" && !(await noteUp(a)));
+    await a.in("phone", `textComes("Pat Sample", "With the panel open")`); const beside = await until(() => noteUp(a), 2000); b = await a.bounds(); await sleep(200);
+    ok("with the panel open the card is beside it", beside && beside.x + beside.width - 10 <= b.views[1].x, JSON.stringify([beside, b]));
+    await a.shot("84-new-text-beside-the-panel-1280");
+    await a.click("panel", "#wide"); await sleep(300);
+    ok("on the full page there is no card, and the page makes its own notice", !(await noteUp(a)) && (await a.in("phone", `textComes("Pat Sample", "On the full page")`)) === false && !(await noteUp(a)));
+    await a.click("bar", '[data-id="narrow"]'); await sleep(300); await asked();
+
+    // The keyboard.
+    await a.front(); await a.click("cases", "#note"); await a.type("before ", false);
+    await a.in("phone", `textComes("Pat Sample", "While they type")`); await until(() => noteUp(a), 2000); await a.type("and after", false);
+    ok("a new text never takes the keyboard", (await a.in("cases", "note.value")) === "before and after", await a.in("cases", "note.value"));
+    await a.in("cases", "note.value = ''; 1");
+    await a.main(`E.Menu.getApplicationMenu().items.flatMap((i) => i.submenu ? i.submenu.items : []).find((i) => i.label === "Go to the Phone Bar").click()`); await sleep(300);
+    ok("F6: the keyboard is on the bar, with every button named", await a.in("bar", "document.hasFocus() && document.activeElement.matches('#line button')") && (await a.in("bar", "[...document.querySelectorAll('#line button')].every((b) => b.hidden || (b.getAttribute('aria-label') || b.textContent).trim())")));
+    await a.main(`(() => { const w = ${"page(\"file:\")"}; for (const type of ["keyDown", "keyUp"]) w.sendInputEvent({ type, keyCode: "Escape" }); return 1; })()`); await sleep(300);
+    ok("Escape: it is back in the case", await a.in("cases", "document.hasFocus()"));
+    ok("neither page was loaded again in all of that", (await a.in("phone", "born")) === born[0] && (await a.in("cases", "born")) === born[1]);
+
+    // Remembered, and no word from the page.
+    ok("it is open now", await a.beside());
+    await a.quit(); a = null;
+    a = apps[apps.length - 1]; await a.start({ size: [1512, 860] }); await until(async () => (await a.cases()).seen, 15000); await settle(a); await until(async () => (await line_(a)).items.length === 5, 8000);
+    ok("left open, started again: open", await until(() => a.beside(), 3000)); await a.shot("81-texts-1512");
+    await a.click("panel", "#close"); await sleep(300); await a.shot("80-closed-1512");
+    await a.in("phone", "eskewPhoneBar.say(null); 1"); await until(async () => (await line_(a)).phone === "Phone", 3000); l = await line_(a);
+    ok("a page that says nothing (an older phone site, or nobody signed in): one Phone button, no made-up counts", l.phone === "Phone" && !l.items.length && l.status === null && l.counts === "", JSON.stringify(l));
+    await a.in("phone", "eskewPhoneBar.say({ at: 'nowhere' }); eskewPhoneBar.say('x'); 1"); await sleep(200);
+    ok("nor for nonsense", (await line_(a)).phone === "Phone");
+    await a.click("bar", "#phone"); ok("it opens the panel", await until(() => a.beside(), 3000));
+    await a.in("phone", "tell({}); 1"); await until(async () => (await line_(a)).items.length === 5, 3000);
+    await a.in("phone", "tell({ status: { text: 'Do not disturb', more: 'Office calls skip you, 20 min left.', tone: 'away' } }); 1"); await sleep(200); l = await line_(a);
+    ok("Do not disturb: the bar says what is so", l.status === "Do not disturb", JSON.stringify(l));
+    await a.quit();
+  } finally { state.speaks = false; await a?.stop(); }
+};
+
+tests["a call in the phone bar"] = async function () {
+  let a;
+  try {
+    a = await speaking("bar-call", [1280, 800]);
+    const born = [await a.in("phone", "born"), await a.in("cases", "born")], asked = () => a.in("phone", "asks.splice(0).map((x) => x.do + (x.call || x.to || '')).join()");
+    await a.in("phone", "ring(true)");
+    ok("a ring: the phone page comes up by itself", await until(() => a.beside(), 3000) && (await line_(a)).status === "Ringing"); await sleep(300); await a.shot("85-ringing-1280");
+    await a.click("bar", item("calls")); ok("Calls pressed while it rings: Answer stays in sight", await a.beside());
+    await a.click("panel", "#close"); await until(() => a.shut(), 3000); await a.in("phone", "document.getElementById('end').click(); 1"); await asked();
+    await a.in("phone", "ring(true)"); await until(() => a.beside(), 3000); await a.click("phone", "#answer"); await sleep(300);
+    let l = await line_(a);
+    ok("answered: name, time and the call's buttons are in the bar", l.status === "On a call" && /^Pat Sample1:1\d$/.test(l.call[0]) && l.call.slice(1).join() === "Mute,Hold,Transfer,Notes,End", JSON.stringify(l));
+    const line = await a.in("phone", "line()"); ok("a made-up call is on the line", line === "connected", line);
+    ok("nobody touches the phone: the panel goes, the call stays in the bar", await until(() => a.shut(), 9000) && (await line_(a)).call.length === 6); await a.shot("86-on-a-call-1280");
+    await sleep(1500); await a.in("phone", "heard()");
+    await a.click("bar", "#call-mute"); await sleep(250); l = await line_(a); ok("Mute presses the page's own, and shows what the page says", (await asked()) === "muteCA-one" && l.call[1] === "Unmute", JSON.stringify(l)); await a.click("bar", "#call-mute");
+    await a.click("bar", "#call-hold"); await sleep(250); l = await line_(a); ok("Hold: the bar says so, and Mute waits", (await asked()) === "muteCA-one,holdCA-one" && l.status === "On hold" && l.call[2] === "Resume" && l.call[1] === "Mute -", JSON.stringify(l)); await a.shot("87-on-hold-1280"); await a.click("bar", "#call-hold"); await asked();
+    await a.click("bar", "#call-notes"); ok("Notes: the panel comes up with them", await until(() => a.beside(), 3000) && (await asked()) === "notesCA-one"); await a.click("bar", item("texts")); await sleep(200);
+    ok("Texts in a call: the page goes there", (await a.beside()) && (await asked()) === "gotexts"); await a.click("panel", "#close");
+    await a.click("bar", "#call-transfer"); ok("Transfer: the page's own", await until(() => a.beside(), 3000) && (await asked()) === "transferCA-one"); await a.click("panel", "#close"); await until(() => a.shut(), 3000);
+    await a.in("bar", "shell.press('call-end', 'CA-other'); shell.press('call-mute'); shell.press('call-answer', 'CA-one'); 1"); await sleep(200);
+    ok("a press for another call, or a button that isn't there, does nothing", (await asked()) === "" && (await line_(a)).call.length === 6);
+    await a.size(1000, 700); l = await line_(a); ok("at 1000 wide all of it fits, and each button still has its name", l.over === 0 && l.call.length === 6 && l.items.length === 5, JSON.stringify(l)); await a.shot("88-on-a-call-1000"); await a.size(1280, 760);
+
+    // The whole day's presses on one live call.
+    await a.in("phone", "heard()"); const alone = [], busy = [];
+    for (let round = 0; round < 3; round++) {
+      await sleep(6000); alone.push(await a.in("phone", "heard()"));
+      for (let i = 0; i < 20; i++) await a.click("bar", item(["texts", "texts", "voicemail", "chat", "more", "calls", "calls"][i % 7])); // some open it, some close it, some change its page
+      await a.click("bar", item("chat")); if (await a.shut()) await a.click("bar", item("chat")); await a.click("panel", "#wide"); await a.click("bar", '[data-id="narrow"]'); await a.size(1180 + round * 40, 720); await a.click("panel", "#close");
+      busy.push(await a.in("phone", "heard()"));
+    }
+    const share = (h) => h.madeUpMs / h.seconds / 1000;
+    ok("20 presses on the bar, the full page and back, and another window size, three times, in one live call: no gap, nothing lost, never muted", busy.every((h) => h.longestGapMs <= 20 && h.lost === 0 && h.muted === 0 && !h.paused && h.line === "connected/connected" && h.tracks === "live/live" && share(h) < 0.1), JSON.stringify(busy));
+    ok("and no more filled in than when nobody touches it", Math.min(...busy.map(share)) <= Math.max(...alone.map(share)) + 0.002, `${busy.map((h) => h.madeUpMs)} ms / left alone ${alone.map((h) => h.madeUpMs)} ms`);
+    await a.click("bar", "#call-end"); await sleep(300); l = await line_(a);
+    ok("End ends it, and the bar is the bar again", l.call.length === 0 && l.status === "Available" && (await a.shut()), JSON.stringify(l));
+
+    // Something half typed keeps a panel that opened by itself.
+    await a.in("phone", "ring(true)"); await until(() => a.beside(), 3000); await a.click("phone", "#answer"); await a.in("phone", "document.getElementById('ring').style.display = 'none'; 1"); await a.click("phone", "#text"); await a.write("phone", "half a text"); await sleep(12000);
+    ok("something typed there: the panel stays, and so do the words", (await a.beside()) && (await a.in("phone", "text.value")) === "half a text"); await a.in("phone", "text.value = ''; 1");
+    ok("sent: it goes", await until(() => a.shut(), 12000)); await a.in("phone", "document.getElementById('end').click(); 1");
+    await a.in("phone", "tell({ asks: true }); 1"); ok("the page has a question for them: it comes up, and stays while it is there", await until(() => a.beside(), 3000) && (await sleep(7000), await a.beside()));
+    await a.in("phone", "tell({ asks: false }); 1"); ok("answered: it goes again", await until(() => a.shut(), 9000));
+    ok("neither page was loaded again in all of that", (await a.in("phone", "born")) === born[0] && (await a.in("cases", "born")) === born[1]);
+    await a.quit();
+  } finally { state.speaks = false; await a?.stop(); }
+};
+
 // A Call link that starts the app. On a Mac the link comes by another road, so
 // this one is Windows' own: the link on the command line.
 tests["a Call link starts the app"] = async function () {
@@ -970,7 +1117,7 @@ tests["a Call link starts the app"] = async function () {
   state.who = "ana"; state.on = true;
   let from = state.phoneLoads.length;
   const on = await launch("cold-on", { saved: true, link });
-  ok("cold start, cases on: the phone asks, and still does once Cases is beside it", await until(async () => (await on.in("phone", "dials.length")) === 1 && (await on.in("phone", "document.getElementById('confirm').style.display")) === "flex" && (await on.bounds()).views[1]?.x === (await on.bounds()).content[0] - 400, 20000));
+  ok("cold start, cases on: the phone asks, and still does once Cases is beside it", await until(async () => (await on.in("phone", "dials.length")) === 1 && (await on.in("phone", "document.getElementById('confirm').style.display")) === "flex" && (await on.bounds()).views[1]?.x === (await on.bounds()).content[0] - 413, 20000));
   ok("cold start, cases on: the phone page was loaded once, as always", state.phoneLoads.slice(from).join() === "/", state.phoneLoads.slice(from).join());
   await on.shot("18-cold-start-call");
   await on.in("phone", "signOut()").catch(() => {});
@@ -1077,7 +1224,7 @@ tests["the bar says what is so"] = async function () {
   const says = () => a.in("bar", "document.getElementById('phone-label').textContent"), is = (what, ms = 12000) => until(async () => (await says()) === what, ms);
   const js = (code) => a.main(`${PHONE}.mainFrame.executeJavaScript(${JSON.stringify(code)}, true)`);
   // The panel slides in, and a Mac draws its page a moment later: nobody can press Answer before it is there. (Pressed 150 ms after the ring on a real Mac, it is always taken.)
-  const shownPhone = async () => { await until(async () => { const b = await a.bounds(); return b.views[1].x === b.content[0] - 400 && (await js("document.visibilityState")) === "visible"; }, 3000); await sleep(150); };
+  const shownPhone = async () => { await until(async () => { const b = await a.bounds(); return b.views[1].x === b.content[0] - 413 && (await js("document.visibilityState")) === "visible"; }, 3000); await sleep(150); };
   const calls = async (answered) => { await js("ring(false); 1"); await is("Ringing", 4000); if (answered) { await shownPhone(); await a.click("phone", "#answer"); await is("On a call", 4000); } const was = await says(); await a.click("bar", '[data-id="close"]'); await sleep(400); return was; };
   // It crashes, and is mended. LIVE_MENDS_IN: each one is a first crash, see the test above.
   const crash = async () => { const was = await a.born(), seen = []; a.main(`${PHONE}.forcefullyCrashRenderer()`).catch(() => {}); await until(async () => { seen.push(await says()); const b = await a.born(); return b && b !== was; }, 15000); await sleep(1500); return seen; };
@@ -1897,7 +2044,7 @@ tests["a saved note is emptied"] = async function () {
 tests["a phone link without a number opens Phone"] = async function () {
   const plain = "eskewphone://open", number = "eskewphone://dial?number=3175550166&name=Robin";
   state.who = "ana"; state.on = true;
-  const open = async (a) => { const b = await a.bounds(); return b.views[1]?.x === b.content[0] - 400; };
+  const open = async (a) => { const b = await a.bounds(); return b.views[1]?.x === b.content[0] - 413; };
   const closed = async (a) => { const b = await a.bounds(); return b.views[1]?.x >= b.content[0]; };
   const free = (key) => { const held = state[key] || []; state[key] = null; held.forEach((f) => f()); };
   // Pressed like a person does, again if nothing happens. How often and how long is said: the bar must not be deaf.
@@ -2000,7 +2147,7 @@ tests["whoever asks for the phone sees it"] = async function () {
   };
   const menu = () => a.main(`E.Menu.getApplicationMenu().items.find((i) => i.label === "&View").submenu.items.find((i) => i.label === "Show or Hide Phone").click()`);
   const note = (title) => () => a.main(`Object.entries(notes).find(([t]) => t.includes(${JSON.stringify(title)}))[1].emit("click")`);
-  const look = () => a.main(`(() => { const w = main_(), b = w.contentView.children.filter((v) => !v.webContents.getURL().includes("cover.html"))[1].getBounds(); return { visible: w.isVisible(), minimized: w.isMinimized(), phone: b.x === w.getContentSize()[0] - 400, front: w.isFocused() }; })()`);
+  const look = () => a.main(`(() => { const w = main_(), b = w.contentView.children.filter((v) => !/(cover|panel|note)\.html/.test(v.webContents.getURL()))[1].getBounds(); return { visible: w.isVisible(), minimized: w.isMinimized(), phone: (b.x === w.getContentSize()[0] - 413 || b.x === 0), front: w.isFocused() }; })()`);
 
   // The main window as it has to be, Phone closed or left open in it, and the person in the window they click in.
   const place = async (where, from, open) => {
@@ -2769,7 +2916,7 @@ process.on("exit", () => apps.forEach((a) => a.gone || a.proc?.kill("SIGKILL")))
       if (ONLY && ![...(ONLY === "opens every time" ? [] : ["layout"]), ...ONLY.split("|")].includes(name)) continue;
       if (!ONLY && name !== "layout" && !mine.has(name)) continue;
       console.log(`\n${name}`);
-      try { await Promise.race([fn.call(ctx), new Promise((_, no) => setTimeout(() => no(new Error("took too long")), Math.max(/^whoever asks|left open can be pressed$|never notices/.test(name) ? 900000 : 200000, STARTS * 15000)).unref())]); } catch (e) { ok(name + ": ran to the end", false, e.message.split("\n")[0]); }
+      try { await Promise.race([fn.call(ctx), new Promise((_, no) => setTimeout(() => no(new Error("took too long")), Math.max(/^whoever asks|left open can be pressed$|never notices|^the phone bar$|in the phone bar$/.test(name) ? 900000 : 200000, STARTS * 15000)).unref())]); } catch (e) { ok(name + ": ran to the end", false, e.message.split("\n")[0]); }
       const held = [...(state.phoneSlow || []), ...(state.casesHeld || [])]; Object.assign(state, { phoneSlow: null, slowPicture: false, casesSlow: false, casesHeld: null, casesDown: false, phoneDown: false, phoneBlank: false, readFails: false, on: true }); held.forEach((f) => f());
       ran.push(name); say(false);
     }

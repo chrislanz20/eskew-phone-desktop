@@ -21,6 +21,8 @@ export const COMMANDS = {
   "bar-forward": "drop",
   "bar-reload": "drop",
   chrome: "drop",
+  item: "drop", // Calls, Texts, Voicemail, Chat, More on the phone bar: the page goes to another screen
+  "text-reply": "drop",
   "calls-to-file": "drop-page", // it clicks on the case page: not while that alone is covered either
   // Links and buttons on the two sites, and Call links from any program.
   "open-case": "drop",
@@ -43,6 +45,9 @@ export const COMMANDS = {
   "go-back": "works",
   // They only move the phone panel, and somebody in a call may need it to hang up.
   phone: "works",
+  "call-button": "works", // Mute, Hold, Transfer, Notes, End: the phone page's own
+  "text-later": "works",
+  "bar-keys": "works", // the keyboard goes to the phone bar
   close: "works",
   wide: "works",
   narrow: "works",
@@ -90,6 +95,9 @@ export const NO_GATE: Record<string, string> = {
   "eskew:person": "who is signed in",
   "eskew:sign-out-stands": "a question about the yes it already got",
   "eskew:stay-signed-in": "the answer to Sign out, given on the phone page",
+  "bar:say": "what the phone bar shows",
+  "bar:hear": "the phone page listens now: it is told whether it is on the screen",
+  "bar:new-text": "a card, and nothing on a page moves for it",
   "shell:ready": "the bar has loaded",
   "cases:going-to": "remembered for the page's own question",
   "cases:box-over": "its own print window is closed",

@@ -2,7 +2,7 @@
 // Electron so `npm run check:one-window` can test them in plain node.
 //
 // The window: Cases fills it. The phone is the REAL phone site, always loaded,
-// in a panel on the right that slides in and out. The switch is per person and
+// in a small panel over it, opened from a slim bar along the bottom. The switch is per person and
 // OFF unless the phone site says a literal `true` (see case-rules.ts).
 
 import { DIAL_SCHEME, parseDialLink, parseOpenLink, type DialRequest } from "./dial-link";
@@ -11,28 +11,41 @@ export const PHONE_ORIGIN = "https://eskewphone.info";
 export const CASES_ORIGIN = "https://eskew-os.vercel.app";
 
 export const BAR_H = 40;
+/** The phone bar along the bottom, while Cases is on the screen. */
+export const LINE_H = 38;
 export const PANEL_W = 400;
-/** Under this many pixels the panel lies over the case instead of squeezing it. */
-export const COVER_BELOW = 1000;
+/** The panel's own top: its name, "Open full page" and the X (assets/panel.html). */
+export const HEAD_H = 42;
+/** Round its corners, and room around it for its shadow. */
+export const ROUND = 10;
+export const SHADE = 10;
+const GAP = 12;
+const TALL = 720;
+const NOTE = { width: 320, height: 148 };
 
 export type Panel = "closed" | "open" | "wide";
 export type Rect = { x: number; y: number; width: number; height: number };
 
-/** Where the two sites sit. A closed panel is parked just past the right edge at
-    full size: never hidden, never resized to nothing, so the phone page keeps
-    running exactly as if it were on screen. */
-export function layout(width: number, height: number, panel: Panel): { cases: Rect; phone: Rect } {
-  const h = Math.max(0, height - BAR_H);
-  const pw = Math.min(PANEL_W, width);
-  const squeeze = panel === "open" && width >= COVER_BELOW;
-  // Wide: the phone covers everything; the case keeps the size it had with the
-  // panel open, so going back moves nothing.
-  const casesW = squeeze || (panel === "wide" && width >= COVER_BELOW) ? width - pw : width;
+/** Where everything sits. Cases never moves or changes size for the phone: the panel lies over it, just above
+    the phone bar. A closed panel is parked just past the right edge at full size: never hidden, never resized,
+    so the phone page keeps running exactly as if it were on screen. `frame` is the panel's own edge and top,
+    `note` the small card of a new text: each with its shadow. */
+export function layout(width: number, height: number, panel: Panel): { cases: Rect; phone: Rect; frame: Rect; note: Rect } {
+  const under = Math.max(0, height - BAR_H), h = Math.max(0, under - LINE_H), floor = BAR_H + h - GAP;
+  const pw = Math.max(0, Math.min(PANEL_W, width - 2 * GAP - 2)), ph = Math.max(0, Math.min(TALL, h - 2 * GAP) - HEAD_H - 1);
+  const card = { x: width - GAP - pw - 2, y: floor - ph - HEAD_H - 1, width: pw + 2, height: ph + HEAD_H + 1 };
   const phone: Rect =
     panel === "wide"
-      ? { x: 0, y: BAR_H, width, height: h }
-      : { x: panel === "open" ? width - pw : width, y: BAR_H, width: pw, height: h };
-  return { cases: { x: 0, y: BAR_H, width: casesW, height: h }, phone };
+      ? { x: 0, y: BAR_H, width, height: under }
+      : { x: panel === "open" ? card.x + 1 : width, y: card.y + HEAD_H, width: pw, height: ph };
+  const right = panel === "open" && card.x - GAP >= NOTE.width ? card.x : width; // beside the panel, never under it
+  const grown = (r: Rect): Rect => ({ x: r.x - SHADE, y: r.y - SHADE, width: r.width + 2 * SHADE, height: r.height + 2 * SHADE });
+  return {
+    cases: { x: 0, y: BAR_H, width, height: h },
+    phone,
+    frame: grown(card),
+    note: grown({ x: right - GAP - NOTE.width, y: floor - NOTE.height, ...NOTE }),
+  };
 }
 
 export function isPhoneUrl(raw: string): boolean {

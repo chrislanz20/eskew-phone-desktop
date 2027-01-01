@@ -21,6 +21,7 @@ jobs:
       matrix:
         include:
           - { name: "moves", more: '--only "a live call never notices that the phone moves"' }
+          - { name: "bar", more: '--only "the phone bar|a call in the phone bar|the phone starts closed, and the way they left it|a panel that a call opened closes again|a ring never takes the keyboard|sound and wake during a call"' }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4
@@ -31,6 +32,14 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: |
+          npm run check:one-window
+          npm run check:orders
+          npm run check:cover
+          npm run check:typing
+          npm run check:dial-link
+          npm run check:ring-focus
+        if: matrix.name == 'bar'
       - run: npm run build:ts && node test/one-window/run.js --out "shots/${{ matrix.name }}" ${{ matrix.more }}
       - uses: actions/upload-artifact@v4
         if: always()

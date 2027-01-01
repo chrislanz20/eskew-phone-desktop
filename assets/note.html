@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+    <title>New text</title>
+    <style>
+      :root { --line: #dedad7; --ink: #241f1b; --soft: #6b625b; --brick: #771605; }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; font: 13px/1.4 -apple-system, "Segoe UI", system-ui, sans-serif; color: var(--ink); user-select: none; cursor: default; }
+      /* 10px around it for the shadow (SHADE in src/one-window.ts). */
+      #card { position: absolute; inset: 10px; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 2px 9px rgba(36, 31, 27, 0.16); }
+      button { font: inherit; font-weight: 500; color: inherit; background: none; border: 0; border-radius: 6px; height: 28px; padding: 0 9px; white-space: nowrap; }
+      button:hover { background: #f0eeec; }
+      button:focus-visible { outline: 2px solid var(--brick); outline-offset: -2px; }
+      .grow { flex: 1; }
+      #card { display: flex; flex-direction: column; padding: 11px 14px 12px; }
+      #first { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--soft); }
+      #name { margin-top: 4px; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #words { flex: 1; margin-top: 1px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; max-height: 2.8em; overflow-wrap: anywhere; }
+      #go { display: flex; gap: 8px; margin-top: auto; }
+      #go button { height: 30px; padding: 0 14px; border: 1px solid var(--line); }
+      #go #reply { background: var(--brick); border-color: var(--brick); color: #fff; }
+      #go #reply:hover { background: #5d1104; }
+      #reply:focus-visible { outline-color: #fff; }
+    </style>
+  </head>
+  <body>
+    <div id="card" role="status">
+      <div id="first"><span>New text</span><span>Just now</span></div>
+      <div id="name"></div>
+      <div id="words"></div>
+      <div id="go"><button data-id="text-reply" id="reply">Reply</button><button data-id="text-later" id="later">Later</button></div>
+    </div>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      let n = null; // a press counts only for the text it was made on
+      document.addEventListener("click", (e) => {
+        const b = e.target.closest("button");
+        if (b) window.shell.press(b.dataset.id, n);
+        else window.shell.press("blank");
+      });
+      window.shell.onState((s) => {
+        if (!s) return;
+        n = s.n;
+        $("name").textContent = s.name;
+        $("words").textContent = s.words;
+        $("reply").setAttribute("aria-label", `Reply to ${s.name}`);
+      });
+    </script>
+  </body>
+</html>

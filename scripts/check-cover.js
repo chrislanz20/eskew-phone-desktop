@@ -16,6 +16,8 @@
 //   C  a live call is never dropped by a page that loads again
 //   E  an end the app made itself is no crash: only two real ones within 30 seconds close a window
 //   M  a page that crashed is mended once nothing is about to end, every window of them
+//   A  a button of the phone bar counts only for the call it was drawn for, and nothing on that bar
+//      sends the phone page anywhere while all is covered
 //   D  what a person presses while all is covered does nothing, then or later
 //   H  while Cases isn't shown (signed out), nothing a case page does reaches the person: no window
 //      (asked for then, or a moment before), no notice or question, no link, no download, no box, no
@@ -116,7 +118,8 @@ class Contents extends EventEmitter {
   /** What typing-preload.ts answers: nothing about pictures still coming. */
   send(channel, ...a) {
     if (this.gone || this.crashed) return;
-    if (channel === "shell:state") return day.sees(a[0]);
+    if (channel === "shell:state") return this === day.win.webContents ? day.sees(a[0]) : undefined; // the top of the panel and the card of a text get their own
+    if (channel === "bar:ask") return day.askedOfThePhone(a[0]);
     if (channel === "cases:calls-to-file") return this.whenAwake(() => (day.shell.mayFile ? day.shell.mayFile() : !day.shell.may || day.shell.may("calls-to-file")) && this.clicked()); // cases-preload.ts
     if (!this.url) return; // a window still waiting for its page has nobody in it to answer (seen on Windows), nor has one another page wrote into (Electron 45, measured Dec 31)
     if (channel !== "typing:look") return;
@@ -135,7 +138,7 @@ class Contents extends EventEmitter {
     if (!/marks/.test(code)) return Promise.resolve();
     return new Promise((r) => { const go = () => (this.pictures ? (this.whenLoaded ??= []).push(go) : this.whenAwake(() => r([...this.words.map((w) => w.id), ...(this.guard && this.words.length && /if \(true\)/.test(code) ? ["asks"] : [])]))); go(); });
   }
-  loadFile(file, o = {}) { this.loads++; this.shows = o.search; if (this.cover) { this.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, url: "file://" + file }); setTimeout(() => this.takesKeys(), 1); return Promise.resolve(); } if (o.search === "stopped") day.saysStopped(); return this.goes("file://" + file, true); }
+  loadFile(file, o = {}) { this.loads++; this.drawn = /panel\.html|note\.html/.test(file); this.shows = o.search; if (this.cover) { this.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, url: "file://" + file }); setTimeout(() => this.takesKeys(), 1); return Promise.resolve(); } if (o.search === "stopped") day.saysStopped(); return this.goes("file://" + file, true); }
   loadURL(url) { return this.goes(url, true); }
   reload() { const at = this.getURL(); return this.goes(this === day.phone && at.startsWith("file:") ? PHONE + "/calls" : at, true); } reloadIgnoringCache() { return this.reload(); }
   /** One trip, as the browser engine makes it. */
@@ -183,7 +186,7 @@ class View extends EventEmitter {
   addChildView(v, ...at) { this.children = this.children.filter((x) => x !== v); this.children.splice(at.length ? at[0] ?? 0 : this.children.length, 0, v); }
   removeChildView(v) { this.children = this.children.filter((x) => x !== v); }
   setBounds(b) { this.b = b; this.emit("bounds-changed"); } getBounds() { return this.b; }
-  setVisible(on) { this.on_ = on; if (!on && focused === this.webContents) focused = null; } setBackgroundColor() {}
+  setVisible(on) { this.on_ = on; if (!on && focused === this.webContents) focused = null; } setBackgroundColor() {} setBorderRadius() {}
 }
 class Window extends EventEmitter {
   static all = [];
@@ -322,7 +325,7 @@ class Day {
     return this.coversOn(all, own).some((v) => v.b.x <= b.x && v.b.y <= b.y && v.b.x + v.b.width >= b.x + b.width && v.b.y + v.b.height >= b.y + b.height);
   }
   /** The covers right above that page and under the next one: with the phone full size, a cover of its own lies over Cases too, and isn't Cases' own. */
-  coversOn(all, own) { const next = all.findIndex((v, i) => i > own && !v.webContents.cover); return all.slice(own + 1, next < 0 ? undefined : next).filter((v) => v.on_ && v.webContents.cover); }
+  coversOn(all, own) { const next = all.findIndex((v, i) => i > own && !v.webContents.cover); return all.slice(own + 1, next < 0 ? undefined : next).filter((v) => v.on_ && v.webContents.cover && !v.webContents.drawn); }
   coverOf(p) { const all = this.windowOf(p).contentView.children; return this.coversOn(all, all.findIndex((v) => v.webContents === p))[0]?.webContents; }
 
   /** Click on it, then type a word: what gets there, gets there. */
@@ -467,6 +470,18 @@ class Day {
     if (this.covered(this.phone)) this.failed = new Broken("P", "a call came in and the phone is still covered");
     if (this.approved) this.failed = new Broken("P", "a call came in and the app still goes");
   }
+  /** Rule A, the phone bar: a call button counts only for the call it was drawn for, and nothing sends the page
+      anywhere while it is covered. */
+  askedOfThePhone(ask) {
+    if (ask.call && ask.call !== this.line) this.failed = new Broken("A", `${ask.do} for the call ${ask.call}, and the call is ${this.line}`);
+    if ((ask.do === "go" || ask.do === "thread") && this.shell.locked) this.failed = new Broken("A", `the page is sent to ${ask.to || ask.number} while all is covered`);
+    if (ask.do !== "panel") seen.askedOfThePhone = (seen.askedOfThePhone || 0) + 1;
+  }
+  /** What the phone page says of itself now. */
+  barSays() {
+    this.line = this.call?.answered ? (this.line ||= `CA${++this.word}`) : null;
+    this.shell.heardBar?.({ status: { text: "Available", more: "", tone: "ok" }, counts: { calls: 0, texts: 2, voicemail: 0, chat: 0 }, at: this.one(["calls", "texts", "voicemail", "chat", "more", "call"]), title: "x", asks: this.r() < 0.1, call: this.line && { id: this.line, name: "Pat Sample", seconds: 5 } });
+  }
   steps() {
     const typed = this.one(this.pages()), child = this.children.find((w) => !w.gone), c = this.cases?.gone ? null : this.cases;
     return {
@@ -505,6 +520,9 @@ class Day {
       ring: () => this.rings(false), answer: () => this.rings(true), hangUp: () => { const was = this.call; this.call = null; this.untold = false; this.shell.callChanged ? this.shell.callChanged() : was && this.shell.onCallActive(false); },
       yes: () => this.press(true), no: () => this.press(false),
       back: () => this.goBack(typed), panel: () => this.shell.press("phone"), wide: () => this.shell.press(this.shell.isWide() ? "narrow" : "wide"), barCrash: () => this.shell.ready(),
+      barSays: () => this.barSays(), barQuiet: () => this.shell.heardBar?.(null), item: () => this.shell.press("item", this.one(["calls", "texts", "voicemail", "chat", "more", "nowhere"])), barKeys: () => this.cmd("bar-keys", null, () => {}),
+      callButton: () => this.shell.press(`call-${this.one(["mute", "hold", "transfer", "notes", "end", "call", "answer"])}`, this.r() < 0.7 ? this.line : "CA0"),
+      newText: () => this.shell.newText?.({ name: "Pat Sample", words: "Running late", number: "+13175550100" }), textReply: () => this.shell.press(this.one(["text-reply", "text-later"]), this.r() < 0.8 ? this.shell.note?.n : 0), blank: () => this.shell.press("blank"),
     };
   }
   /** What held a page up is gone: it does what waited, and Electron says that it answers again. */
@@ -890,7 +908,7 @@ const COVERS = {
   "Quit, with Cases turned on meanwhile": async (d) => { d.shell.showCases("none"); d.cases = null; d.phone.hung = true; d.end("Close anyway"); await pass(400); d.shell.showCases("show"); },
   "Quit, with a crashed page waiting for its repair": async (d) => { d.second(); d.cases.hung = true; d.end("Close anyway"); await pass(400); d.children[0].webContents.dies(true); await pass(10); },
 };
-const ABOUT = (d, name) => ({ zoom: 0.5, "open-case": CASES + "/other", "case-link": "https://example.com/", "phone-link": "https://example.com/", dial: { number: "3175550100" }, "go-back": d.coverOf(d.cases || d.phone), "phone-item": null, "case-phone-item": d.cases, "case-tell": ["made up"] })[name];
+const ABOUT = (d, name) => ({ zoom: 0.5, "open-case": CASES + "/other", "case-link": "https://example.com/", "phone-link": "https://example.com/", dial: { number: "3175550100" }, "go-back": d.coverOf(d.cases || d.phone), "phone-item": null, "case-phone-item": d.cases, "case-tell": ["made up"], item: "texts", "call-button": ["mute", "CA1"], "text-reply": 1, "text-later": 1 })[name];
 async function table(run) {
   let COMMANDS, FROM_CASES; try { ({ COMMANDS, FROM_CASES = new Set() } = require(path.join(DIST, "commands.js"))); } catch { return console.log("BROKEN no table of commands"), 1; }
   let bad = 0, n = 0;

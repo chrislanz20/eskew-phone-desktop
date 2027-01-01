@@ -1372,10 +1372,18 @@ app.whenReady().then(() => {
     if (one && fromPhone(event)) one.command("open-phone");
   });
   ipcMain.on("shell:ready", (e) => {
-    if (one && e.sender === one.win.webContents) one.ready();
+    if (one?.isDrawn(e.sender)) one.ready(e.sender);
   });
+  // The phone bar: what it shows comes from the phone page, and only from there.
+  ipcMain.on("bar:say", (e, bar: unknown) => {
+    if (one && fromPhone(e)) one.heardBar(bar);
+  });
+  ipcMain.on("bar:hear", (e) => {
+    if (one && fromPhone(e)) one.tellPanel(true);
+  });
+  ipcMain.handle("bar:new-text", (e, text: unknown) => !!one && fromPhone(e) && one.newText(text));
   ipcMain.on("shell:press", (e, id: unknown, n: unknown) => {
-    if (one && e.sender === one.win.webContents && typeof id === "string") one.press(id, n);
+    if (one?.isDrawn(e.sender) && typeof id === "string") one.press(id, n);
     else if (one?.isCover(e.sender) && id === "go-back") one.command("go-back", e.sender);
   });
   ipcMain.on("cases:phone-item", (e) => {

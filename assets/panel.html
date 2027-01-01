@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+    <title>Phone panel</title>
+    <style>
+      :root { --line: #dedad7; --ink: #241f1b; --soft: #6b625b; --brick: #771605; }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; font: 13px/1.4 -apple-system, "Segoe UI", system-ui, sans-serif; color: var(--ink); user-select: none; cursor: default; }
+      /* 10px around it for the shadow (SHADE in src/one-window.ts). */
+      #card { position: absolute; inset: 10px; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 2px 9px rgba(36, 31, 27, 0.16); }
+      button { font: inherit; font-weight: 500; color: inherit; background: none; border: 0; border-radius: 6px; height: 28px; padding: 0 9px; white-space: nowrap; }
+      button:hover { background: #f0eeec; }
+      button:focus-visible { outline: 2px solid var(--brick); outline-offset: -2px; }
+      .grow { flex: 1; }
+      /* The phone page lies over all but the top. */
+      #top { height: 41px; display: flex; align-items: center; gap: 2px; padding: 0 6px 0 14px; }
+      #title { font-size: 14px; font-weight: 600; }
+      #wide { text-decoration: underline; text-underline-offset: 3px; color: var(--soft); }
+      svg { width: 16px; height: 16px; display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+      #close { width: 30px; padding: 0 7px; }
+    </style>
+  </head>
+  <body>
+    <div id="card">
+      <div id="top">
+        <span id="title">Phone</span>
+        <span class="grow"></span>
+        <button data-id="calls-to-file">Calls to file</button>
+        <button data-id="wide" id="wide">Open full page</button>
+        <button data-id="close" id="close" title="Close" aria-label="Close the phone panel"><svg viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8" /></svg></button>
+      </div>
+    </div>
+    <script>
+      document.addEventListener("click", (e) => {
+        const b = e.target.closest("button");
+        window.shell.press(b ? b.dataset.id : "blank");
+      });
+      document.addEventListener("keydown", (e) => e.key === "Escape" && window.shell.press("blank"));
+      window.shell.onKeys(() => document.getElementById("close").focus());
+      window.shell.onState((s) => {
+        document.getElementById("title").textContent = s.title;
+        document.querySelector('[data-id="calls-to-file"]').style.display = s.filing ? "" : "none";
+      });
+    </script>
+  </body>
+</html>

@@ -1,4 +1,4 @@
-import { ipcRenderer, webFrame } from "electron";
+import { contextBridge, ipcRenderer, webFrame } from "electron";
 
 // The phone site inside the one-window app only. A new text or an alert is a
 // notification the page makes itself, and clicking one opens it on that page: with
@@ -19,3 +19,14 @@ void webFrame.executeJavaScript(`(() => {
 })()`);
 
 window.addEventListener(CLICKED, () => ipcRenderer.send(CLICKED));
+
+// The phone bar along the bottom of the window (src/phone-bar.ts). This function IS how the page knows that the app
+// has one: in a browser, in the phone apps and in the app without the one window it isn't there.
+contextBridge.exposeInMainWorld("eskewPhoneBar", {
+  say: (bar: unknown) => ipcRenderer.send("bar:say", bar),
+  newText: (text: unknown): Promise<boolean> => ipcRenderer.invoke("bar:new-text", text),
+  onAsk: (hear: (ask: unknown) => void) => {
+    ipcRenderer.on("bar:ask", (_e, ask) => hear(ask));
+    ipcRenderer.send("bar:hear");
+  },
+});

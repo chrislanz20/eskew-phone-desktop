@@ -5,18 +5,17 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
     <title>Eskew Phone</title>
     <style>
-      /* Left half: the case site's paper, ink and brick. Right half: the phone
-         site's charcoal. Each part of the bar belongs to the page under it. */
-      :root { --paper: #f6f6f6; --line: #e3e3e3; --ink: #241f1b; --soft: #4d453e; --brick: #771605; --coal: #171b22; --coal-line: #262b34; }
+      /* The case site's paper, ink and brick. With the phone full size the top bar is
+         the phone site's charcoal: it belongs to the page under it. */
+      :root { --green: #1f7a46; --red: #b3261e; --paper: #f6f6f6; --line: #e3e3e3; --ink: #241f1b; --soft: #4d453e; --brick: #771605; --coal: #171b22; --coal-line: #262b34; }
       * { box-sizing: border-box; }
       html, body { margin: 0; height: 100%; overflow: hidden; background: var(--paper); font: 13px/1 -apple-system, "Segoe UI", system-ui, sans-serif; color: var(--ink); user-select: none; cursor: default; }
       #bar { position: absolute; inset: 0 0 auto 0; height: 40px; display: flex; -webkit-app-region: drag; }
       #left { flex: 1; min-width: 0; display: flex; align-items: center; gap: 2px; padding: 0 10px 0 8px; border-bottom: 1px solid var(--line); }
       .mac #left, .mac.wide #right { padding-left: 82px; }
       #right { display: none; align-items: center; gap: 2px; padding: 0 8px 0 16px; background: var(--coal); color: #fff; border-bottom: 1px solid var(--coal-line); }
-      .open #right { display: flex; flex: none; }
       .wide #left { display: none; }
-      .wide #right { display: flex; flex: 1; width: auto !important; }
+      .wide #right { display: flex; flex: 1; }
       button { -webkit-app-region: no-drag; font: inherit; font-weight: 500; color: inherit; background: none; border: 0; border-radius: 6px; height: 28px; padding: 0 9px; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
       button.icon { width: 30px; padding: 0; justify-content: center; }
       #left button:hover:enabled { background: #e9e8e7; }
@@ -26,13 +25,7 @@
       svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
       .grow { flex: 1; }
       .title { font-weight: 600; }
-      .open #phone { display: none; }
-      .dot { width: 8px; height: 8px; border-radius: 50%; display: none; }
-      [data-phone="ringing"] .dot, [data-phone="call"] .dot { display: block; background: #1f9d57; }
-      [data-phone="signin"] .dot, [data-phone="offline"] .dot { display: block; background: #d97706; }
-      #narrow { display: none; }
-      .wide #narrow { display: inline-flex; }
-      .wide #wide, .wide #close, .wide #phone-title { display: none; }
+      .wide #phone-title { display: none; }
       /* Nobody's cases are on screen: the phone has the window to itself. */
       .solo #narrow, .solo [data-id="calls-to-file"] { display: none; }
       .solo #phone-title { display: inline; }
@@ -50,7 +43,41 @@
       @keyframes go { from { left: -30%; } to { left: 100%; } }
       @media (prefers-reduced-motion: reduce) { #loading { animation: none; width: 100%; } }
       /* Windows puts its own window buttons at the right end of this bar. */
-      #right, #notice, body:not(.open):not(.wide) #left { padding-right: calc(10px + 100vw - env(titlebar-area-width, 100vw)); }
+      #right, #notice, #left { padding-right: calc(10px + 100vw - env(titlebar-area-width, 100vw)); }
+
+      /* The phone bar. */
+      #line { display: none; position: absolute; inset: auto 0 0 0; height: 38px; align-items: center; gap: 2px; padding: 0 10px 0 14px; background: #fff; border-top: 1px solid var(--line); font-size: 12.5px; }
+      .line #line { display: flex; }
+      #line button { height: 28px; color: var(--soft); flex: none; }
+      #line button:hover { background: #f0eeec; }
+      #line svg { width: 15px; height: 15px; }
+      #status { display: flex; align-items: center; gap: 7px; margin-right: 12px; font-weight: 500; color: var(--soft); white-space: nowrap; }
+      .dot { width: 8px; height: 8px; border-radius: 50%; background: #b06a00; flex: none; }
+      .dot.ok { background: #1f9d57; }
+      #line .item[aria-pressed="true"] { background: #f7e9e6; color: var(--brick); font-weight: 600; }
+      .count { min-width: 17px; height: 17px; padding: 0 5px; border-radius: 9px; background: var(--brick); color: #fff; font-size: 11px; font-weight: 600; line-height: 17px; text-align: center; }
+      .count:empty { display: none; }
+      #call { display: none; align-items: center; gap: 6px; height: 30px; padding: 0 3px 0 4px; border-radius: 8px; background: #e6f2ea; min-width: 0; }
+      .calling #call { display: flex; }
+      #line #who { flex: 0 1 auto; min-width: 0; height: 26px; padding: 0 8px; color: #174f2f; gap: 8px; }
+      #line #who:hover { background: #d6e9dd; }
+      #name { overflow: hidden; text-overflow: ellipsis; font-weight: 600; max-width: 230px; line-height: 1.4; }
+      #time { font-variant-numeric: tabular-nums; }
+      #line #call button:not(#who) { height: 24px; padding: 0 10px; background: #fff; border: 1px solid #c3d8cb; color: #174f2f; }
+      #line #call button:not(#who):hover:enabled { background: #f3f9f5; }
+      #line #call button[aria-pressed="true"] { background: #174f2f; border-color: #174f2f; color: #fff; }
+      #line #call button:disabled { color: #7f948a; }
+      #line #call #call-notes { background: var(--green); border-color: var(--green); color: #fff; }
+      #line #call #call-notes:hover { background: #196339; }
+      #line #call #call-end { background: var(--red); border-color: var(--red); color: #fff; }
+      #line #call #call-end:hover { background: #8f1d17; }
+      [hidden] { display: none !important; }
+      /* In a call there is no room for the words in a narrower window: the icons and counts stay, and a screen reader still hears the words. */
+      @media (max-width: 1180px) {
+        .calling .item .word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+        .calling #name { max-width: 170px; }
+      }
+      @media (max-width: 800px) { .calling #status { display: none; } .calling #name { max-width: 90px; } }
     </style>
   </head>
   <body>
@@ -61,26 +88,91 @@
         <button class="icon" data-id="reload" title="Reload Cases" aria-label="Reload Cases"><svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v2.7h-2.7" /></svg></button>
         <span class="grow"></span>
         <button data-id="chrome" title="Open this page in Chrome">Open in Chrome<svg viewBox="0 0 16 16"><path d="M9 3h4v4M13 3 7.5 8.5M12 9.5V12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h2.5" /></svg></button>
-        <button data-id="phone" id="phone"><i class="dot"></i><svg viewBox="0 0 16 16"><path d="M5.3 2.5H3.6C3 2.5 2.5 3 2.5 3.7c.3 5.2 4.6 9.500 9.800 9.800.7 0 1.200-.5 1.200-1.100v-1.700l-2.800-1.200-1.200 1.500a8 8 0 0 1-4.500-4.500l1.500-1.200z" /></svg><span id="phone-label">Phone</span></button>
       </div>
       <div id="right">
         <button data-id="narrow" id="narrow"><svg viewBox="0 0 16 16"><path d="M10 3 5 8l5 5" /></svg>Back to Cases</button>
         <span class="title" id="phone-title">Phone</span>
         <span class="grow"></span>
         <button data-id="calls-to-file">Calls to file</button>
-        <button class="icon" data-id="wide" id="wide" title="Open the phone full size" aria-label="Open the phone full size"><svg viewBox="0 0 16 16"><path d="M9.500 2.500h4v4M6.500 13.500h-4v-4M13.500 2.500l-4.500 4.500M2.500 13.500 7 9" /></svg></button>
-        <button class="icon" data-id="close" id="close" title="Close the phone" aria-label="Close the phone"><svg viewBox="0 0 16 16"><path d="m6 3 5 5-5 5M13.500 3v10" /></svg></button>
       </div>
     </div>
     <div id="loading"></div>
+    <div id="line" role="toolbar" aria-label="Phone">
+      <span id="status"><i class="dot"></i><span id="status-text"></span></span>
+      <button data-id="phone" id="phone"><i class="dot"></i><svg viewBox="0 0 16 16"><path d="M5.3 2.5H3.6C3 2.5 2.5 3 2.5 3.7c.3 5.2 4.6 9.500 9.800 9.800.7 0 1.200-.5 1.200-1.100v-1.700l-2.800-1.200-1.200 1.500a8 8 0 0 1-4.500-4.500l1.500-1.200z" /></svg><span id="phone-label">Phone</span></button>
+      <button class="item" data-id="item" data-about="calls"><svg viewBox="0 0 16 16"><path d="M5.3 2.5H3.6C3 2.5 2.5 3 2.5 3.7c.3 5.2 4.6 9.500 9.800 9.800.7 0 1.200-.5 1.200-1.100v-1.700l-2.800-1.200-1.200 1.500a8 8 0 0 1-4.500-4.500l1.500-1.200z" /></svg><span class="word">Calls</span><b class="count"></b></button>
+      <button class="item" data-id="item" data-about="texts"><svg viewBox="0 0 16 16"><path d="M13.500 7.500c0 2.800-2.500 5-5.500 5-.8 0-1.600-.2-2.300-.5L2.500 13l1-2.600c-.6-.8-1-1.800-1-2.900 0-2.800 2.500-5 5.500-5s5.500 2.200 5.500 5z" /></svg><span class="word">Texts</span><b class="count"></b></button>
+      <button class="item" data-id="item" data-about="voicemail"><svg viewBox="0 0 16 16"><circle cx="4.300" cy="8" r="2.600" /><circle cx="11.700" cy="8" r="2.600" /><path d="M4.300 10.600h7.400" /></svg><span class="word">Voicemail</span><b class="count"></b></button>
+      <button class="item" data-id="item" data-about="chat"><svg viewBox="0 0 16 16"><path d="M10.500 2.500h-7a1 1 0 0 0-1 1v7l2-2h6a1 1 0 0 0 1-1v-4a1 1 0 0 0-1-1zM7 11v.5a1 1 0 0 0 1 1h3.500l2 2v-7a1 1 0 0 0-1-1" /></svg><span class="word">Chat</span><b class="count"></b></button>
+      <button class="item" data-id="item" data-about="more"><svg viewBox="0 0 16 16"><path d="M3.500 8h.01M8 8h.01M12.500 8h.01" stroke-width="2.400" /></svg><span class="word">More</span></button>
+      <span class="grow"></span>
+      <div id="call" role="group" aria-label="This call">
+        <button data-id="call-call" id="who" title="Show the call"><span id="name"></span><span id="time"></span></button>
+        <button data-id="call-mute" id="call-mute">Mute</button>
+        <button data-id="call-hold" id="call-hold">Hold</button>
+        <button data-id="call-transfer" id="call-transfer">Transfer</button>
+        <button data-id="call-notes" id="call-notes">Notes</button>
+        <button data-id="call-end" id="call-end">End</button>
+      </div>
+    </div>
     <div id="notice" role="alert"><span id="words"></span><span class="grow"></span></div>
     <script>
       const $ = (id) => document.getElementById(id);
       const labels = { ok: "Phone", ringing: "Ringing", call: "On a call", signin: "Sign in to Phone", offline: "Phone is offline" };
       document.addEventListener("click", (e) => {
         const b = e.target.closest("button");
-        if (b) window.shell.press(b.dataset.id, b.notice);
+        if (b) window.shell.press(b.dataset.id, b.notice ?? b.dataset.about);
+        else if (e.target.closest("#line")) window.shell.press("blank"); // the keyboard stays where they work
       });
+      document.addEventListener("keydown", (e) => e.key === "Escape" && window.shell.press("blank"));
+      // F6, or the app's menu: the keyboard comes to the phone bar.
+      window.shell.onKeys(() => {
+        const all = [...document.querySelectorAll("#line button")].filter((b) => b.offsetParent && !b.disabled);
+        (all.find((b) => b.getAttribute("aria-pressed") === "true") || all[0])?.focus();
+      });
+      const names = { calls: ["Calls", "missed call", "missed calls"], texts: ["Texts", "new text", "new texts"], voicemail: ["Voicemail", "new voicemail", "new voicemails"], chat: ["Chat", "new message", "new messages"], more: ["More"] };
+      const time = (s) => { const two = (n) => String(n).padStart(2, "0"), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return (h ? h + ":" + two(m) : m) + ":" + two(s % 60); };
+      /** All of it is the phone page's own word (src/phone-bar.ts). Without one there is one button: Phone. */
+      function drawLine(s) {
+        const bar = s.phone === "signin" || s.phone === "offline" ? null : s.bar, call = bar && bar.call;
+        document.body.classList.toggle("line", s.line);
+        document.body.classList.toggle("calling", !!call);
+        $("status").hidden = !bar;
+        $("phone").hidden = !!bar;
+        $("phone-label").textContent = labels[s.phone] || "Phone";
+        $("phone").setAttribute("aria-expanded", s.panel === "open");
+        const dot = $("phone").querySelector(".dot");
+        dot.hidden = s.phone === "ok";
+        dot.className = "dot " + (s.phone === "ringing" || s.phone === "call" ? "ok" : "");
+        for (const b of document.querySelectorAll(".item")) {
+          b.hidden = !bar;
+          if (!bar) continue;
+          const id = b.dataset.about, n = bar.counts[id] || 0, [word, one, many] = names[id];
+          b.setAttribute("aria-pressed", s.panel === "open" && bar.at === id);
+          b.setAttribute("aria-label", n ? `${word}, ${n} ${n === 1 ? one : many}` : word);
+          b.title = n ? `${n} ${n === 1 ? one : many}` : word;
+          const count = b.querySelector(".count");
+          if (count) count.textContent = n ? (n > 99 ? "99+" : n) : "";
+        }
+        if (!bar) return;
+        const busy = s.phone === "ringing" || s.phone === "call" || call;
+        $("status-text").textContent = s.phone === "ringing" ? "Ringing" : call && call.held ? "On hold" : busy ? "On a call" : bar.status.text;
+        $("status").title = busy ? "" : bar.status.more;
+        $("status").querySelector(".dot").className = "dot " + (busy || bar.status.tone === "ok" ? "ok" : "");
+        for (const b of document.querySelectorAll("#call button")) b.dataset.about = call ? call.id : "";
+        if (!call) return;
+        $("name").textContent = call.name;
+        $("time").textContent = time(call.seconds);
+        $("who").setAttribute("aria-label", `Show the call with ${call.name}, ${time(call.seconds)}`);
+        $("call-mute").textContent = call.muted ? "Unmute" : "Mute";
+        $("call-mute").setAttribute("aria-pressed", call.muted);
+        $("call-mute").disabled = call.held;
+        $("call-mute").title = call.held ? "They can't hear you while the call is on hold" : "";
+        $("call-hold").textContent = call.held ? "Resume" : "Hold";
+        $("call-hold").setAttribute("aria-pressed", call.held);
+        $("call-transfer").hidden = !call.canTransfer;
+        $("call-notes").hidden = !call.canNotes;
+      }
       // Every notice gets buttons of its own. One pressed (mouse, Space or Enter) on a
       // notice that is gone by the time it is let go presses nothing on the next one.
       let drawn = null;
@@ -110,8 +202,7 @@
         c.toggle("loading", s.loading);
         c.toggle("notice", !!s.notice);
         document.body.dataset.phone = s.phone;
-        $("right").style.width = s.panelW + "px";
-        $("phone-label").textContent = labels[s.phone] || "Phone";
+        drawLine(s);
         document.querySelector('[data-id="back"]').disabled = !s.canBack;
         document.querySelector('[data-id="forward"]').disabled = !s.canForward;
         draw(s.notice);

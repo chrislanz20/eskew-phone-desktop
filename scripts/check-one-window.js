@@ -29,17 +29,33 @@ eq([o.caseView(offNow), o.caseView(o.ownerHears(offNow, "a", true)), o.ownerHear
 const up = o.arrived();
 eq([o.whenSlow(o.opened(o.NO_PAGE), true), o.whenSlow(o.opened(up), false), o.whenSlow(up, false), o.whenSlow(up, true)], ["message", "stop", "nothing", "message"]);
 
-// Where things sit, at every width a window can have. The phone page always has
-// a real size, and nothing is ever left uncovered.
-for (let w = 700; w <= 2600; w += 7) {
-  const shut = r.layout(w, 800, "closed"), open = r.layout(w, 800, "open"), wide = r.layout(w, 800, "wide");
-  eq(shut.cases.width, w, "closed: Cases fills it");
-  assert(shut.phone.x >= w && shut.phone.width === 400 && shut.phone.height === 760);
-  eq(open.phone.x + open.phone.width, w, "open: against the right edge");
-  eq(open.cases.width, w < 1000 ? w : w - 400, "beside it, or over it under 1000");
-  eq(wide.phone, { x: 0, y: 40, width: w, height: 760 }, "wide");
-  eq(wide.cases, open.cases, "wide and back moves nothing");
+// Where things sit, at every size a window can have. The phone page always has a real size, Cases is never
+// squeezed or moved by it, and the phone bar is never covered.
+const inside = (a, b) => a.x >= b.x && a.y >= b.y && a.x + a.width <= b.x + b.width && a.y + a.height <= b.y + b.height;
+const apart = (a, b) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+for (let w = 700; w <= 2600; w += 7) for (const h of [520, 640, 720, 800, 982, 1400]) {
+  const shut = r.layout(w, h, "closed"), open = r.layout(w, h, "open"), wide = r.layout(w, h, "wide");
+  const line = { x: 0, y: h - 38, width: w, height: 38 }, card = { x: open.frame.x + 10, y: open.frame.y + 10, width: open.frame.width - 20, height: open.frame.height - 20 };
+  eq(shut.cases, { x: 0, y: 40, width: w, height: h - 78 }, "Cases has all between the two bars");
+  eq([open.cases, wide.cases], [shut.cases, shut.cases], "and the phone never moves it");
+  eq([open.phone.width, open.phone.height > 360, open.phone.height <= 720], [400, true, true], "a real size");
+  eq([shut.phone.x >= w, shut.phone.width, shut.phone.height], [true, open.phone.width, open.phone.height], "closed: beside the window, at the very size it opens with");
+  assert(inside(card, open.cases) && inside(open.phone, card) && open.phone.y - card.y === r.HEAD_H, "the panel lies over Cases, with its own top");
+  eq(wide.phone, { x: 0, y: 40, width: w, height: h - 40 }, "wide");
+  for (const at of [shut, open]) assert(at.note.x >= -10 && apart({ ...at.note, width: at.note.width - 10, height: at.note.height - 10 }, line), "the card of a new text is above the bar");
+  if (w >= 780) assert(apart({ x: open.note.x + 10, y: open.note.y, width: 320, height: 148 }, card), `beside the open panel at ${w}`);
 }
+
+// The phone bar takes only what the phone page says, and only when it is exactly as agreed.
+const b = require("../dist/phone-bar.js");
+const good = { status: { text: "Available", more: "Calls ring here.", tone: "ok" }, counts: { calls: 1, texts: 0, voicemail: 2, chat: 3 }, at: "texts", title: "Texts", call: { id: "CA1", name: "Pat Sample", seconds: 72, muted: false, held: true, canTransfer: true, canNotes: false }, asks: false };
+eq(b.readBar(good), good, "what it says is what is drawn");
+eq(b.readBar({ ...good, call: null, at: null, title: "" }), { ...good, call: null, at: null, title: "Phone" });
+for (const odd of [undefined, null, 5, "x", {}, { ...good, status: null }, { ...good, status: { text: "" } }, { ...good, at: "settings" }, { ...good, counts: 0 }, { ...good, call: {} }, { ...good, call: { ...good.call, id: 7 } }]) eq(b.readBar(odd), null, `no word at all: ${JSON.stringify(odd)}`);
+eq(b.readBar({ ...good, counts: { calls: -3, texts: "9", voicemail: NaN, chat: 2.9 } }).counts, { calls: 0, texts: 0, voicemail: 0, chat: 2 }, "a count is a whole number or nothing");
+eq(b.readBar({ ...good, call: { ...good.call, name: "  Pat\n\u202eSample ", muted: 1 } }).call.name, "Pat Sample");
+eq(b.readText({ name: "Pat Sample", words: "Running late", number: "+13175550100" }), { name: "Pat Sample", words: "Running late", number: "+13175550100" });
+for (const odd of [null, {}, { name: "Pat", words: "x" }, { name: "Pat", words: "", number: "+1317" }, { name: "Pat", words: "x", number: "nobody" }]) eq(b.readText(odd), null);
 
 // RULE 5: dialing ends in the phone site; 911 and friends never leave as a link.
 for (const bad of ["eskewphone://dial?number=911", "eskewphone://dial?number=933", "tel:911", "tel:+911", "tel:9%2011", "tel:112", "tel:*67", `${phone}/calls?dial=911`, "eskewphone://dial", "eskewphone://hangup"]) {
@@ -137,7 +153,7 @@ assert(puts.length >= 4 && puts.every((p) => /^[\w.]+(, (0|p\.host\.children\.fi
 const main = fs.readFileSync(path.join(__dirname, "../src/main.ts"), "utf8");
 for (const s of [src, main]) assert(!/nodeIntegration: true|contextIsolation: false|sandbox: false|webSecurity: false|allowRunningInsecureContent/.test(s)); n++;
 // And no view takes the keyboard because it loads.
-assert((src.match(/new WebContentsView\(/g) || []).length === 3 && (src.match(/\.\.\.LEAVES_THE_KEYBOARD/g) || []).length === 3 && (main.match(/\.\.\.LEAVES_THE_KEYBOARD/g) || []).length === 1, "the phone, Cases, the covers and the bar: none takes the keyboard by loading"); n++;
+assert((src.match(/new WebContentsView\(/g) || []).length === 4 && (src.match(/\.\.\.LEAVES_THE_KEYBOARD/g) || []).length === 4 && (main.match(/\.\.\.LEAVES_THE_KEYBOARD/g) || []).length === 1, "the phone, Cases, the covers, the panel's top, a new text and the bar: none takes the keyboard by loading"); n++;
 assert(/ LEAVES_THE_KEYBOARD: Electron\.WebPreferences = \{ focusOnNavigation: false \};/.test(src) && /webPreferences: \{ \.\.\.this\.casesPrefs\(\), focusOnNavigation: true \}/.test(src), "and a second Cases window, which has nothing else in it, does"); n++;
 
 // ONE GATE: every way to press something asks it, by a name in the table (commands.ts).
@@ -189,8 +205,10 @@ const from = S.indexOf("  private readonly does:"), to = S.indexOf("\n  };", fro
 const OWN = { // calls between the deeds themselves, and what is not a press
   reloadCases: 1, reloadPhone: 1, step: 1, // Reload, Back and Forward on whichever has the keyboard
   goBackFrom: 1, // a cover that crashed
+  askPhone: 1, // whether the panel is on the screen
+  dropNote: 2, // the card of a text: its time is up, or the bar under it goes
 };
-for (const deed of new Set([...deeds.matchAll(/this\.(?!deps|setPanel|isWide|notice|tell)(\w+)\(/g)].map((m) => m[1]))) {
+for (const deed of new Set([...deeds.matchAll(/this\.(?!deps|setPanel|isWide|panelNow|notice|tell)(\w+)\(/g)].map((m) => m[1]))) {
   const calls = rest.split("\n").filter((l) => l.includes(`this.${deed}(`) && !/this\.may\("/.test(l));
   eq(calls.length, OWN[deed] || 0, `${deed} is called past the gate: ${calls.join(" | ")}`);
   eq(new RegExp(`\\n  (?:async )?${deed}\\(`).test(S), false, `${deed} can be called from outside`);
@@ -199,7 +217,8 @@ for (const deed of new Set([...deeds.matchAll(/this\.(?!deps|setPanel|isWide|not
 // What the app does by itself for the phone's upkeep never looks.
 eq([(S.match(/\bunsaved\(/g) || []).length, /unsaved\(|typing:look/.test(M)], [2, false], "unsaved words never hold up the phone's own upkeep");
 const alone = S.slice(S.indexOf("private closeWhenLeftAlone(): void {"), S.indexOf("/** Something about the call is another way now"));
-eq([(alone.match(/\bunsaved\(/g) || []).length, /this\.deps\.phoneCall\(\) === null/.test(alone), (alone.match(/\bthis\.(?:setPanel|closeWhenLeftAlone)\(/g) || []).length], [1, true, 2], "the second only closes the panel, never in a call");
+eq([(alone.match(/\bunsaved\(/g) || []).length, /this\.deps\.phoneCall\(\) === null/.test(alone), (alone.match(/\bthis\.(?:setPanel|closeWhenLeftAlone)\(/g) || []).length], [1, true, 2], "the second only closes the panel, never while it rings");
+eq(/const quiet = \(\): boolean => this\.deps\.phoneCall\(\) === null \|\| \(this\.deps\.phoneCall\(\) === "call" && !!this\.bar\?\.call\);/.test(alone), true, "and in an answered call only with its buttons on the phone bar");
 // Who is asked never depends on how an address starts, and a window opens only for what its own page may then be.
 const W = fs.readFileSync(path.join(__dirname, "..", "src", "page-watch.ts"), "utf8");
 eq([...W.matchAll(/startsWith\(|isCasesUrl|https?:|blob:/g)].map((m) => m[0]), [], "every page is asked about unsaved words, whatever its address is");
@@ -245,17 +264,19 @@ eq(/!ipcRenderer\.sendSync\("cases:may-box"\)/.test(read("cases-preload.ts")) &&
 // Every other place that opens the panel is on this list, with why it is no person asking.
 const opens = S.split("\n").filter((l) => /setPanel\((?!"closed"\)|next)/.test(l)).map((l) => l.trim());
 const NOBODY_ASKED = [
-  /^if \(this\.panel === "wide"\) this\.setPanel\("open"\);$/, // smaller: Calls to file
-  /^if \(wide\) this\.setPanel\("open"\);/, /^if \(wide && this\.panel === "open"\) this\.setPanel\("wide"\);$/, // smaller: a case is wanted; and back as it was, they said no
-  /^wide: /, /^this\.setPanel\("open"\);$/, // bigger and smaller, pressed on the open panel (wide, narrow); and showForNow
-  /^this\.setPanel\(this\.isWide\(\) \? "wide" : "open", \{ focus: true \}\);$/, // showPhone itself
+  /^if \(this\.panel === "wide"\) this\.setPanel\(this\.before\);$/, // smaller: Calls to file
+  /^if \(wide\) this\.setPanel\(this\.before\);/, /^if \(wide && this\.panel === this\.before\) this\.setPanel\("wide"\);$/, // smaller: a case is wanted; and back as it was, they said no
+  /^wide: /, /^this\.setPanel\(this\.before\);$/, // bigger and smaller, pressed on the open panel (wide, narrow)
+  /^this\.setPanel\("open"\);$/, // showForNow
+  /^this\.setPanel\(how, \{ focus: true \}\);$/, // showPhone itself
 ];
-eq(NOBODY_ASKED.map((x) => opens.filter((l) => x.test(l)).length).join(), "1,1,1,1,2,1", "who opens the panel");
-eq((S.match(/if \(this\.panel === "closed"\) this\.showForNow\(\);/g) || []).length + "," + (S.match(/showForNow\(/g) || []).length, "2,3", "by itself only for a ring and a signed-out phone, and only when it was closed");
+eq(NOBODY_ASKED.map((x) => opens.filter((l) => x.test(l)).length).join(), "1,1,1,1,1,1,1", "who opens the panel");
+eq((S.match(/if \(this\.panel === "closed"\) this\.showForNow\(\);/g) || []).length + "," + (S.match(/showForNow\(/g) || []).length, "2,4", "by itself only for a ring, a signed-out phone, and a question on the phone page, and only when it was closed");
+eq(/if \(this\.bar\?\.asks && !was\?\.asks && this\.panel === "closed"\) this\.showForNow\(\);/.test(S), true, "the question: once, when it comes up");
 eq(opens.some((l) => !NOBODY_ASKED.some((x) => x.test(l))), false, "a person's way to the phone goes past showPhone");
 eq((M.match(/\.setPanel\(/g) || []).length, 0, "main.ts opens the panel by itself");
 eq((M.match(/(?<![\w.])showWindow\(\)/g) || []).length, 3, "main.ts: showWindow itself, bringToFront, and the Dock icon with the window there");
-eq(/private showPhone\(\): void \{\s+this\.deps\.bringToFront\(\);\s+this\.setPanel/.test(S), true, "showPhone brings the window, then opens the panel");
+eq(/private showPhone\(how: Panel = [^)]*\)[^)]*\): void \{\s+this\.deps\.bringToFront\(\);\s+this\.setPanel/.test(S), true, "showPhone brings the window, then opens the panel");
 eq(/if \(first && one\) offerInPanel\(first\.req\);/.test(M), true, "a phone link that started the app opens Phone, with or without a number");
 eq(M.split("offerInPanel(").length - 1, 2, "a Call goes through the gate: only the one that opened the app doesn't");
 

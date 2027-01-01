@@ -45,6 +45,7 @@ function oneWindowView(press: OneWindowMenu): MenuItemConstructorOptions[] {
     { label: "Force Reload", accelerator: "CmdOrCtrl+Shift+R", click: () => press("force-reload") },
     { type: "separator" },
     { label: "Show or Hide Phone", accelerator: "CmdOrCtrl+Shift+P", click: () => press("phone-item", null) },
+    { label: "Go to the Phone Bar", accelerator: "F6", click: () => press("bar-keys") },
     { type: "separator" },
     { label: "Actual Size", accelerator: "CmdOrCtrl+0", click: () => press("zoom", null) },
     { label: "Zoom In", accelerator: "CmdOrCtrl+Plus", click: () => press("zoom", 0.5) },

@@ -3,7 +3,31 @@
 "use strict";
 const https = require("https");
 
-const PHONE = (path, { on, who, readFails }) => `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Eskew Phone</title>
+// The phone page that talks to the phone bar, as the real one does (its lib/phone-bar.ts). Only when a test asks for it:
+// the page without it is the older phone site, which must work as well.
+const SPEAKS = String.raw`
+const b = window.eskewPhoneBar; window.asks = []; window.panelNow = null;
+window.says = { status: { text: "Available", more: "Calls ring here.", tone: "ok" }, counts: { calls: 1, texts: 3, voicemail: 0, chat: 2 }, at: "calls", title: "Calls", call: null, asks: false };
+const names = { calls: "Calls", texts: "Texts", voicemail: "Voicemail", chat: "Chat", more: "More" };
+window.tell = (x) => { Object.assign(says, x); b.say(says); };
+window.textComes = (name, words, number) => { says.counts.texts++; tell({}); return b.newText({ name, words, number: number || "+13175550100" }); };
+let ticks;
+window.onCall = (on) => { clearInterval(ticks); tell({ call: on ? { id: "CA-one", name: "Pat Sample", seconds: 72, muted: false, held: false, canTransfer: true, canNotes: true } : null }); if (on) ticks = setInterval(() => { says.call.seconds++; tell({}); }, 1000); };
+b.onAsk((a) => {
+  if (a.do === "panel") { panelNow = a.panel; return; }
+  asks.push(a);
+  if (a.do === "go") tell({ at: a.to, title: names[a.to] });
+  if (a.do === "thread") tell({ at: "texts", title: "Texts" });
+  if (a.do === "mute") { says.call.muted = !says.call.muted; tell({}); }
+  if (a.do === "hold") { says.call.held = !says.call.held; tell({}); }
+  if (a.do === "end") $("end").click();
+});
+$("answer").addEventListener("click", () => onCall(true));
+$("end").addEventListener("click", () => onCall(false));
+if (location.pathname !== "/login") tell({});
+`;
+
+const PHONE = (path, { on, who, readFails, speaks }) => `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Eskew Phone</title>
 <style>
 *{box-sizing:border-box}body{margin:0;height:100vh;display:flex;flex-direction:column;font:14px -apple-system,"Segoe UI",sans-serif;background:#eef0f5;color:#111827;overflow:hidden}
 .side-app-bar{height:68px;background:#171b22;color:#fff;display:flex;align-items:center;gap:10px;padding:0 20px 0 88px;flex:none}
@@ -82,11 +106,13 @@ window.line = async () => {
     const now = await stats(), ms = performance.now() - from, r = { seconds: +(ms / 1000).toFixed(1), played: +(all / c.sampleRate / (ms / 1000)).toFixed(3), quietMs: Math.round(quiet / c.sampleRate * 1000), longestGapMs: Math.round(worst / c.sampleRate * 1000), packets: now.packetsReceived - was.packetsReceived, lost: now.packetsLost - was.packetsLost, madeUpMs: Math.round((now.concealedSamples - was.concealedSamples) / 48), slowestTimerMs: Math.round(late), line: out.connectionState + "/" + back.connectionState, tracks: track.readyState + "/" + theirs.readyState, muted, paused: plays.paused };
     was = now; from = performance.now(); late = muted = 0; return r;
   };
-  return new Promise((r) => { const t = setInterval(() => back.connectionState === "connected" && (clearInterval(t), r("connected")), 50); setTimeout(() => r(back.connectionState), 8000); });
+  // On the line once sound has really come in: only then is there anything to count from.
+  return new Promise((r) => { const t = setInterval(async () => { const s = back.connectionState === "connected" && (await stats()); if (!s || !s.packetsReceived) return; was ||= s; clearInterval(t); r("connected"); }, 50); setTimeout(() => r(back.connectionState + ", no sound"), 15000); });
 };
 $("answer").onclick = () => { $("what").textContent = "On a call"; $("answer").style.display = "none"; $("end").textContent = "End"; $("live").textContent = "Mute   Hold   Transfer"; d && d.callEnded(); };
 // Like the real site: callEnded says the ringing stopped, never that an answered call is over.
 $("end").onclick = () => { const rang = $("answer").style.display === ""; $("ring").style.display = "none"; removeEventListener("beforeunload", guard); clearInterval(beat); osc && osc.stop(); rang && d && d.callEnded(); d && d.setCallActive(false); };
+${speaks ? SPEAKS : ""}
 </script>`;
 
 const CASES = (path, slowPicture) => `<!doctype html><html><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Cases</title>
