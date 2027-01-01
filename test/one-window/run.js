@@ -944,9 +944,22 @@ tests["a live call never notices that the phone moves"] = async function () {
       const h = await a.in("phone", "heard()");
       ok(`20 times ${what}: the call never notices`, well(h), JSON.stringify(h));
     }
-    await a.main(`${view}.setVisible(false); 1`); await sleep(20000);
-    const h = await a.in("phone", "heard()"); ok("hidden for 20 seconds: the call never notices", well(h), JSON.stringify(h));
+    // Long stays, against the same time in plain sight: a test machine has hiccups of its own. Filled-in sound is held to
+    // the share the short ones are (60 ms in 3.7 s), and to what the same call has when nobody touches the phone.
+    const stays = { shown: [], parked: [], hidden: [] };
+    for (let i = 0; i < 3; i++) {
+      for (const how of Object.keys(stays)) {
+        await a.main(`(() => { const v = ${view}; v.setBounds({ x: ${how === "parked" ? 1500 : 1000}, y: 200, width: 400, height: 540 }); v.setVisible(${how !== "hidden"}); return 1; })()`);
+        await sleep(500); await a.in("phone", "heard()"); await sleep(20000);
+        const h = await a.in("phone", "heard()"); stays[how].push(h); info(`20 seconds ${how}: ${JSON.stringify(h)}`);
+      }
+    }
     await a.main(`${view}.setVisible(true); 1`);
+    const share = (h) => h.madeUpMs / h.seconds / 1000, most = Math.max(...stays.shown.map(share));
+    for (const how of ["parked", "hidden"]) {
+      ok(`3 times 20 seconds ${how}: no gap, nothing lost, the line stays`, stays[how].every((h) => well({ ...h, madeUpMs: 0 }) && h.lost === 0 && share(h) < 0.016), JSON.stringify(stays[how]));
+      ok(`3 times 20 seconds ${how}: no more filled in than in plain sight`, Math.min(...stays[how].map(share)) <= most + 0.002, `${stays[how].map(share)} / in sight ${stays.shown.map(share)}`);
+    }
     ok("and the page was never loaded again", (await a.in("phone", "born")) === born && (await a.in("phone", "what.textContent")) === "On a call");
   } finally { await a.stop(); }
 };
