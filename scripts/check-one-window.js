@@ -195,8 +195,11 @@ for (const deed of new Set([...deeds.matchAll(/this\.(?!deps|setPanel|isWide|not
   eq(calls.length, OWN[deed] || 0, `${deed} is called past the gate: ${calls.join(" | ")}`);
   eq(new RegExp(`\\n  (?:async )?${deed}\\(`).test(S), false, `${deed} can be called from outside`);
 }
-// "Unsaved" is asked about in one place, for what a person pressed. What the app does by itself for the phone never looks.
-eq([(S.match(/\bunsaved\(/g) || []).length, /unsaved\(|typing:look/.test(M)], [1, false], "unsaved words never hold up the phone's own upkeep");
+// "Unsaved" is asked about in two places: for what a person pressed, and before a panel that opened by itself closes again.
+// What the app does by itself for the phone's upkeep never looks.
+eq([(S.match(/\bunsaved\(/g) || []).length, /unsaved\(|typing:look/.test(M)], [2, false], "unsaved words never hold up the phone's own upkeep");
+const alone = S.slice(S.indexOf("private closeWhenLeftAlone(): void {"), S.indexOf("/** Something about the call is another way now"));
+eq([(alone.match(/\bunsaved\(/g) || []).length, /this\.deps\.phoneCall\(\) === null/.test(alone), (alone.match(/\bthis\.(?:setPanel|closeWhenLeftAlone)\(/g) || []).length], [1, true, 2], "the second only closes the panel, never in a call");
 // Who is asked never depends on how an address starts, and a window opens only for what its own page may then be.
 const W = fs.readFileSync(path.join(__dirname, "..", "src", "page-watch.ts"), "utf8");
 eq([...W.matchAll(/startsWith\(|isCasesUrl|https?:|blob:/g)].map((m) => m[0]), [], "every page is asked about unsaved words, whatever its address is");
