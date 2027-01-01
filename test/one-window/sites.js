@@ -59,6 +59,31 @@ window.ring = (toFront) => {
   d && d.incomingCall({ from: "+13175550100", callerName: "Pat Sample", bringToFront: toFront });
   $("answer").focus();
 };
+// A made-up call that is a real one to the browser: this page's tone goes out over WebRTC and comes back in, as a Twilio
+// call does, and plays. What comes out is counted by the sound card's own clock, so a gap of any length shows.
+window.line = async () => {
+  const c = new AudioContext(), tone = c.createOscillator(), mic = c.createMediaStreamDestination(); tone.connect(mic); tone.start();
+  const out = new RTCPeerConnection(), back = new RTCPeerConnection(), track = mic.stream.getTracks()[0];
+  out.onicecandidate = (e) => e.candidate && back.addIceCandidate(e.candidate); back.onicecandidate = (e) => e.candidate && out.addIceCandidate(e.candidate);
+  const got = new Promise((r) => (back.ontrack = (e) => r(e.track)));
+  out.addTrack(track, mic.stream);
+  await out.setLocalDescription(await out.createOffer()); await back.setRemoteDescription(out.localDescription);
+  await back.setLocalDescription(await back.createAnswer()); await out.setRemoteDescription(back.localDescription);
+  const theirs = await got, stream = new MediaStream([theirs]), plays = new Audio(); plays.srcObject = stream; await plays.play();
+  const code = 'registerProcessor("ear", class extends AudioWorkletProcessor { constructor() { super(); this.all = this.quiet = this.run = this.worst = 0; this.port.onmessage = () => { this.port.postMessage([this.all, this.quiet, this.worst]); this.all = this.quiet = this.run = this.worst = 0; }; } process([i]) { const x = i[0]; let top = 0; if (x) for (const v of x) top = Math.max(top, Math.abs(v)); this.all += 128; if (top < 0.01) { this.quiet += 128; this.run += 128; this.worst = Math.max(this.worst, this.run); } else this.run = 0; return true; } })';
+  await c.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+  const ear = new AudioWorkletNode(c, "ear"); c.createMediaStreamSource(stream).connect(ear); ear.connect(c.destination);
+  let beat = performance.now(), late = 0; setInterval(() => { const n = performance.now(); late = Math.max(late, n - beat); beat = n; }, 100);
+  const stats = async () => { for (const s of (await back.getStats()).values()) if (s.type === "inbound-rtp") return s; };
+  let was = await stats(), from = performance.now(), muted = 0; track.onmute = theirs.onmute = () => muted++;
+  // Everything since the last time it was asked.
+  window.heard = async () => {
+    const [all, quiet, worst] = await new Promise((r) => { ear.port.onmessage = (e) => r(e.data); ear.port.postMessage(0); });
+    const now = await stats(), ms = performance.now() - from, r = { seconds: +(ms / 1000).toFixed(1), played: +(all / c.sampleRate / (ms / 1000)).toFixed(3), quietMs: Math.round(quiet / c.sampleRate * 1000), longestGapMs: Math.round(worst / c.sampleRate * 1000), packets: now.packetsReceived - was.packetsReceived, lost: now.packetsLost - was.packetsLost, madeUpMs: Math.round((now.concealedSamples - was.concealedSamples) / 48), slowestTimerMs: Math.round(late), line: out.connectionState + "/" + back.connectionState, tracks: track.readyState + "/" + theirs.readyState, muted, paused: plays.paused };
+    was = now; from = performance.now(); late = muted = 0; return r;
+  };
+  return new Promise((r) => { const t = setInterval(() => back.connectionState === "connected" && (clearInterval(t), r("connected")), 50); setTimeout(() => r(back.connectionState), 8000); });
+};
 $("answer").onclick = () => { $("what").textContent = "On a call"; $("answer").style.display = "none"; $("end").textContent = "End"; $("live").textContent = "Mute   Hold   Transfer"; d && d.callEnded(); };
 // Like the real site: callEnded says the ringing stopped, never that an answered call is over.
 $("end").onclick = () => { const rang = $("answer").style.display === ""; $("ring").style.display = "none"; removeEventListener("beforeunload", guard); clearInterval(beat); osc && osc.stop(); rang && d && d.callEnded(); d && d.setCallActive(false); };

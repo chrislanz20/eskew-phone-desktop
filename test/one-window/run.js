@@ -44,7 +44,7 @@ class App {
   constructor(name) { this.name = name; this.dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-user-")); }
   args() {
     const rules = `MAP eskewphone.info 127.0.0.1:${server.phonePort},MAP eskew-os.vercel.app 127.0.0.1:${server.casesPort},MAP * ~NOTFOUND`;
-    return [`--user-data-dir=${this.dir}`, `--host-resolver-rules=${rules}`, "--ignore-certificate-errors", "--mute-audio", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required", ...(SCALE ? [`--force-device-scale-factor=${SCALE}`] : [])];
+    return [`--user-data-dir=${this.dir}`, `--host-resolver-rules=${rules}`, "--ignore-certificate-errors", "--mute-audio", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required", "--disable-features=WebRtcHideLocalIpsWithMdns", ...(SCALE ? [`--force-device-scale-factor=${SCALE}`] : [])];
   }
   exe() { return EXE ? [EXE, []] : [require(path.join(ROOT, "node_modules", "electron")), [ROOT]]; }
   async start({ saved = false, link = null, size = [1280, 800] } = {}) {
@@ -916,6 +916,39 @@ const tests = {
     ok("no page was loaded again in all of that", (await a.in("phone", "born")) === born && (await a.in("cases", "born")) === caseBorn);
     await a.quit();
   },
+};
+
+// The bar at the bottom moves the phone page about all day. Nothing it does to the page may be heard in a call.
+tests["a live call never notices that the phone moves"] = async function () {
+  const a = await launch("moves", { saved: true, size: [1500, 800] });
+  try {
+    await until(async () => (await a.cases()).seen, 15000); await settle(a);
+    const born = await a.in("phone", "born");
+    await a.in("phone", "ring(true)"); await sleep(300); await a.in("phone", "document.getElementById('answer').click(); 1");
+    ok("a made-up call is on the line", (await a.in("phone", "line()")) === "connected");
+    await sleep(2500); await a.in("phone", "heard()"); await sleep(5000);
+    const calm = await a.in("phone", "heard()"); info(`nothing moves: ${JSON.stringify(calm)}`);
+    const well = (h) => h.played > 0.97 && h.longestGapMs <= Math.max(20, calm.longestGapMs) && h.madeUpMs <= calm.madeUpMs + 60 && h.line === "connected/connected" && h.tracks === "live/live" && h.muted === 0 && h.paused === false && h.packets > h.seconds * 45;
+    ok("the line is good before anything moves", well(calm), JSON.stringify(calm));
+    const view = `main_().contentView.children.find((v) => v.webContents === page("https://eskewphone.info"))`;
+    const does = {
+      "moved": (i) => a.main(`${view}.setBounds({ x: ${i % 2 ? 1500 : 1000 - i * 7}, y: 200, width: 400, height: 540 }); 1`),
+      "made another size": (i) => a.main(`${view}.setBounds({ x: 900, y: 120, width: ${i % 2 ? 320 + i * 20 : 560}, height: ${i % 3 ? 300 + i * 15 : 1} }); 1`),
+      "hidden and shown": (i) => a.main(`${view}.setVisible(${i % 2 === 1}); 1`),
+      "taken out of the window and put back": (i) => a.main(`(() => { const w = main_(), v = globalThis.kept = globalThis.kept || ${view}; ${i % 2 ? "w.contentView.addChildView(v)" : "w.contentView.removeChildView(v)"}; return 1; })()`),
+      "sent to another page": (i) => a.in("phone", `(() => { history.pushState(null, "", ["/calls", "/calls?tab=sms", "/voicemails", "/messages"][${i % 4}]); document.querySelector(".list").innerHTML = Array.from({ length: 400 }, (_, n) => "<div class=row><b>Page ${i} row " + n + "</b></div>").join(""); return 1; })()`),
+      "all of it at once": async (i) => { await a.main(`(() => { const v = ${view}; v.setVisible(false); v.setBounds({ x: ${600 + i * 10}, y: ${80 + i * 5}, width: ${380 + i * 5}, height: 500 }); v.setVisible(true); v.webContents.focus(); return 1; })()`); await a.in("phone", `history.pushState(null, "", "/calls?n=${i}"); 1`); },
+    };
+    for (const [what, act] of Object.entries(does)) {
+      for (let i = 0; i < 20; i++) { await act(i); await sleep(180); }
+      const h = await a.in("phone", "heard()");
+      ok(`20 times ${what}: the call never notices`, well(h), JSON.stringify(h));
+    }
+    await a.main(`${view}.setVisible(false); 1`); await sleep(20000);
+    const h = await a.in("phone", "heard()"); ok("hidden for 20 seconds: the call never notices", well(h), JSON.stringify(h));
+    await a.main(`${view}.setVisible(true); 1`);
+    ok("and the page was never loaded again", (await a.in("phone", "born")) === born && (await a.in("phone", "what.textContent")) === "On a call");
+  } finally { await a.stop(); }
 };
 
 // A Call link that starts the app. On a Mac the link comes by another road, so
