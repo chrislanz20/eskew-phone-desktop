@@ -21,7 +21,10 @@ jobs:
       matrix:
         include:
           - { name: "panel", more: '--only "the phone starts closed, and the way they left it|a panel that a call opened closes again|a ring never takes the keyboard|sound and wake during a call"' }
-          - { name: "all", more: "" }
+          - { name: "all-1", more: "--part 1/4" }
+          - { name: "all-2", more: "--part 2/4" }
+          - { name: "all-3", more: "--part 3/4" }
+          - { name: "all-4", more: "--part 4/4" }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4
@@ -45,5 +48,27 @@ jobs:
         if: always()
         with:
           name: phone-bar-mac-${{ matrix.name }}
+          path: shots
+          retention-days: 7
+
+  # The same two tests on the trial Chris Eskew has now: was it red before this change too?
+  before:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 177807cf5422bb2a13aecf721491b0dbc4b838de
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:ts && node test/one-window/run.js --out shots/before --only "one press shows the cases|a Call link starts the app"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phone-bar-mac-before
           path: shots
           retention-days: 7

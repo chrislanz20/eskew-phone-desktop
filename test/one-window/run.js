@@ -19,6 +19,7 @@ const OUT = path.resolve(arg("out", path.join(os.tmpdir(), "one-window-test")));
 const EXE = arg("app", null);
 const SCALE = arg("scale", null);
 const ONLY = arg("only", null);
+const [PART, PARTS] = arg("part", "1/1").split("/").map(Number); // one share of the list, so several machines run it side by side; "layout" opens the app the next ones use
 const STARTS = Number(arg("starts", 5));
 const WIN = process.platform === "win32";
 fs.mkdirSync(OUT, { recursive: true });
@@ -859,12 +860,12 @@ const tests = {
     ok("somebody new, a wide window: the cases have it all, the phone is closed", (await a.shut()) && (await a.beside()) === false, JSON.stringify(await a.bounds()));
     await a.shot("30-closed");
     const again = async () => { await a.quit(); await a.start({ size: [1500, 800] }); await until(async () => (await a.cases()).seen, 15000); await settle(a); };
-    await a.click("bar", "#phone");
+    await a.click("bar", '[data-id="phone"]');
     ok("one press opens it beside the cases", await until(() => a.beside(), 3000));
     await again();
     ok("left open, opened again: the phone is open", await a.beside(), JSON.stringify(await a.bounds()));
     await a.shot("31-left-open");
-    await a.click("bar", "#phone");
+    await a.click("bar", '[data-id="close"]');
     ok("one press closes it", await until(() => a.shut(), 3000));
     await again();
     ok("left closed, opened again: the phone is closed", await a.shut(), JSON.stringify(await a.bounds()));
@@ -893,13 +894,13 @@ const tests = {
     ok("answered: it stays during the call, with nobody touching it", await stays(8000));
     const s2 = await a.in("phone", "sound()");
     ok("and the call never stops", s2.state === "running" && s2.t - s1.t > 6 && s2.level > 0.5, JSON.stringify([s1, s2]));
-    await a.click("bar", "#phone"); await until(() => a.shut(), 3000); await sleep(6000);
+    await a.click("bar", '[data-id="close"]'); await until(() => a.shut(), 3000); await sleep(6000);
     const s3 = await a.in("phone", "sound()");
     ok("closed by hand in a call: the call goes on, and it stays closed", s3.state === "running" && s3.t - s2.t > 5 && s3.level > 0.5 && (await a.shut()) && (await a.bar()).phone === "call");
-    await a.click("bar", "#phone"); await until(() => a.beside(), 3000);
+    await a.click("bar", '[data-id="phone"]'); await until(() => a.beside(), 3000);
     await a.click("phone", "#end");
     ok("opened by hand in a call: it is theirs, and stays after it", await stays(8000));
-    await a.click("bar", "#phone"); await until(() => a.shut(), 3000);
+    await a.click("bar", '[data-id="close"]'); await until(() => a.shut(), 3000);
     await a.in("phone", "ring(true)"); await until(() => a.beside(), 3000);
     await a.click("phone", "#answer"); await a.click("phone", "#end");
     await a.click("phone", "#text"); await a.write("phone", "half a text");
@@ -2712,13 +2713,14 @@ for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(130)
 process.on("exit", () => apps.forEach((a) => a.gone || a.proc?.kill("SIGKILL"))); // never leave an app running
 (async () => {
   server = await sites.start(cert(), state);
-  const ctx = {}, ran = [], all = Object.keys(tests);
+  const ctx = {}, ran = [], all = Object.keys(tests), mine = new Set(all.filter((_, i) => Math.floor((i * PARTS) / all.length) === PART - 1));
   // Written after every test, so a run that is cut off says itself how far it came: all-ran.js.
   const say = (finished) => fs.writeFileSync(path.join(OUT, "ran.json"), JSON.stringify({ all, ran, finished, red: results.filter((r) => !r.pass).map((r) => r.name) }, null, 1));
   say(false);
   try {
     for (const [name, fn] of Object.entries(tests)) {
       if (ONLY && ![...(ONLY === "opens every time" ? [] : ["layout"]), ...ONLY.split("|")].includes(name)) continue;
+      if (!ONLY && name !== "layout" && !mine.has(name)) continue;
       console.log(`\n${name}`);
       try { await Promise.race([fn.call(ctx), new Promise((_, no) => setTimeout(() => no(new Error("took too long")), Math.max(/^whoever asks|left open can be pressed$/.test(name) ? 900000 : 200000, STARTS * 15000)).unref())]); } catch (e) { ok(name + ": ran to the end", false, e.message.split("\n")[0]); }
       const held = [...(state.phoneSlow || []), ...(state.casesHeld || [])]; Object.assign(state, { phoneSlow: null, slowPicture: false, casesSlow: false, casesHeld: null, casesDown: false, phoneDown: false, phoneBlank: false, readFails: false, on: true }); held.forEach((f) => f());
