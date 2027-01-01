@@ -1202,7 +1202,8 @@ tests["a call's card in the corner"] = async function () {
     await a.in("phone", "ring(true); 1"); await sleep(600); ok("it rings with Texts open: the panel stays as it is", (await a.bounds()).views[1].height === b.views[1].height && (await top()));
     await a.in("phone", "document.getElementById('end').click(); 1"); await sleep(1500); ok("and stays open after it: it is theirs", await a.beside()); await a.click("panel", "#close"); await until(() => a.shut(), 3000); await asked();
 
-    // Somebody here writes.
+    // Somebody here writes. (In a small window the text from before waited for the call's card, and is up now: let it go first.)
+    await until(async () => !(await noteUp(a)), 15000);
     await a.in("phone", `eskewPhoneBar.newText({ name: "Ana Example", words: "Can you take the next one?", number: "", chat: "c-7" })`); await until(() => noteUp(a), 2000); await sleep(200);
     ok("a message from somebody here: a card of its own", (await a.in("note", "document.getElementById('kind').textContent")) === "New message"); await a.shot("94-new-message-1512");
     await a.click("note", "#reply"); ok("Reply: that chat", (await until(() => a.beside(), 3000)) && (await asked()) === "chatc-7"); await a.click("panel", "#close"); await until(() => a.shut(), 3000);
