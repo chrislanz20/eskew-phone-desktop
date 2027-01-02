@@ -25,7 +25,9 @@ const parked = (view, harm, when) => {
   const mute = (ms) => view.webContents.executeJavaScript("call_.track.enabled = false; call_.track.dispatchEvent(new Event('mute')); setTimeout(() => (call_.track.enabled = true), " + ms + "); 1");
   // Our side's own sound stands still: nothing of it is a gap, for nothing counts then. ms 0: it stays so.
   const stop = (ms) => view.webContents.executeJavaScript("call_.ours.suspend(); " + (ms ? "setTimeout(() => call_.ours.resume(), " + ms + "); " : "") + "1");
-  const to = { still, network, page, mute, stop };
+  // The second clock, which only counts, at about half its speed: not a word about the call can be believed then.
+  const slow = () => view.webContents.executeJavaScript("let on = true; setInterval(() => (on = !on) ? call_.second.resume() : call_.second.suspend(), 100); 1");
+  const to = { still, network, page, mute, stop, slow };
   if (when === "starts") { const look = setInterval(() => !view.webContents || view.webContents.isDestroyed() ? clearInterval(look) : view.webContents.executeJavaScript("!!window.call_").then((on) => { if (on && !done) { done = true; clearInterval(look); setTimeout(() => harm(to), 4000); } }, () => {}), 250); return; }
   if (when === "hides") {
     let quick = 0, at = 0;
@@ -144,6 +146,7 @@ const RULES = [
   ["100 a call that is muted for a moment as it is parked, once", "one-shell.js", /this\.phone\.setBackgroundColor\(PAPER\);/, PARKED((to) => to.mute(300), "once"), "a live call never notices that the phone moves", "15 seconds parked: no gap, nothing lost, the line stays"],
   ["101 our side's sound stops for a moment while the phone is hidden and shown", "one-shell.js", /this\.phone\.setBackgroundColor\(PAPER\);/, PARKED((to) => to.stop(300), "hides"), "a live call never notices that the phone moves", "20 times hidden and shown: no gap, nothing lost, the line stays", , "heard"],
   ["102 our side's sound stops then and stays quiet", "one-shell.js", /this\.phone\.setBackgroundColor\(PAPER\);/, PARKED((to) => to.stop(0), "hides"), "a live call never notices that the phone moves", "20 times hidden and shown: no gap, nothing lost, the line stays", , "heard"],
+  ["103 the clock that only counts runs slow", "one-shell.js", /this\.phone\.setBackgroundColor\(PAPER\);/, PARKED((to) => to.slow(), "hides"), "a live call never notices that the phone moves", require("./outside.js").NOT_READY],
   // Last: without the rule the app closes and opens itself, and that copy is nobody's to stop.
   ["18 a crash mended long ago is over", "case-rules.js", /return f\.read \? "later" : "page";/, 'return "later";', "a crashed phone behind Cases", "the phone crashes with the panel closed, four times: back each time, and the app never closes itself"],
 ];

@@ -963,7 +963,7 @@ const twinOf = (a) => process.env.TWIN || !WIN ? require("./twin.js").start(a.ar
 /** A Mac that is busy with itself: the run ends here, in so many words, and it is red. */
 const mustBeReady = (h, from, to) => {
   const busy = outside.busyIn(TRAIL, from, to); if (!outside.notReady(h, busy)) return;
-  ok(`${outside.NOT_READY}`, false, `${Math.round(busy * 100)}% of the cores at work, played ${h.played}, the call beside it ${h.twin.played}: ${JSON.stringify(h)}`);
+  ok(`${outside.NOT_READY}`, false, `${outside.speeds(h)}; ${busy === null ? "nobody knows how many" : Math.round(busy * 100) + "%"} of the cores at work: ${JSON.stringify(h)}`);
   fs.writeFileSync(path.join(OUT, "results.json"), JSON.stringify(results, null, 1)); process.exit(3);
 };
 tests["a live call never notices that the phone moves"] = async function () {
@@ -982,9 +982,9 @@ tests["a live call never notices that the phone moves"] = async function () {
     const { share } = outside, line = (h) => !outside.broken(h).length, view = `main_().contentView.children.find((v) => v.webContents === page("https://eskewphone.info"))`;
     await a.main(`globalThis.kept = ${view}; 1`);
     const inSight = () => a.main(`(() => { const w = main_(), v = globalThis.kept; if (!w.contentView.children.some((c) => c.webContents === v.webContents)) w.contentView.addChildView(v); v.setBounds({ x: 1000, y: 200, width: 400, height: 540 }); v.setVisible(true); return 1; })()`);
-    let from = 0, worked = 0; const hear = async () => { const h = await a.in("phone", "heard()"), o = await clock.ask(), since = from, work = await a.main("E.app.getAppMetrics().reduce((n, p) => n + (p.cpu.cumulativeCPUUsage || 0), 0)"), did = work - worked; from = Date.now(); worked = work; const r = { ...h, ...(twin ? { twin: twin.beside(since, from) } : {}), appWorkedS: +did.toFixed(2) /* all of the app's processes together, in seconds of one core */, outsideLateMs: o.late, outsideStood: o.stood.filter((s) => s.to > since - 1000) }; if (since) { info(`sound: heard ${r.heard} of what was sent, ${r.played} by the clock on the wall`); mustBeReady(r, since, from); } return r; };
+    let from = 0, worked = 0; const hear = async () => { const h = await a.in("phone", "heard()"), o = await clock.ask(), since = from, work = await a.main("E.app.getAppMetrics().reduce((n, p) => n + (p.cpu.cumulativeCPUUsage || 0), 0)"), did = work - worked; from = Date.now(); worked = work; const r = { ...h, ...(twin ? { twin: twin.beside(since, from) } : {}), appWorkedS: +did.toFixed(2) /* all of the app's processes together, in seconds of one core */, outsideLateMs: o.late, outsideStood: o.stood.filter((s) => s.to > since - 1000) }; if (since) { info(outside.speeds(r)); mustBeReady(r, since, from); } return r; };
     const answered = await hear(); // its sound is only just coming in, so there is nothing to say about gaps yet
-    ok("while it is answered: never muted, nothing lost, the line stays", !outside.broken(answered).some((k) => !["gap", "played", "heard", "filled in", "packets"].includes(k)), JSON.stringify(answered));
+    ok("while it is answered: never muted, nothing lost, the line stays", !outside.broken(answered).some((k) => !["gap", "played", "heard", "second clock", "filled in", "packets"].includes(k)), JSON.stringify(answered));
     const measured = (step, move, before = async () => { await inSight(); await sleep(500); }) => outside.measured({ step, before, move, hear, used, tell });
     const alone = []; for (let i = 0; i < 3; i++) alone.push(await measured("the line before anything moves", () => sleep(4000), async () => {}));
     ok("the line is good before anything moves", alone.every(line), JSON.stringify(alone));
@@ -1510,7 +1510,7 @@ tests["a call in the phone bar"] = async function () {
       await sleep(6000); alone.push(await a.in("phone", "heard()")); const since = Date.now();
       for (let i = 0; i < 20; i++) await a.click("bar", item(["texts", "texts", "voicemail", "chat", "more", "calls", "calls"][i % 7])); // some open it, some close it, some change its page
       await a.click("bar", item("chat")); if (await a.shut()) await a.click("bar", item("chat")); await a.click("panel", "#wide"); await a.click("bar", '[data-id="narrow"]'); await a.size(1180 + round * 40, 720); await a.click("panel", "#close");
-      busy.push(await a.in("phone", "heard()")); const till = Date.now(); if (twin) { await sleep(1200); busy[round].twin = twin.beside(since, till); await a.in("phone", "heard()"); } info(`sound: heard ${busy[round].heard} of what was sent, ${busy[round].played} by the clock on the wall`); mustBeReady(busy[round], since, till);
+      busy.push(await a.in("phone", "heard()")); const till = Date.now(); if (twin) { await sleep(1200); busy[round].twin = twin.beside(since, till); await a.in("phone", "heard()"); } info(outside.speeds(busy[round])); mustBeReady(busy[round], since, till);
     }
     twin?.stop();
     const share = (h) => h.madeUpMs / h.seconds / 1000;
