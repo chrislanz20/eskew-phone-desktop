@@ -38,6 +38,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: The search program of a new Mac reads every file and takes most of the cores. Off
+        run: sudo mdutil -a -i off || true
       - run: npm ci
       - run: |
           npm run check:one-window
@@ -47,9 +49,10 @@ jobs:
           npm run check:dial-link
           npm run check:ring-focus
         if: matrix.name == 'bar'
-      - run: npm run build:ts && node test/one-window/run.js --out "shots/${{ matrix.name }}" ${{ matrix.more }}
+      - run: npm run build:ts && node test/one-window/rest.js
+      - run: node test/one-window/run.js --out "shots/${{ matrix.name }}" ${{ matrix.more }}
         if: ${{ !matrix.faults }}
-      - run: npm run build:ts && node test/one-window/prove-rules.js "shots/${{ matrix.name }}" "${{ matrix.faults }}"
+      - run: node test/one-window/prove-rules.js "shots/${{ matrix.name }}" "${{ matrix.faults }}"
         if: ${{ matrix.faults }}
       - uses: actions/upload-artifact@v4
         if: always()

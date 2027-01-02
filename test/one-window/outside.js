@@ -14,8 +14,8 @@ const TICK = 10, FROZEN = 100, BUSY = 0.5;
 /** Sound runs on for a while when everything stops, from the browser's own buffer, so a gap begins later than the standstill. That
     needs no number: a gap that begins after it is never the machine's. It ends when the first new sound is there, and that
     takes this long after the machine goes on. Measured on Jan 2 by stopping one process for 0.4 to 1 s and looking when the sound
-    was back (the "stopped for" lines of prove-rules.js): 3 to 20 ms on Windows, 6 to 29 ms on a Mac. */
-const RETURNS = 30;
+    was back (the "stopped for" lines of prove-rules.js): 3 to 26 ms on Windows, 6 to 31 ms on a Mac. */
+const RETURNS = 31;
 /** So often a step may be measured again for a machine that stood still. */
 const REPEATS = 2;
 
