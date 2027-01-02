@@ -13,8 +13,9 @@ const cp = require("child_process"), os = require("os");
 const TICK = 10, FROZEN = 100, BUSY = 0.5;
 /** Sound runs on for a while when everything stops, from the browser's own buffer, so a gap begins later than the standstill. That
     needs no number: a gap that begins after it is never the machine's. It ends when the first new sound is there, and that
-    takes this long after the machine goes on. */
-const RETURNS = 50;
+    takes this long after the machine goes on. Measured on Jan 2 by stopping one process for 0.4 to 1 s and looking when the sound
+    was back (the "stopped for" lines of prove-rules.js): 3 to 20 ms on Windows, 6 to 29 ms on a Mac. */
+const RETURNS = 30;
 /** So often a step may be measured again for a machine that stood still. */
 const REPEATS = 2;
 
@@ -60,22 +61,24 @@ function start() {
 }
 
 /** What the machine itself was like, through a whole run: a line each second with the share of all cores at work, the memory left, how
-    late this was, and how long a small write to the disk took. A red check prints the lines that stand out (slow), and changes nothing by it. */
+    late this was, how long a small write to the disk took, and on a Mac who was at work when nearly all cores were. A red check prints the lines that stand out (slow), and changes nothing by it. */
 function trail(file) { const p = cp.fork(__filename, ["--trail", file], { stdio: "ignore" }); p.on("error", () => {}); return { stop: () => p.kill() }; }
 function slow(file, secs = 60) {
   let all = []; try { all = require("fs").readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l)); } catch { /* not there yet */ }
   const then = all.filter((l) => l.at > Date.now() - secs * 1000), most = (k) => Math.max(...then.map((l) => l[k]));
   if (!then.length) return "nothing known";
-  const odd = then.filter((l) => l.late > 300 || l.disk > 300 || l.busy > 0.9 || l.free < 500);
-  return `last ${secs} s: cores ${Math.round(most("busy") * 100)}% at most, ${Math.min(...then.map((l) => l.free))} MB left at least, ${most("late")} ms late at most, a write to the disk ${most("disk")} ms at most${odd.length ? "; " + odd.slice(-12).map((l) => `${new Date(l.at).toISOString().slice(11, 19)} ${Math.round(l.busy * 100)}% ${l.free} MB late ${l.late} disk ${l.disk}`).join(" | ") : ""}`;
+  const odd = then.filter((l) => l.late > 300 || l.disk > 300 || l.busy > 0.8 || l.top);
+  return `last ${secs} s: cores ${Math.round(most("busy") * 100)}% at most, ${Math.min(...then.map((l) => l.free))} MB left at least, ${most("late")} ms late at most, a write to the disk ${most("disk")} ms at most${odd.length ? "; " + odd.slice(-12).map((l) => `${new Date(l.at).toISOString().slice(11, 19)} ${Math.round(l.busy * 100)}% ${l.free} MB late ${l.late} disk ${l.disk}${l.top ? " (before: " + l.top + ")" : ""}`).join(" | ") : ""}`;
 }
 if (require.main === module && process.argv[2] === "--trail") {
   const fs = require("fs"), file = process.argv[3], probe = file + ".probe", cores = () => os.cpus().reduce((a, c) => { const t = c.times, all = t.user + t.nice + t.sys + t.irq + t.idle; return [a[0] + all - t.idle, a[1] + all]; }, [0, 0]);
   let was = cores(), due = Date.now() + 1000;
+  let top = null;
   const look = () => {
     const at = Date.now(), now = cores(), busy = (now[0] - was[0]) / Math.max(1, now[1] - was[1]); was = now;
     try { const f = fs.openSync(probe, "w"); fs.writeSync(f, Buffer.alloc(65536)); fs.fsyncSync(f); fs.closeSync(f); } catch { /* the next one */ }
-    const disk = Date.now() - at; try { fs.appendFileSync(file, JSON.stringify({ at, busy: +busy.toFixed(2), free: Math.round(os.freemem() / 1048576), late: Math.max(0, at - due), disk }) + "\n"); } catch { /* the next one */ }
+    const disk = Date.now() - at; try { fs.appendFileSync(file, JSON.stringify({ at, busy: +busy.toFixed(2), free: Math.round(os.freemem() / 1048576), late: Math.max(0, at - due), disk, ...(top ? { top } : {}) }) + "\n"); } catch { /* the next one */ }
+    top = null; if (busy > 0.8 && process.platform === "darwin") cp.execFile("/bin/ps", ["-Aceo", "pcpu=,comm=", "-r"], (e, said) => (top = e ? null : said.trim().split("\n").slice(0, 6).map((l) => l.trim().replace(/\s+/, "% ")).join(", "))); // in the next line
     due = Date.now() + 1000; setTimeout(look, 1000);
   };
   setTimeout(look, 1000); process.on("disconnect", () => process.exit());
