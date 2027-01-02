@@ -38,6 +38,7 @@ import {
   freeName,
   isCasesUrl,
   isPhoneScreen,
+  isSignedInPhone,
   isPhoneUrl,
   layout,
   leaveQuestion,
@@ -201,6 +202,9 @@ export class OneShell {
   private noteTimer: NodeJS.Timeout | null = null;
   /** The phone page's last word for the phone bar. null = none: that page is loading, gone, signed out, or an older one. */
   private bar: Bar | null = null;
+  /** What a page without a person said for the bar. It counts only once the page is at a signed-in address: that news can come a
+      moment after the word. */
+  private early: unknown = null;
   private toldPanel: string | null = null;
   /** The height the panel keeps while a call's card is on its way (see CARD_MS). */
   private cardOnItsWay: number | null = null;
@@ -241,6 +245,8 @@ export class OneShell {
   private boxOpen = false;
   /** The right-click menu that came up last on a case page. */
   private caseMenu: Menu | null = null;
+  /** And the phone page's: its Copy holds the words it was opened on. */
+  private phoneMenu: Menu | null = null;
   private readonly phonePage: Page;
   private casesPage: Page | null = null;
   /** Somebody has used the phone page while it had the window to itself. */
@@ -1180,6 +1186,8 @@ export class OneShell {
 
   /** The phone page says what is so: counts, its screen, its call. */
   heardBar(said: unknown): void {
+    this.early = this.someoneIn() ? null : said;
+    if (this.early !== null) return; // the last person's page, on its way out
     const was = this.bar;
     this.bar = said === null ? null : readBar(said);
     if (!this.bar || this.bar.card) this.waitForCard(null);
@@ -1237,7 +1245,7 @@ export class OneShell {
       it shows the newest, and how many more. */
   async newText(said: unknown): Promise<boolean> {
     const text = readText(said);
-    if (!text || !this.hasLine() || this.lifted || this.locked || this.away()) return false;
+    if (!text || !this.someoneIn() || !this.hasLine() || this.lifted || this.locked || this.away()) return false;
     const n = ++this.notices;
     this.note = { ...text, n, more: this.note ? this.note.more + 1 : 0 };
     this.noteBorn = Date.now();
@@ -1387,7 +1395,7 @@ export class OneShell {
 
   private setUpPhone(): void {
     const wc = this.phone.webContents;
-    attachContextMenu(this.win, wc, { may: (name) => this.may(name), inBrowser: (url) => browserLink("phone", url), used: () => this.usedByMenu() });
+    attachContextMenu(this.win, wc, { may: (name) => this.may(name), inBrowser: (url) => browserLink("phone", url), used: () => this.usedByMenu(), up: (menu) => (this.phoneMenu = menu) });
     wc.on("focus", () => (this.lastFocused = "phone"));
     wc.setWindowOpenHandler(({ url }) => {
       this.followFromPhone(url);
@@ -1404,20 +1412,17 @@ export class OneShell {
       this.phoneUp = up;
       this.push();
     };
-    // What it said goes with it, and so does the height of its card: the panel is whole again, with its Close in sight.
-    const forget = (): void => {
-      this.bar = this.toldPanel = null;
-      this.waitForCard(null);
-    };
     const gone = (): void => {
-      forget();
+      this.forget();
       there(false);
+      this.phoneMoved();
     };
     wc.on("did-fail-load", (_e, code, _desc, _url, main) => main && code !== -3 && gone());
     wc.on("render-process-gone", gone);
     wc.on("did-navigate", (_e, url) => {
-      forget();
+      this.forget();
       there(isPhoneUrl(url));
+      this.phoneMoved();
       this.signOutOver(); // the page that asked is gone
     });
     // The bar is the handle that moves the window. A page's own drag areas would
@@ -1428,7 +1433,41 @@ export class OneShell {
       ).catch(() => undefined);
       this.checkSignIn();
     });
-    wc.on("did-navigate-in-page", (_e, _url, main) => main && this.checkSignIn());
+    wc.on("did-navigate-in-page", (_e, _url, main) => {
+      if (!main) return;
+      this.phoneMoved();
+      this.checkSignIn();
+    });
+  }
+
+  /** What the phone page said for the bar goes, and so does the height of its card: the panel is whole again, with its Close in sight. */
+  private forget(): void {
+    this.bar = this.toldPanel = this.early = null;
+    this.waitForCard(null);
+  }
+
+  private someoneIn(): boolean {
+    return !this.phone.webContents.isDestroyed() && isSignedInPhone(this.phone.webContents.getURL());
+  }
+
+  /** The phone page is at another address: a full load, a redirect, or a change without a load (that is how a sign-in that ran
+      out gets to the sign-in page, and the page says nothing of it). */
+  private phoneMoved(): void {
+    if (this.win.isDestroyed()) return;
+    if (!this.someoneIn()) this.nobodyIn();
+    else if (this.early !== null) this.heardBar(this.early);
+  }
+
+  /** THE function for "nobody is signed in to the phone", however that came: the page said so (main.ts), or it is at an address
+      without a person. Nothing of theirs stays on the screen, and nothing lies over the panel's own buttons. Not touched: a call
+      (it goes on for as long as its page does), and Cases, which has a sign-in of its own and goes only when they press Sign out. */
+  nobodyIn(): void {
+    if (this.win.isDestroyed()) return;
+    this.forget();
+    this.dropNote();
+    this.phoneMenu?.closePopup();
+    this.phoneMenu = null;
+    this.push(); // the panel's height, and the words of a card that waits unseen
   }
 
   /** Signed out of the phone means no calls ring here, so it must be seen. */

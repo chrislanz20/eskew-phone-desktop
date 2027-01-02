@@ -159,6 +159,10 @@
         const bar = s.phone === "signin" || s.phone === "offline" ? null : s.bar, call = bar && bar.call;
         document.body.classList.toggle("line", s.line);
         document.body.classList.toggle("calling", !!call);
+        if (!call) { // no name of a call that is gone stays on the page
+          $("name").textContent = $("who").title = "";
+          $("who").removeAttribute("aria-label");
+        }
         callButtons(call ? call.id : null);
         $("status").hidden = !bar;
         $("phone").hidden = !!bar;

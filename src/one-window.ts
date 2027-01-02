@@ -88,6 +88,13 @@ export function isPhoneScreen(raw: string): boolean {
   }
 }
 
+/** The rest of the phone site that has nobody signed in: on these, and on any page that isn't the phone site's, whoever was
+    there before is signed out, however the page got there. */
+const NOBODY_IN = new Set([...PHONE_PUBLIC, "login", "auth", "install"]);
+export function isSignedInPhone(raw: string): boolean {
+  return isPhoneUrl(raw) && !NOBODY_IN.has(new URL(raw).pathname.split("/").find(Boolean)?.toLowerCase() ?? "");
+}
+
 export type Route =
   | { to: "cases" }                    // stays in the case site
   | { to: "dial"; req: DialRequest }   // the phone site's own "Call ...?" confirm

@@ -1352,6 +1352,40 @@ tests["a new text waits for a call"] = async function () {
   } finally { state.speaks = false; await a?.stop(); }
 };
 
+// The sign-in runs out: the page says nothing of it, it only is at the sign-in page. By a change of address without a load (as the real
+// page does it), by a load, or sent on by the server on the way to a screen of the app.
+tests["the phone's sign-in runs out"] = async function () {
+  let a;
+  try {
+    a = await speaking("runs-out", [1280, 800]); await a.main(`(E.screen.getCursorScreenPoint = () => ({ x: -9, y: -9 }), 1)`);
+    const high = async (n) => { const b = await a.bounds(); return b.views[1].height === Math.min(n, b.content[1] - 116); }, at = () => a.in("phone", "location.pathname").catch(() => ""), onIt = async () => JSON.stringify([await a.bounds(), await line_(a), await at()]);
+    const wrote = () => a.in("note", "['kind', 'age', 'name', 'about', 'words'].map((x) => document.getElementById(x).textContent).join('') + (document.getElementById('reply').getAttribute('aria-label') || '')").catch(() => "not read");
+    const whole = async () => { const b = await a.bounds(); return (await a.beside()) && b.views[1].height === Math.min(677, b.content[1] - 157) && (await a.in("panel", "!!document.getElementById('top').getClientRects().length")); };
+    const back = async () => { await a.in("phone", "location.href = '/calls'").catch(() => {}); await until(async () => (await at()) === "/calls" && (await line_(a)).items.length === 5, 8000); await sleep(500); await a.click("bar", item("calls")); if (!(await a.shut())) await a.click("panel", "#close"); await until(() => a.shut(), 3000); await a.in("phone", "cards(); 1"); };
+    const ways = [["without a load", "removeEventListener('beforeunload', guard); history.pushState(null, '', '/login'); 1"], ["with a load", "removeEventListener('beforeunload', guard); setTimeout(() => (location.href = '/login'), 30); 1"], ["sent on by the server", "removeEventListener('beforeunload', guard); setTimeout(() => (location.href = '/ran-out'), 30); 1"]];
+    await a.in("phone", "cards(); 1");
+    for (const [how, js] of ways) {
+      await a.front(); await a.in("phone", `textComes("Pat Sample", "Only for who was here", "+13175550123", "Sample, Pat: OWI")`); const up = await until(() => noteUp(a), 2000); await sleep(300);
+      await a.in("note", `document.dispatchEvent(new MouseEvent("mouseenter")); 1`); await sleep(200); await a.in("phone", js); await until(async () => (await at()) === "/login", 5000);
+      const gone = await until(async () => !(await noteUp(a)) && (await wrote()) === "", 1200), bar = await until(async () => !(await line_(a)).items.length, 1200);
+      ok(`a text is up under the mouse, the page moves to sign-in ${how}: no word of it stays`, !!up && !!gone && !!bar, `${!!up} ${!!gone} ${!!bar} ${await wrote()} ${await onIt()}`);
+      const late = await a.in("phone", `eskewPhoneBar.newText({ name: "Pat Sample", words: "Too late", number: "+13175550123" })`).catch(() => null); await sleep(500);
+      ok(`and a text that is still on its way then has no card: ${how}`, late === false && !(await noteUp(a)), String(late));
+      ok(`the sign-in page is open with its Close in sight: ${how}`, !!(await until(whole, 4000)) && (await a.cases()).seen, await onIt()); await back();
+      await a.in("phone", "ring(true); 1"); await until(async () => high(300), 3000); await a.click("phone", "#answer"); await until(async () => high(520), 3000); await sleep(300);
+      await a.click("bar", "#call-notes"); await until(() => a.shut(), 3000); await a.click("bar", "#call-notes"); const card = await until(async () => high(520), 3000);
+      await a.in("phone", js); await until(async () => (await at()) === "/login", 5000);
+      ok(`a call's card is open, the page moves to sign-in ${how}: the whole panel, with Close in sight`, !!card && !!(await until(whole, 1200)) && !(await line_(a)).call.length, `${!!card} ${await onIt()}`);
+      if (how === "without a load") ok("and the call goes on", (await a.in("phone", "sound()")).state === "running");
+      await a.in("phone", "document.getElementById('end').click(); 1").catch(() => {}); await back();
+    }
+    // The same person is back, also without a load: what the page says counts again, and the bar is there.
+    await a.in("phone", "history.pushState(null, '', '/login'); 1"); await until(async () => !(await line_(a)).items.length, 2000); await a.in("phone", "tell({}); 1"); await sleep(300); const none = !(await line_(a)).items.length;
+    await a.in("phone", "history.pushState(null, '', '/calls'); 1"); ok("signed in again without a load: the bar is back", none && !!(await until(async () => (await line_(a)).items.length === 5, 2000)), await onIt());
+    await a.quit();
+  } finally { state.speaks = false; await a?.stop(); }
+};
+
 tests["a call in the phone bar"] = async function () {
   let a;
   try {

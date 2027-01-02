@@ -172,6 +172,7 @@ exports.start = async (cert, state) => {
   const phone = await listen((req, res) => {
     if (req.url.startsWith("/sign-in")) { state.who = new URL(req.url, "https://x").searchParams.get("who"); return res.writeHead(204).end(); }
     if (req.url.startsWith("/typed?")) { state.typed.push("phone:" + decodeURIComponent(req.url.slice(7))); return res.writeHead(204).end(); }
+    if (req.url === "/ran-out") return res.writeHead(302, { location: "/login" }).end(); // a screen of the app, asked for by nobody
     state.phoneLoads.push(req.url);
     if (state.phoneDown) return req.socket.destroy();
     // A page that loads "fine" and shows nothing at all.

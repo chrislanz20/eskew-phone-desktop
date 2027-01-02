@@ -1365,6 +1365,7 @@ app.whenReady().then(() => {
     if (cases !== null && typeof cases !== "boolean") return;
     const left = personLeft(owner, person);
     if (left) one?.signOutOver(); // whoever pressed Sign out is not the one here now
+    if (person === null) one?.nobodyIn();
     setOwner(ownerHears(owner, person, cases));
     if (left) waitingCall.drop();
     void offerCases();
