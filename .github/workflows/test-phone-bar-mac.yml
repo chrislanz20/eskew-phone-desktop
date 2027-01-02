@@ -28,6 +28,7 @@ jobs:
           - { name: "all-2", more: "--part 2/4" }
           - { name: "all-3", more: "--part 3/4" }
           - { name: "all-4", more: "--part 4/4" }
+          - { name: "faults", faults: "95,96,97,98" } # harm that the app does to its own call stays red, here where machines stand still now and then
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4
@@ -47,6 +48,9 @@ jobs:
           npm run check:ring-focus
         if: matrix.name == 'bar'
       - run: npm run build:ts && node test/one-window/run.js --out "shots/${{ matrix.name }}" ${{ matrix.more }}
+        if: ${{ !matrix.faults }}
+      - run: npm run build:ts && node test/one-window/prove-rules.js "shots/${{ matrix.name }}" "${{ matrix.faults }}"
+        if: ${{ matrix.faults }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -17,7 +17,7 @@
     "check:orders": "npm run build:ts && node scripts/check-orders.js",
     "check:typing": "npm run build:ts && node scripts/check-typing.js",
     "check:cover": "npm run build:ts && node scripts/check-cover.js",
-    "check:one-window": "npm run build:ts && node scripts/check-one-window.js && node scripts/check-text-card.js",
+    "check:one-window": "npm run build:ts && node scripts/check-one-window.js && node scripts/check-text-card.js && node scripts/check-outside-timer.js",
     "test:one-window": "npm run build:ts && node test/one-window/run.js",
     "dev": "npm run build:ts && electron .",
     "start": "electron .",

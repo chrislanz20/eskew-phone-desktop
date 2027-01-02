@@ -9,6 +9,18 @@ const dist = path.join(__dirname, "..", "..", "dist");
 const out = path.resolve(process.argv[2] || "shots/rules");
 const part = /^(\d+)of(\d+)$/.exec(process.argv[3] ?? ""); // "1of4": the first, the fifth, the ninth...
 const some = part ? null : process.argv[3]?.split(","); // "11,12": only those
+// Faults for a live call: the phone page is parked beside the window, and three seconds later the app does this to its own call.
+// Each makes its harm in a process of the app, while the outside timer (outside.js) runs on. They are not to be measured again.
+const PARKED = (harm) => `this.phone.setBackgroundColor(PAPER); (${parked})(this.phone, (${harm}));`;
+const parked = (view, harm) => {
+  const cp = require("child_process"), e = require("electron"), was = view.setBounds.bind(view); let wait;
+  const network = () => e.app.getAppMetrics().find((p) => /network/i.test(p.serviceName || p.name || "")).pid, page = () => view.webContents.getOSProcessId();
+  const still = (pid, ms) => {
+    if (process.platform !== "win32") { process.kill(pid, "SIGSTOP"); return void cp.spawn("/bin/sh", ["-c", "sleep " + ms / 1000 + "; kill -CONT " + pid]); }
+    cp.spawn("powershell", ["-NoProfile", "-Command", "Add-Type -Name P -Namespace W -MemberDefinition '[DllImport(\"ntdll.dll\")] public static extern int NtSuspendProcess(IntPtr h); [DllImport(\"ntdll.dll\")] public static extern int NtResumeProcess(IntPtr h);'; $h = (Get-Process -Id " + pid + ").Handle; [W.P]::NtSuspendProcess($h); Start-Sleep -Milliseconds " + ms + "; [W.P]::NtResumeProcess($h)"]);
+  };
+  view.setBounds = (b) => { was(b); clearTimeout(wait); if (b.x === 1500 && b.y === 200) wait = setTimeout(() => harm({ still, network, page }), 3000); };
+};
 const RULES = [
   ["1 one ringer", "one-shell.js", /cancel: d\.resourceType === "mainFrame" \|\| d\.resourceType === "subFrame"/, "cancel: false", "one ringer, and dialing only in the phone", "and never inside a case page"],
   ["2 the keyboard stays", "one-shell.js", /onRing\(\) \{(?=\s+if)/, 'onRing() { this.setPanel("open", { focus: true });', "a ring never takes the keyboard", "ring: every letter landed in the case box"],
@@ -104,6 +116,10 @@ const RULES = [
   ["92 a card that fades is gone before the next is drawn", "text-card.js", /if \(this\.is === "fading"\)\s+this\.drop\(\);/, "", "a new text waits for a call", "and the next one is there once it is drawn, bright"],
   ["93 nothing stops a fade", "text-card.js", /this\.is !== "bright" \|\| (?=this\.page)/, "", "a new text waits for a call", "a card fades and hears only then that the mouse left: it goes all the same"],
   ["94 a newer text gives a drawing no more time", "text-card.js", /if \(this\.drawing \|\| this\.page === this\.newest\)\s+return;/, "if (this.page === this.newest) return; clearTimeout(this.owed);", "a new text waits for a call", "nothing is drawn any more and texts go on coming: the card goes three seconds after the first of them, and none says it was shown"],
+  ["95 a part of the app that stands still is the app's gap", "one-shell.js", /this\.phone\.setBackgroundColor\(PAPER\);/, PARKED((to) => to.still(to.network(), 450)), "a live call never notices that the phone moves", "15 seconds parked: no gap, nothing lost, the line stays"],
+  ["96 the phone page and the app itself blocked", "one-shell.js", /this\.phone\.setBackgroundColor\(PAPER\);/, PARKED((to) => { to.still(to.page(), 700); for (const t = Date.now(); Date.now() - t < 700; ); }), "a live call never notices that the phone moves", "15 seconds parked: no gap, nothing lost, the line stays"],
+  ["97 an app that uses up the machine is no machine that stood still", "one-shell.js", /this\.phone\.setBackgroundColor\(PAPER\);/, PARKED((to) => { const { Worker } = require("worker_threads"); for (let i = 0; i < require("os").cpus().length * 4; i++) new Worker("const t = Date.now() + 4000; while (Date.now() < t);", { eval: true }); setTimeout(() => to.still(to.network(), 450), 500); }), "a live call never notices that the phone moves", "15 seconds parked: no gap, nothing lost, the line stays"],
+  ["98 a call that a move drops", "one-shell.js", /this\.phone\.setBackgroundColor\(PAPER\);/, PARKED((to) => process.kill(to.network())), "a live call never notices that the phone moves", "15 seconds parked: no gap, nothing lost, the line stays"],
   // Last: without the rule the app closes and opens itself, and that copy is nobody's to stop.
   ["18 a crash mended long ago is over", "case-rules.js", /return f\.read \? "later" : "page";/, 'return "later";', "a crashed phone behind Cases", "the phone crashes with the panel closed, four times: back each time, and the app never closes itself"],
 ];
@@ -129,6 +145,8 @@ RULES.forEach(([rule, file, from, to, only, mustFail], i) => {
   const caught = r && !r.pass;
   if (!caught) bad++;
   console.log(`${caught ? "CAUGHT" : "MISSED"}  rule ${rule} removed -> "${mustFail}" ${r ? (r.pass ? "still passed" : "failed") : "never ran"}`);
+  const sound = path.join(dir, "measured-again.txt"); // a live call: say what was measured again, and that must be nothing that the fault did
+  if (fs.existsSync(sound)) console.log(fs.readFileSync(sound, "utf8").trim().split("\n").map((l) => "        " + l.slice(0, 600)).join("\n"));
   ran.push(rule); if (!caught) red.push(rule); say(false);
 });
 say(true);

@@ -122,7 +122,7 @@ window.line = async () => {
   await out.setLocalDescription(await out.createOffer()); await back.setRemoteDescription(out.localDescription);
   await back.setLocalDescription(await back.createAnswer()); await out.setRemoteDescription(back.localDescription);
   const theirs = await got, stream = new MediaStream([theirs]), plays = new Audio(); plays.srcObject = stream; await plays.play();
-  const code = 'registerProcessor("ear", class extends AudioWorkletProcessor { constructor() { super(); this.all = this.quiet = this.run = this.worst = 0; this.port.onmessage = () => { this.port.postMessage([this.all, this.quiet, this.worst]); this.all = this.quiet = this.run = this.worst = 0; }; } process([i]) { const x = i[0]; let top = 0; if (x) for (const v of x) top = Math.max(top, Math.abs(v)); this.all += 128; if (top < 0.01) { this.quiet += 128; this.run += 128; this.worst = Math.max(this.worst, this.run); } else this.run = 0; return true; } })';
+  const code = 'registerProcessor("ear", class extends AudioWorkletProcessor { constructor() { super(); this.all = this.quiet = this.run = this.worst = 0; this.gaps = []; this.port.onmessage = () => { this.over(); this.port.postMessage([this.all, this.quiet, this.worst, this.gaps]); this.all = this.quiet = this.worst = 0; this.gaps = []; }; } over() { const ms = Math.round(this.run / sampleRate * 1000); if (ms > 20) this.gaps.push([Date.now(), ms]); this.run = 0; } process([i]) { const x = i[0]; let top = 0; if (x) for (const v of x) top = Math.max(top, Math.abs(v)); this.all += 128; if (top < 0.01) { this.quiet += 128; this.run += 128; this.worst = Math.max(this.worst, this.run); } else if (this.run) this.over(); return true; } })';
   await c.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
   const ear = new AudioWorkletNode(c, "ear"); c.createMediaStreamSource(stream).connect(ear); ear.connect(c.destination);
   let beat = performance.now(), late = 0; setInterval(() => { const n = performance.now(); late = Math.max(late, n - beat); beat = n; }, 100);
@@ -130,8 +130,8 @@ window.line = async () => {
   let was = await stats(), from = performance.now(), muted = 0; track.onmute = theirs.onmute = () => muted++;
   // Everything since the last time it was asked.
   window.heard = async () => {
-    const [all, quiet, worst] = await new Promise((r) => { ear.port.onmessage = (e) => r(e.data); ear.port.postMessage(0); });
-    const now = await stats(), ms = performance.now() - from, r = { seconds: +(ms / 1000).toFixed(1), played: +(all / c.sampleRate / (ms / 1000)).toFixed(3), quietMs: Math.round(quiet / c.sampleRate * 1000), longestGapMs: Math.round(worst / c.sampleRate * 1000), packets: now.packetsReceived - was.packetsReceived, lost: now.packetsLost - was.packetsLost, madeUpMs: Math.round((now.concealedSamples - was.concealedSamples) / 48), slowestTimerMs: Math.round(late), line: out.connectionState + "/" + back.connectionState, tracks: track.readyState + "/" + theirs.readyState, muted, paused: plays.paused };
+    const [all, quiet, worst, gaps] = await new Promise((r) => { ear.port.onmessage = (e) => r(e.data); ear.port.postMessage(0); });
+    const now = await stats(), ms = performance.now() - from, r = { seconds: +(ms / 1000).toFixed(1), played: +(all / c.sampleRate / (ms / 1000)).toFixed(3), quietMs: Math.round(quiet / c.sampleRate * 1000), longestGapMs: Math.round(worst / c.sampleRate * 1000), gaps, packets: now.packetsReceived - was.packetsReceived, lost: now.packetsLost - was.packetsLost, madeUpMs: Math.round((now.concealedSamples - was.concealedSamples) / 48), slowestTimerMs: Math.round(late), line: out.connectionState + "/" + back.connectionState, tracks: track.readyState + "/" + theirs.readyState, muted, paused: plays.paused };
     was = now; from = performance.now(); late = muted = 0; return r;
   };
   // On the line once sound has really come in: only then is there anything to count from.

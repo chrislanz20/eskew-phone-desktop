@@ -108,7 +108,7 @@ jobs:
           $got = (Get-CimInstance Win32_VideoController | Select-Object -First 1); "asked $w x $h, got $($got.CurrentHorizontalResolution) x $($got.CurrentVerticalResolution)"
           if ($env:SIZE -like 'laptop*' -and $got.CurrentHorizontalResolution -ne 1366) { throw 'this machine has no such screen' }
       - name: Drive the installed app (rules = take each hard rule out, and check that the test notices)
-        timeout-minutes: 45
+        timeout-minutes: 55
         shell: bash
         run: |
           size=(); case "$SIZE" in 125) size=(--scale 1.25) ;; 150) size=(--scale 1.5) ;; 175) size=(--scale 1.75) ;; 200) size=(--scale 2) ;; laptop125) size=(--scale 1.25) ;; esac
