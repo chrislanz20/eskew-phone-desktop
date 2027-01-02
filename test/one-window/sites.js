@@ -115,8 +115,8 @@ window.ring = (toFront) => {
 // call does, and plays. What comes out is counted by the sound card's own clock, so a gap of any length shows.
 // The caller has a sound clock of their own, as somebody at the other end has: what was heard is held against what they sent, and when
 // our side's sound stops, theirs goes on.
-window.line = async () => {
-  const c = new AudioContext(), far = new AudioContext(), tone = far.createOscillator(), mic = far.createMediaStreamDestination(); tone.connect(mic); tone.start();
+window.line = async (how = {}) => { // how: only for sound-trial.js
+  const c = new AudioContext(how.ours), far = how.one ? c : new AudioContext(how.far), tone = far.createOscillator(), mic = far.createMediaStreamDestination(); tone.connect(mic); tone.start();
   const out = new RTCPeerConnection(), back = new RTCPeerConnection(), track = mic.stream.getTracks()[0];
   out.onicecandidate = (e) => e.candidate && back.addIceCandidate(e.candidate); back.onicecandidate = (e) => e.candidate && out.addIceCandidate(e.candidate);
   const got = new Promise((r) => (back.ontrack = (e) => r(e.track)));
@@ -124,8 +124,8 @@ window.line = async () => {
   await out.setLocalDescription(await out.createOffer()); await back.setRemoteDescription(out.localDescription);
   await back.setLocalDescription(await back.createAnswer()); await out.setRemoteDescription(back.localDescription);
   const theirs = await got, stream = new MediaStream([theirs]), plays = new Audio(); plays.srcObject = stream; await plays.play();
-  const code = 'registerProcessor("ear", class extends AudioWorkletProcessor { constructor() { super(); this.all = this.quiet = this.run = this.worst = 0; this.gaps = []; this.port.onmessage = () => { this.over(); this.port.postMessage([this.all, this.quiet, this.worst, this.gaps]); this.all = this.quiet = this.worst = 0; this.gaps = []; }; } over() { const ms = Math.round(this.run / sampleRate * 1000); if (ms > 20) this.gaps.push([Math.min(this.since, Date.now() - ms) /* a page that stood still makes up its silence in a few ms */, Date.now(), ms]); this.run = 0; } process([i]) { const x = i[0]; let top = 0; if (x) for (const v of x) top = Math.max(top, Math.abs(v)); this.all += 128; if (top < 0.01) { if (!this.run) this.since = Date.now(); this.quiet += 128; this.run += 128; this.worst = Math.max(this.worst, this.run); } else if (this.run) this.over(); return true; } })';
-  for (const x of [c, far]) await x.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+  const code = 'registerProcessor("ear", class extends AudioWorkletProcessor { constructor() { super(); this.all = this.quiet = this.run = this.worst = 0; this.gaps = []; this.port.onmessage = () => { this.over(); this.port.postMessage([this.all, this.quiet, this.worst, this.gaps]); this.all = this.quiet = this.worst = 0; this.gaps = []; }; } over() { const ms = Math.round(this.run / sampleRate * 1000); if (ms > 20) this.gaps.push([Math.min(this.since, Date.now() - ms) /* a page that stood still makes up its silence in a few ms */, Date.now(), ms]); this.run = 0; } process([i], [o]) { const x = i[0]; if (' + !!how.loud + ' && x) o[0].set(x); let top = 0; if (x) for (const v of x) top = Math.max(top, Math.abs(v)); this.all += 128; if (top < 0.01) { if (!this.run) this.since = Date.now(); this.quiet += 128; this.run += 128; this.worst = Math.max(this.worst, this.run); } else if (this.run) this.over(); return true; } })';
+  for (const x of new Set([c, far])) await x.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
   window.call_ = { track, theirs, plays, ours: c }; // for the planted faults (prove-rules.js): what an app could do to a call
   const ear = new AudioWorkletNode(c, "ear"); c.createMediaStreamSource(stream).connect(ear); ear.connect(c.destination);
   const mouth = new AudioWorkletNode(far, "ear"); tone.connect(mouth); mouth.connect(far.destination);
@@ -187,6 +187,7 @@ const FORM = () => {
 };
 
 /** `state` steers the sites while a test runs. */
+exports.PHONE = PHONE; // sound-trial.js
 exports.start = async (cert, state) => {
   const listen = (handler) => new Promise((r) => { const s = https.createServer(cert, handler); s.listen(0, "127.0.0.1", () => r(s)); });
   const html = (res, body) => { res.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" }); res.end(body); };
