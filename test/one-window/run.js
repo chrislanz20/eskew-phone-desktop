@@ -1374,7 +1374,7 @@ tests["the phone's sign-in runs out"] = async function () {
     const high = async (n) => { const b = await a.bounds(); return b.views[1].height === Math.min(n, b.content[1] - 116); }, at = () => a.in("phone", "location.pathname").catch(() => ""), onIt = async () => JSON.stringify([await a.bounds(), await line_(a), await at()]);
     const wrote = () => a.in("note", "['kind', 'age', 'name', 'about', 'words'].map((x) => document.getElementById(x).textContent).join('') + (document.getElementById('reply').getAttribute('aria-label') || '')").catch(() => "not read");
     const whole = async () => { const b = await a.bounds(); return (await a.beside()) && b.views[1].height === Math.min(677, b.content[1] - 157) && (await a.in("panel", "!!document.getElementById('top').getClientRects().length")); };
-    const back = async () => { await a.in("phone", "location.href = '/calls'").catch(() => {}); await until(async () => (await at()) === "/calls" && (await line_(a)).items.length === 5, 8000); await sleep(500); await a.click("bar", item("calls")); if (!(await a.shut())) await a.click("panel", "#close"); await until(() => a.shut(), 3000); await a.in("phone", "cards(); 1"); };
+    const back = async (after) => { await a.in("phone", "location.href = '/calls'").catch(() => {}); ok(`somebody is in again after ${after}: their bar is there`, !!(await until(async () => (await at()) === "/calls" && (await line_(a)).items.length === 5, 8000)), await onIt()); await sleep(500); await a.click("bar", item("calls")); if (!(await a.shut())) await a.click("panel", "#close"); await until(() => a.shut(), 3000); await a.in("phone", "cards(); 1"); };
     const ways = [["without a load", "removeEventListener('beforeunload', guard); history.pushState(null, '', '/login'); 1"], ["with a load", "removeEventListener('beforeunload', guard); setTimeout(() => (location.href = '/login'), 30); 1"], ["sent on by the server", "removeEventListener('beforeunload', guard); setTimeout(() => (location.href = '/ran-out'), 30); 1"]];
     await a.in("phone", "cards(); 1");
     for (const [how, js] of ways) {
@@ -1384,13 +1384,13 @@ tests["the phone's sign-in runs out"] = async function () {
       ok(`a text is up under the mouse, the page moves to sign-in ${how}: no word of it stays`, !!up && !!gone && !!bar, `${!!up} ${!!gone} ${!!bar} ${await wrote()} ${await onIt()}`);
       const late = await a.in("phone", `eskewPhoneBar.newText({ name: "Pat Sample", words: "Too late", number: "+13175550123" })`).catch(() => null); await sleep(500);
       ok(`and a text that is still on its way then has no card: ${how}`, late === false && !(await noteUp(a)), String(late));
-      ok(`the sign-in page is open with its Close in sight: ${how}`, !!(await until(whole, 4000)) && (await a.cases()).seen, await onIt()); await back();
+      ok(`the sign-in page is open with its Close in sight: ${how}`, !!(await until(whole, 4000)) && (await a.cases()).seen, await onIt()); await back(`a text, ${how}`);
       await a.in("phone", "ring(true); 1"); await until(async () => high(300), 3000); await a.click("phone", "#answer"); await until(async () => high(520), 3000); await sleep(300);
       await a.click("bar", "#call-notes"); await until(() => a.shut(), 3000); await a.click("bar", "#call-notes"); const card = await until(async () => high(520), 3000);
       await a.in("phone", js); await until(async () => (await at()) === "/login", 5000);
       ok(`a call's card is open, the page moves to sign-in ${how}: the whole panel, with Close in sight`, !!card && !!(await until(whole, 1200)) && !(await line_(a)).call.length, `${!!card} ${await onIt()}`);
       if (how === "without a load") ok("and the call goes on", (await a.in("phone", "sound()")).state === "running");
-      await a.in("phone", "document.getElementById('end').click(); 1").catch(() => {}); await back();
+      await a.in("phone", "document.getElementById('end').click(); 1").catch(() => {}); await back(`a call, ${how}`);
     }
     // Nobody is in, and the last person's page still says something: a call, with a name and a card. That is dropped for good, though the
     // page answers each time it is asked, and an address of the app alone is nobody. Whoever is in next has a bar of their own: what
@@ -2059,8 +2059,9 @@ tests["a switch counts, and nothing opens while it ends"] = async function () {
   const during = await a.cases(), early = await a.main("exits");
   ok("Cases is turned on while Reset clears its files: it does not open", early === 0 && during.there === 0, JSON.stringify({ early, during }));
   ok("and Reset goes ahead", !!(await until(async () => (await a.main("exits")) === 1, 8000)));
-  await until(async () => /true/.test(await a.covers()), 6000); await a.goBack();
-  ok("Go back: the app stays, and Cases opens then", !!(await until(async () => (await a.cases()).seen, 8000)));
+  const button = await until(async () => /true/.test(await a.covers()), 6000), pressed = await a.goBack();
+  const opens = await until(async () => (await a.cases()).seen, 8000); // red: was the press lost (the cover still lies there), or does Cases not come?
+  ok("Go back: the app stays, and Cases opens then", !!opens, JSON.stringify({ button: !!button, pressed, covers: await a.covers(), cases: await a.cases() }));
   state.on = true;
   await a.stop();
 };
