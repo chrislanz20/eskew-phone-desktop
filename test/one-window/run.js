@@ -1297,10 +1297,11 @@ tests["a new text waits for a call"] = async function () {
     const undrawn = text("Robin Example", "Never drawn"), empty = await until(() => noteUp(a), 1500), left = await a.in("note", "['kind', 'age', 'name', 'about', 'words'].map((x) => document.getElementById(x).textContent).join('') + (document.getElementById('reply').getAttribute('aria-label') || '')");
     ok("the next card can't be drawn: nothing of the one before is on it", !empty && left === "", `${!!empty} ${left}`); await undrawn; await a.main(`(delete ${NOTE}.send, 1)`); await until(async () => !(await noteUp(a)), 5000);
 
-    // A card goes up only with its own words on it, also one that waited for a call.
+    // A card goes up only with its own words on it, also one that waited for a call. Both are about a case: a text that isn't has
+    // a lower card, and that one fits above the ringing call and doesn't wait at all.
     const draws = (yes) => a.main(yes ? `(delete ${NOTE}.send, 1)` : `(${NOTE}.send = () => {}, 1)`);
-    await a.size(768, 580); await a.front(); was = Number(await count()); await rings(); await text("Pat Sample", "Pat's own words", "Sample, Pat: OWI"); await sleep(500); await draws(false); await text("Robin Example", "Robin's own words"); await over();
-    let wrong = await until(() => noteUp(a), 4500); ok("a text waits for a call, the next one can't be drawn, the call ends: no card with the first one's words", !wrong && Number(await count()) === was + 2, `${!!wrong} ${await shows()} ${await count()}`); await draws(true);
+    await a.size(768, 580); await a.front(); was = Number(await count()); await rings(); await text("Pat Sample", "Pat's own words", "Sample, Pat: OWI"); await sleep(500); await draws(false); const since_ = Date.now(); await text("Robin Example", "Robin's own words", "Example, Robin: OWI"); const waits = Date.now() - since_ < 2000 && !(await noteUp(a)); await over();
+    let wrong = await until(() => noteUp(a), 4500); ok("a text waits for a call, the next one can't be drawn, the call ends: no card with the first one's words", waits && !wrong && Number(await count()) === was + 2, `waited: ${waits}, ${!!wrong} ${await shows()} ${await count()}`); await draws(true);
     await text("Pat Sample", "Makes room", "Sample, Pat: OWI"); const room = await until(() => noteUp(a), 2000); await draws(false); await rings(); await sleep(300); await over();
     wrong = await until(() => noteUp(a), 4500); ok("a card makes room for a call and can't be drawn after it: it doesn't come back", !!room && !wrong, `${!!room} ${!!wrong}`); await draws(true); await a.size(1280, 800); await a.front();
     await text("Pat Sample", "Up and held"); await until(() => noteUp(a), 2000); await sleep(300); await enters(true); await draws(false); text("Robin Example", "Never on it").catch(() => {});
