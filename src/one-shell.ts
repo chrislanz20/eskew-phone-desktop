@@ -411,11 +411,15 @@ export class OneShell {
       and then the card came to lie on Answer. */
   private placedFor: number[] = [0, 0];
 
+  /** The height of the call's card that the panel was placed for (cardNow). push() places it again when that is another one. */
+  private placedCard: number | null = null;
+
   private place(): void {
     if (this.win.isDestroyed()) return;
     // Minimized, Windows says the window is a few dots big. "restore" places it.
     if (this.win.isMinimized()) return this.push();
     const [w, h] = this.placedFor = this.win.getContentSize();
+    this.placedCard = this.cardNow();
     const at = this.seats(w, h);
     this.cases?.setBounds(at.cases);
     const open = this.panelNow() === "open" && !this.lifted;
@@ -438,12 +442,13 @@ export class OneShell {
     return this.panelNow() !== "open" || this.lifted || this.bar?.card === undefined ? null : this.bar.card ?? this.cardOnItsWay;
   }
 
+  /** Sets or clears it, and no more: push() sees that the height is another one. */
   private waitForCard(high: number | null): void {
     if (this.cardTimer) clearTimeout(this.cardTimer);
     this.cardOnItsWay = high;
     this.cardTimer = high === null ? null : setTimeout(() => {
       this.cardOnItsWay = this.cardTimer = null;
-      this.place();
+      this.push();
     }, CARD_MS);
   }
 
@@ -527,7 +532,7 @@ export class OneShell {
 
   /** `why`: nobody asked for the page that lies there. Said with it, never a moment later: the page marks what is seen as read. */
   setPanel(next: Panel, opts: { focus?: boolean; why?: "by itself" | "for a call" } = {}): void {
-    const was = this.panel, high = this.cardNow();
+    const was = this.panel;
     if (next === "wide" && was !== "wide") this.before = this.openForNow ? "closed" : was;
     this.panel = next;
     this.openForNow = opts.why === "by itself";
@@ -541,8 +546,9 @@ export class OneShell {
       this.phone.webContents.focus();
     }
     this.keysOnScreen();
-    if (was !== next || this.cardNow() !== high) this.place(); // open as it was, but no longer just as high as a card
-    else this.tellPanel();
+    if (was !== next) return this.place();
+    this.tellPanel();
+    this.push(); // open as it was, but perhaps no longer just as high as a card
   }
 
   isWide(): boolean {
@@ -1101,7 +1107,7 @@ export class OneShell {
       else {
         if (gone()) { // something there isn't saved yet: the panel it always is, to see what
           this.waitForCard(null);
-          this.place();
+          this.push();
         }
         this.closeWhenLeftAlone();
       }
@@ -1174,12 +1180,11 @@ export class OneShell {
 
   /** The phone page says what is so: counts, its screen, its call. */
   heardBar(said: unknown): void {
-    const was = this.bar, high = this.cardNow();
+    const was = this.bar;
     this.bar = said === null ? null : readBar(said);
-    if (this.bar?.card) this.waitForCard(null);
-    else if (was?.card && this.bar && (this.openForNow || this.openForCard)) this.waitForCard(was.card);
-    if (this.cardNow() !== high) this.place();
-    else this.push();
+    if (!this.bar || this.bar.card) this.waitForCard(null);
+    else if (was?.card && (this.openForNow || this.openForCard)) this.waitForCard(was.card);
+    this.push();
     if (this.bar?.asks && !was?.asks && this.panel === "closed") this.showForNow();
     else if (!!this.bar?.call !== !!was?.call || was?.asks !== this.bar?.asks || !!was?.card !== !!this.bar?.card) this.closeWhenLeftAlone();
   }
@@ -1348,6 +1353,11 @@ export class OneShell {
   /** The card says which text it shows now. Those before it are the "and 1 more". */
   private noteDrawn(n: unknown): void {
     if (typeof n !== "number" || this.note?.n !== n) return;
+    // Up already, with the one before: this one's full time starts now, not when it came. (Held or fading, it stays so.)
+    if (this.noteUp && this.noteDrew !== n) {
+      this.noteUntil = Date.now() + NOTE_MS;
+      if (this.noteTimer && !this.noteFades) this.fadeNote();
+    }
     this.noteDrew = n;
     this.stopDraw();
     this.seatNote();
@@ -1394,14 +1404,19 @@ export class OneShell {
       this.phoneUp = up;
       this.push();
     };
+    // What it said goes with it, and so does the height of its card: the panel is whole again, with its Close in sight.
+    const forget = (): void => {
+      this.bar = this.toldPanel = null;
+      this.waitForCard(null);
+    };
     const gone = (): void => {
-      this.bar = this.toldPanel = null; // what it said goes with it
+      forget();
       there(false);
     };
     wc.on("did-fail-load", (_e, code, _desc, _url, main) => main && code !== -3 && gone());
     wc.on("render-process-gone", gone);
     wc.on("did-navigate", (_e, url) => {
-      this.bar = this.toldPanel = null;
+      forget();
       there(isPhoneUrl(url));
       this.signOutOver(); // the page that asked is gone
     });
@@ -2024,8 +2039,13 @@ export class OneShell {
     this.command("case-tell", [this.messageUp() ? "Cases isn't loading. Press Calls to file again when it's back." : "Sign in to Cases first, then press Calls to file."]);
   }
 
+  /** Draws what is so. And THE place where the panel gets the height of a call's card, or its own again: whatever set or cleared
+      that height (the page's word, its crash, a reload, signed out, the call over, a card that never came) ends here. Left at the
+      old height, the phone page lies over the panel's own Close. (Minimized, "restore" places it.) */
   private push(): void {
-    if (this.win.isDestroyed() || this.win.webContents.isCrashed()) return; // it asks when it is back
+    if (this.win.isDestroyed()) return;
+    if (this.cardNow() !== this.placedCard && !this.win.isMinimized()) return this.place(); // and that draws
+    if (this.win.webContents.isCrashed()) return; // it asks when it is back
     const h = this.casesShown && !this.messageUp() ? this.cases?.webContents.navigationHistory : null;
     const panel = this.panelNow();
     const n = this.notice();

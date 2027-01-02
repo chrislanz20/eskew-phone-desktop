@@ -1233,6 +1233,17 @@ tests["a call's card in the corner"] = async function () {
     await a.in("phone", `textComes("Pat Sample", "Somebody reads this")`); await until(() => noteUp(a), 2000); await sleep(200); await mouse(true); await sleep(10000);
     ok("the mouse is on it: it waits", !!(await noteUp(a))); await mouse(false); ok("and goes a moment after", await until(async () => !(await noteUp(a)), 5000));
     ok("neither page was loaded again in all of that", (await a.in("phone", "born")) === born[0] && (await a.in("cases", "born")) === born[1]);
+
+    // The card of a call lies open, and its page goes: the panel is whole again, or the phone page would lie over Close and Open full page.
+    const PHONE = `page("https://eskewphone.info")`, bornNow = () => a.main(`Promise.race([${PHONE}.mainFrame.executeJavaScript("window.born || null"), new Promise((r) => setTimeout(() => r(null), 1000))])`).catch(() => null);
+    for (const [what, go] of [["crashes", () => { a.main(`${PHONE}.forcefullyCrashRenderer(); 1`).catch(() => {}); }], ["is loaded again", () => a.in("phone", "removeEventListener('beforeunload', guard); setTimeout(() => location.reload(), 50); 1")]]) {
+      await a.in("phone", "ring(true); 1"); await until(() => high(300), 3000); await a.click("phone", "#answer"); await until(() => high(520), 3000); await sleep(300);
+      await a.click("bar", "#call-notes"); const closed = await until(() => a.shut(), 3000); await a.click("bar", "#call-notes"); const open = await until(() => high(520), 3000), old = await bornNow();
+      await go(); const back = await until(async () => { const n = await bornNow(); return n && n !== old; }, 15000);
+      const whole = await until(async () => { const n = await a.bounds(); return (await a.beside()) && n.views[1].height === Math.min(677, n.content[1] - 157) && (await top()); }, 3000);
+      ok(`the card of a call is open and the phone page ${what}: the whole panel, with Close in sight`, !!closed && !!open && !!back && !!whole, `${!!closed} ${!!open} ${!!back} ${await where()}`);
+      await a.click("panel", "#close"); await until(() => a.shut(), 3000); await sleep(1500); await a.in("phone", "cards(); 1");
+    }
     await a.in("cases", "note.value = ''; 1"); await a.quit();
   } finally { state.speaks = false; await a?.stop(); }
 };
@@ -1284,6 +1295,12 @@ tests["a new text waits for a call"] = async function () {
     // Only passed over by the mouse.
     await text("Pat Sample", "Passed over"); await until(() => noteUp(a), 2000); const shown = Date.now(); await sleep(300); await enters(true); await sleep(200); await enters(false);
     await sleep(shown + 6500 - Date.now()); const still = !!(await noteUp(a)); ok("the mouse goes over a new card and away again: it still has its full 8 seconds", still && await until(async () => !(await noteUp(a)), 5000), `still there after 6.5 s: ${still}`);
+
+    // One is up, and the next one's drawing takes two seconds: its 8 seconds are those in which it can be read.
+    await text("Pat Sample", "Up first"); await until(() => noteUp(a), 2000); await sleep(300);
+    const CARD = `main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")).webContents`; await a.main(`(() => { const w = ${CARD}, was = w.send; w.send = (...x) => void setTimeout(() => was.apply(w, x), 2000); return 1; })()`);
+    const asked_ = Date.now(); await text("Robin Example", "Drawn late"); const drawn_ = Date.now(), late = drawn_ - asked_ > 1500 && (await shows()) === "Drawn late"; await a.main(`(delete ${CARD}.send, 1)`);
+    await sleep(drawn_ + 7000 - Date.now()); const yet = !!(await noteUp(a)); ok("the next text is drawn two seconds late: its full 8 seconds start then", late && yet && await until(async () => !(await noteUp(a)), 5000), `drawn after ${drawn_ - asked_} ms, still there 7 s later: ${yet}`);
 
     // Held by the mouse, its own page is gone, and the mouse leaves before it is back.
     await text("Pat Sample", "Its page is gone"); await until(() => noteUp(a), 2000); await sleep(300); await enters(true); await sleep(300);
