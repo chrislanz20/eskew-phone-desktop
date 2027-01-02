@@ -52,11 +52,12 @@ function cert() {
 const state = { on: true, who: "ana", readFails: false, phoneSlow: null, slowPicture: false, caseLogins: 0, phoneLoads: [], casesLoads: [], phoneDown: false, phoneBlank: false, casesDown: false, casesSlow: false, casesHeld: null, slowFiles: [], typed: [], speaks: false };
 let server;
 
+let netlogs = 0; // NETLOG=1, by hand only: where does the time go when a page comes late (late-read.js)
 class App {
   constructor(name) { this.name = name; this.scale = SCALE; this.dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-user-")); }
   args() {
     const rules = `MAP eskewphone.info 127.0.0.1:${server.phonePort},MAP eskew-os.vercel.app 127.0.0.1:${server.casesPort},MAP * ~NOTFOUND`;
-    return [`--user-data-dir=${this.dir}`, `--host-resolver-rules=${rules}`, "--ignore-certificate-errors", "--mute-audio", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required", "--disable-features=WebRtcHideLocalIpsWithMdns", ...(this.scale ? [`--force-device-scale-factor=${this.scale}`] : [])];
+    return [`--user-data-dir=${this.dir}`, `--host-resolver-rules=${rules}`, "--ignore-certificate-errors", "--mute-audio", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required", "--disable-features=WebRtcHideLocalIpsWithMdns", ...(process.env.NETLOG ? [`--log-net-log=${path.resolve(OUT, `net-${this.name}-${++netlogs}.json`)}`] : []), ...(this.scale ? [`--force-device-scale-factor=${this.scale}`] : [])];
   }
   exe() { return EXE ? [EXE, []] : [require(path.join(ROOT, "node_modules", "electron")), [ROOT]]; }
   async start({ saved = false, link = null, size = [1280, 800] } = {}) {

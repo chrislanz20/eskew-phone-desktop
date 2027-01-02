@@ -10,7 +10,9 @@ if (process.versions.electron && process.type === "browser") {
   app.whenReady().then(async () => {
     const took = [];
     for (let i = 0; i < SESSIONS; i++) {
-      const w = new BrowserWindow({ show: false, webPreferences: i ? { partition: "persist:p" + i } : {} }), t = Date.now();
+      const w = new BrowserWindow({ show: false, webPreferences: i ? { partition: "persist:p" + i } : {} });
+      if (process.argv.includes("--cookies-first")) await w.webContents.session.cookies.get({}); // the session's own file is open before the page is asked for
+      const t = Date.now();
       await w.loadURL(at).catch((e) => console.log("failed " + e.message)); took.push([t, Date.now() - t]);
     }
     console.log("TOOK " + JSON.stringify(took)); app.quit();
@@ -22,7 +24,7 @@ if (process.versions.electron && process.type === "browser") {
   cp.execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", path.join(dir, "k.pem"), "-out", path.join(dir, "c.pem"), "-days", "2", "-subj", "/CN=eskewphone.info"], { stdio: "ignore", env: { ...process.env, MSYS_NO_PATHCONV: "1" } });
   const s = https.createServer({ key: fs.readFileSync(path.join(dir, "k.pem")), cert: fs.readFileSync(path.join(dir, "c.pem")) }, (q, r) => r.end("<title>p</title>hello"));
   s.listen(0, "127.0.0.1", async () => {
-    const kinds = { "as it is": [], "no search for a proxy": ["--no-proxy-server"] }, sum = {};
+    const kinds = { "as it is": [], "no search for a proxy": ["--no-proxy-server"], "the cookie file first": ["--cookies-first", "--twice"] }, sum = {};
     for (let n = 0; n < rounds; n++) for (const [kind, more] of Object.entries(kinds)) {
       const home = fs.mkdtempSync(path.join(dir, "home-")), net = path.join(out, `net-${n}-${more.length}.json`), t0 = Date.now();
       const p = cp.spawn(electron, [__filename, `--user-data-dir=${home}`, `--log-net-log=${net}`, `--host-resolver-rules=MAP eskewphone.info 127.0.0.1:${s.address().port},MAP * ~NOTFOUND`, "--ignore-certificate-errors", "--page=https://eskewphone.info/", ...more], { stdio: ["ignore", "pipe", "ignore"] });

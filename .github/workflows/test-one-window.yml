@@ -44,13 +44,13 @@ jobs:
           const only = (process.env.ONLY || "").trim(), want = (process.env.JOBS || "").split(/[\s,]+/).filter(Boolean);
           const shares = (size, of) => only ? [{ name: size, size }] : Array.from({ length: of }, (_, i) => ({ name: `${size}-${i + 1}`, size, part: `${i + 1}/${of}` }));
           const all = [{ name: "starts", size: "starts" }, ...["100", "125", "150", "175", "200", "laptop100", "laptop125"].flatMap((s) => shares(s, 3)), ...[1, 2, 3, 4, 5, 6].map((i) => ({ name: `rules-${i}`, size: "rules", part: only || `${i}of6` }))];
-          const late = [1, 2, 3].map((i) => ({ name: `late-pages-${i}`, size: "late-pages" })); // only when asked for
+          const late = ["late-pages", "late-app"].filter((s) => want.includes(s)).flatMap((size) => [1, 2, 3].map((i) => ({ name: `${size}-${i}`, size }))); // only when asked for
           // "again": one red test by itself, ten times in one job, with the same call beside it without the app (twin.js). Never part of a full run.
           const A = { "again-moves": ["macos-latest", "a live call never notices that the phone moves"], "again-presses": ["macos-latest", "the phone bar"], "again-goback": ["windows-latest", "a switch counts, and nothing opens while it ends"], "again-card": ["windows-latest", "a new text waits for a call"], "again-moves-windows": ["windows-latest", "a live call never notices that the phone moves"] };
           const again = Object.entries(A).filter(([n]) => want.includes(n) || want.includes("again")).map(([name, [os, only]]) => ({ name, os, only }));
           console.log("again=" + JSON.stringify(again));
-          const byHand = again.length || want.includes("late-pages");
-          const some = byHand ? (want.includes("late-pages") ? late : []) : all.filter((m) => want.length ? want.includes(m.size) || want.includes(m.name) : !only || /\d$/.test(m.size));
+          const byHand = again.length || late.length;
+          const some = byHand ? late : all.filter((m) => want.length ? want.includes(m.size) || want.includes(m.name) : !only || /\d$/.test(m.size));
           if (!some.length && !again.length) throw new Error("no such machine: " + want);
           console.log("machines=" + JSON.stringify(some));
           console.log("all=" + (some.length === all.length && !only));
@@ -167,7 +167,12 @@ jobs:
           some=(); [ -z "$PART" ] || some=(--part "$PART"); [ -z "$ONLY" ] || some=(--only "$ONLY")
           case "$SIZE" in
             starts) node test/one-window/run.js --app "$EXE" --out shots/starts --only "opens every time" --starts 40 ;;
-            late-pages) node test/one-window/late-pages.js "shots/$NAME" 60 ;;
+            # Where the time goes when a page comes late: in the app itself, opened 120 times, and without it; a witness outside both makes a new file all the while.
+            late-app|late-pages)
+              mkdir -p "shots/$NAME"; node test/one-window/late-read.js --witness "shots/$NAME/witness.txt" & w=$!
+              if [ "$SIZE" = late-app ]; then NETLOG=1 node test/one-window/run.js --app "$EXE" --out "shots/$NAME" --only "opens every time" --starts 120 || true
+              else node test/one-window/late-pages.js "shots/$NAME" 60; fi
+              kill $w; node test/one-window/late-read.js "shots/$NAME" "shots/$NAME/witness.txt" ;;
             rules) node test/one-window/prove-rules.js "shots/$NAME" "$PART" ;;
             *) node test/one-window/run.js --app "$EXE" --out "shots/$NAME" "${size[@]}" "${some[@]}" ;;
           esac
