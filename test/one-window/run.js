@@ -1304,9 +1304,11 @@ tests["a new text waits for a call"] = async function () {
 
     // Held by the mouse, its own page is gone, and the mouse leaves before it is back.
     await text("Pat Sample", "Its page is gone"); await until(() => noteUp(a), 2000); await sleep(300); await enters(true); await sleep(300);
+    await a.main(`(() => { const v = main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")); globalThis.blank_ = null; v.webContents.once("render-process-gone", () => setTimeout(() => (blank_ = v.on_), 0)); return 1; })()`);
     await a.in("note", "window.old_ = 1"); a.main(`main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")).webContents.forcefullyCrashRenderer(); 1`).catch(() => {});
     const again = await until(async () => (await a.in("note", "window.old_ ? '' : document.getElementById('words').textContent").catch(() => "")) === "Its page is gone", 3000);
     ok("the mouse is on a card, its page is gone and back, and the mouse is not there any more: the card goes too", again && await until(async () => !(await noteUp(a)), 11000), `back: ${again}`);
+    const blank = await a.main("blank_"); ok("and while its page is gone there is nothing to see and nothing to click", blank === false, String(blank));
 
     // One card is closed, and the next one is never drawn.
     await text("Pat Sample", "Only Pat's words", "Sample, Pat: OWI"); await until(() => noteUp(a), 2000); await later(); await until(async () => !(await noteUp(a)), 2000);
@@ -1339,6 +1341,13 @@ tests["a new text waits for a call"] = async function () {
     const fading = `new Promise((done) => { const v = main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")), w = v.webContents, was = w.send, out = []; w.send = function (c, s) { was.call(w, c, s); if (!s || !s.fades) return; delete w.send; setTimeout(() => { w.sendInputEvent({ type: "mouseMove", x: 60, y: 60 }); setTimeout(() => done(v.on_ === false), 30); }, 60); }; setTimeout(() => done("never faded"), 12000); })`;
     await text("Pat Sample", "Fades away"); await until(() => noteUp(a), 2000); let gone = await a.main(fading);
     ok("it fades and the mouse comes there: it is gone before the click", gone === true, String(gone));
+    // What nobody can see takes no click. In the middle of the fade the next text comes, and its drawing takes two seconds: until then no card lies there.
+    const inFade = (then, slow) => a.main(`new Promise((done) => { const v = main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")), w = v.webContents, was = w.send; let at = 0, still = 0; w.send = function (c, s) { if (at && ${slow}) return void setTimeout(() => was.call(w, c, s), 2000); was.call(w, c, s); if (at || !s || !s.fades) return; at = Date.now(); setTimeout(() => { ${then} }, 100); const t = setInterval(() => { const ms = Date.now() - at; if (ms > 450 && v.on_) still = ms; if (ms > 1700) { clearInterval(t); delete w.send; done(still); } }, 20); }; setTimeout(() => done("never faded"), 12000); })`);
+    await text("Pat Sample", "Its time is over"); await until(() => noteUp(a), 2000); let under = await inFade(`page("https://eskewphone.info").executeJavaScript('textComes("Robin Example", "Comes in the fade", "+13175550123"); 1')`, true);
+    ok("a card fades, the next text comes and is drawn late: nothing that can't be seen takes a click", under === 0, `still there ${under} ms after the fade began`);
+    const next = await until(() => noteUp(a), 3000); ok("and the next one is there once it is drawn, bright", !!next && (await shows()) === "Comes in the fade" && (await a.in("note", "getComputedStyle(document.getElementById('card')).opacity")) === "1", `${!!next} ${await shows()}`); await later(); await sleep(300);
+    await text("Pat Sample", "The mouse was just there"); await until(() => noteUp(a), 2000); under = await inFade(`w.executeJavaScript('document.dispatchEvent(new MouseEvent("mouseleave")); 1')`, false);
+    ok("a card fades and hears only then that the mouse left: it goes all the same", under === 0, `still there ${under} ms after the fade began`);
     await a.main("(still_ = true, 1)"); await text("Pat Sample", "Nothing moves here"); await until(() => noteUp(a), 2000);
     const faded = a.main(`new Promise((done) => { const v = main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")), w = v.webContents, was = w.send; w.send = function (c, s) { was.call(w, c, s); if (s && !s.fades) return; delete w.send; setTimeout(() => done(s ? "it fades" : String(v.on_)), 0); }; setTimeout(() => done("still there"), 12000); })`);
     gone = await faded; ok("with no animations it closes at once, and no empty window stays", gone === "false", gone);

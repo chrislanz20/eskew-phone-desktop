@@ -10,9 +10,9 @@
       * { box-sizing: border-box; }
       html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; font: 15px/1.35 "Jost", -apple-system, "Segoe UI", system-ui, sans-serif; color: var(--ink); user-select: none; cursor: default; }
       /* 10px around it for the shadow (SHADE in src/one-window.ts). */
-      #card { position: absolute; inset: 10px; background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 2px 9px rgba(36, 31, 27, 0.22); transition: opacity 0.3s; }
-      .fades #card { opacity: 0; }
-      @media (prefers-reduced-motion: reduce) { #card { transition: none; } }
+      #card { position: absolute; inset: 10px; background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 2px 9px rgba(36, 31, 27, 0.22); }
+      .fades #card { opacity: 0; transition: opacity 0.3s; } /* only out: the next one is bright at once */
+      @media (prefers-reduced-motion: reduce) { .fades #card { transition: none; } }
       button { font: inherit; font-weight: 500; color: inherit; background: none; border: 0; border-radius: 6px; height: 28px; padding: 0 9px; white-space: nowrap; }
       button:hover { background: #f0eeec; }
       button:focus-visible { outline: 2px solid var(--brick); outline-offset: -2px; }

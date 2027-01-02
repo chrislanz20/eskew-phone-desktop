@@ -1245,6 +1245,7 @@ export class OneShell {
   async newText(said: unknown, at: unknown): Promise<boolean> {
     const text = readText(said);
     if (!text || !this.counts(at) || !this.hasLine() || this.lifted || this.locked || this.away()) return false;
+    if (this.noteFades) this.dropNote(); // its time is over: it is out of the way before the next one is drawn, however long that takes
     const n = ++this.notices;
     this.note = { ...text, n, more: this.note ? this.note.more + 1 : 0 };
     this.noteBorn = Date.now();
@@ -1269,10 +1270,10 @@ export class OneShell {
     });
     // What held it open is gone with the page: it was never told that the mouse left.
     v.webContents.on("render-process-gone", () => {
-      this.undraw();
-      if (!this.noteUp) return;
+      if (!this.noteUp) return this.undraw();
+      if (this.noteFades) return this.dropNote();
+      this.hideNote(); // nothing is to be seen there: it comes back once it is drawn again
       this.mustDraw();
-      if (!this.noteTimer) this.fadeNote();
     });
     return v;
   }
@@ -1286,6 +1287,7 @@ export class OneShell {
     if (!this.hasLine() || this.lifted) return this.dropNote();
     const v = this.noteView!, [w, h] = this.placedFor, at = this.seats(w, h);
     if (!at.free && (this.cardNow() !== null || this.deps.phoneCall() !== null)) {
+      if (this.noteFades) return this.dropNote();
       for (const u of this.undrawn.splice(0)) u.tell(true);
       return this.hideNote();
     }
@@ -1318,6 +1320,8 @@ export class OneShell {
     if (this.note) this.note.n = ++this.notices;
   }
 
+  /** Only for a card that is bright, or goes this very moment (hideNote). What has begun to fade is on its way out, and nothing
+      stops that: a card that nobody can see must never take a click (textCard lets none through as long as noteFades is so). */
   private stopNote(): void {
     if (this.noteTimer) clearTimeout(this.noteTimer);
     this.noteTimer = null;
@@ -1351,7 +1355,7 @@ export class OneShell {
 
   /** The mouse or the keyboard is on the card: it waits for them. */
   private holdNote(n: unknown, holds: boolean): void {
-    if (!this.note || this.note.n !== n || !this.noteUp) return;
+    if (!this.note || this.note.n !== n || !this.noteUp || this.noteFades) return;
     if (!holds) return this.fadeNote();
     this.stopNote();
     this.showNote();
