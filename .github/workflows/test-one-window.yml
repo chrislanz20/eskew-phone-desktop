@@ -46,8 +46,8 @@ jobs:
           const all = [{ name: "starts", size: "starts" }, ...["100", "125", "150", "175", "200", "laptop100", "laptop125"].flatMap((s) => shares(s, 3)), ...[1, 2, 3, 4, 5, 6].map((i) => ({ name: `rules-${i}`, size: "rules", part: only || `${i}of6` }))];
           const late = ["late-pages", "late-app"].filter((s) => want.includes(s)).flatMap((size) => [1, 2, 3].map((i) => ({ name: `${size}-${i}`, size }))); // only when asked for
           // "again": one red test by itself, ten times in one job, with the same call beside it without the app (twin.js). Never part of a full run.
-          const A = { "again-moves": ["macos-latest", "a live call never notices that the phone moves"], "again-presses": ["macos-latest", "a call in the phone bar"], "new-mac-moves-1": ["macos-latest", "a live call never notices that the phone moves", "as it comes"], "new-mac-moves-2": ["macos-latest", "a live call never notices that the phone moves", "as it comes"], "new-mac-presses-1": ["macos-latest", "a call in the phone bar", "as it comes"], "new-mac-presses-2": ["macos-latest", "a call in the phone bar", "as it comes"], "again-goback": ["windows-latest", "a switch counts, and nothing opens while it ends"], "again-card": ["windows-latest", "a new text waits for a call"], "again-moves-windows": ["windows-latest", "a live call never notices that the phone moves"] };
-          const again = Object.entries(A).filter(([n]) => want.includes(n) || want.includes("again") && n.startsWith("again") || want.includes("new-mac") && n.startsWith("new-mac")).map(([name, [os, only, rest]]) => ({ name, os, only, rest: rest || "" }));
+          const A = { "again-moves": ["macos-latest", "a live call never notices that the phone moves"], "again-presses": ["macos-latest", "a call in the phone bar"], "new-mac-moves-1": ["macos-latest", "a live call never notices that the phone moves", "as it comes"], "new-mac-moves-2": ["macos-latest", "a live call never notices that the phone moves", "as it comes"], "new-mac-presses-1": ["macos-latest", "a call in the phone bar", "as it comes"], "new-mac-presses-2": ["macos-latest", "a call in the phone bar", "as it comes"], "faults-mac": ["macos-latest", "", "", "95,96,97,98,99,100,101,102"], "faults-windows": ["windows-latest", "", "", "95,96,97,98,99,100,101,102"], "again-goback": ["windows-latest", "a switch counts, and nothing opens while it ends"], "again-card": ["windows-latest", "a new text waits for a call"], "again-moves-windows": ["windows-latest", "a live call never notices that the phone moves"] };
+          const again = Object.entries(A).filter(([n]) => want.includes(n) || want.includes("again") && n.startsWith("again") || want.includes("new-mac") && n.startsWith("new-mac")).map(([name, [os, only, rest, faults]]) => ({ name, os, only, rest: rest || "", faults: faults || "" }));
           console.log("again=" + JSON.stringify(again));
           const byHand = again.length || late.length;
           const some = byHand ? late : all.filter((m) => want.length ? want.includes(m.size) || want.includes(m.name) : !only || /\d$/.test(m.size));
@@ -80,7 +80,12 @@ jobs:
       - run: npm run build:ts
       - if: matrix.rest != 'as it comes'
         run: node test/one-window/rest.js
+      - name: What the app could do to a call, one at a time
+        if: matrix.faults != ''
+        shell: bash
+        run: node test/one-window/prove-rules.js "shots/faults" "${{ matrix.faults }}"
       - name: Ten times
+        if: matrix.faults == ''
         shell: bash
         env:
           TWIN: "1"
@@ -89,10 +94,10 @@ jobs:
           red=0
           for i in 1 2 3 4 5 6 7 8 9 10; do
             echo "TIME $i"; node test/one-window/run.js --out "shots/$i" --only "$ONLY" > one.txt 2>&1 && e=0 || e=$?
-            grep -E "FAIL |the machine, |MEASURED AGAIN|ASKED AS BEFORE|[0-9]+ of [0-9]+ passed" one.txt | cut -c1-3000 || true
+            grep -E "FAIL |the machine, |MACHINE NOT READY|sound: heard|MEASURED AGAIN|ASKED AS BEFORE|[0-9]+ of [0-9]+ passed" one.txt | cut -c1-3000 || true
             echo "TIME $i: exit $e"; [ $e = 0 ] || red=$((red + 1)); mv one.txt "shots/$i/said.txt"
           done
-          echo "RED $red OF 10"
+          echo "RED $red OF 10"; [ $red = 0 ] # green is ten times green
       - uses: actions/upload-artifact@v4
         if: always()
         with:

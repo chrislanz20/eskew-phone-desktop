@@ -958,8 +958,14 @@ const tests = {
 };
 
 // The bar at the bottom moves the phone page about all day. Nothing it does to the page may be heard in a call.
-/** The same call beside it, without the app (twin.js). Only when it is asked for. */
-const twinOf = (a) => process.env.TWIN ? require("./twin.js").start(a.args(), fs.mkdtempSync(path.join(os.tmpdir(), "twin-"))) : null;
+/** The same call beside it, without the app (twin.js). On a Mac always: it tells a Mac that wasn't ready from an app that stops the sound. */
+const twinOf = (a) => process.env.TWIN || !WIN ? require("./twin.js").start(a.args(), fs.mkdtempSync(path.join(os.tmpdir(), "twin-"))) : null;
+/** A Mac that is busy with itself: the run ends here, in so many words, and it is red. */
+const mustBeReady = (h, from, to) => {
+  const busy = outside.busyIn(TRAIL, from, to); if (!outside.notReady(h, busy)) return;
+  ok(`${outside.NOT_READY}`, false, `${Math.round(busy * 100)}% of the cores at work, played ${h.played}, the call beside it ${h.twin.played}: ${JSON.stringify(h)}`);
+  fs.writeFileSync(path.join(OUT, "results.json"), JSON.stringify(results, null, 1)); process.exit(3);
+};
 tests["a live call never notices that the phone moves"] = async function () {
   const a = await launch("moves", { saved: true, size: [1500, 800] }), clock = outside.start(), used = {}, twin = twinOf(a);
   const tell = (m) => { info(m); fs.appendFileSync(path.join(OUT, "measured-again.txt"), m + "\n"); };
@@ -976,9 +982,9 @@ tests["a live call never notices that the phone moves"] = async function () {
     const { share } = outside, line = (h) => !outside.broken(h).length, view = `main_().contentView.children.find((v) => v.webContents === page("https://eskewphone.info"))`;
     await a.main(`globalThis.kept = ${view}; 1`);
     const inSight = () => a.main(`(() => { const w = main_(), v = globalThis.kept; if (!w.contentView.children.some((c) => c.webContents === v.webContents)) w.contentView.addChildView(v); v.setBounds({ x: 1000, y: 200, width: 400, height: 540 }); v.setVisible(true); return 1; })()`);
-    let from = 0, worked = 0; const hear = async () => { const h = await a.in("phone", "heard()"), o = await clock.ask(), since = from, work = await a.main("E.app.getAppMetrics().reduce((n, p) => n + (p.cpu.cumulativeCPUUsage || 0), 0)"), did = work - worked; from = Date.now(); worked = work; return { ...h, ...(twin ? { twin: twin.beside(since, from) } : {}), appWorkedS: +did.toFixed(2) /* all of the app's processes together, in seconds of one core */, outsideLateMs: o.late, outsideStood: o.stood.filter((s) => s.to > since - 1000) }; };
+    let from = 0, worked = 0; const hear = async () => { const h = await a.in("phone", "heard()"), o = await clock.ask(), since = from, work = await a.main("E.app.getAppMetrics().reduce((n, p) => n + (p.cpu.cumulativeCPUUsage || 0), 0)"), did = work - worked; from = Date.now(); worked = work; const r = { ...h, ...(twin ? { twin: twin.beside(since, from) } : {}), appWorkedS: +did.toFixed(2) /* all of the app's processes together, in seconds of one core */, outsideLateMs: o.late, outsideStood: o.stood.filter((s) => s.to > since - 1000) }; if (since) { info(`sound: heard ${r.heard} of what was sent, ${r.played} by the clock on the wall`); mustBeReady(r, since, from); } return r; };
     const answered = await hear(); // its sound is only just coming in, so there is nothing to say about gaps yet
-    ok("while it is answered: never muted, nothing lost, the line stays", !outside.broken(answered).some((k) => !["gap", "played", "filled in", "packets"].includes(k)), JSON.stringify(answered));
+    ok("while it is answered: never muted, nothing lost, the line stays", !outside.broken(answered).some((k) => !["gap", "played", "heard", "filled in", "packets"].includes(k)), JSON.stringify(answered));
     const measured = (step, move, before = async () => { await inSight(); await sleep(500); }) => outside.measured({ step, before, move, hear, used, tell });
     const alone = []; for (let i = 0; i < 3; i++) alone.push(await measured("the line before anything moves", () => sleep(4000), async () => {}));
     ok("the line is good before anything moves", alone.every(line), JSON.stringify(alone));
@@ -1504,14 +1510,14 @@ tests["a call in the phone bar"] = async function () {
       await sleep(6000); alone.push(await a.in("phone", "heard()")); const since = Date.now();
       for (let i = 0; i < 20; i++) await a.click("bar", item(["texts", "texts", "voicemail", "chat", "more", "calls", "calls"][i % 7])); // some open it, some close it, some change its page
       await a.click("bar", item("chat")); if (await a.shut()) await a.click("bar", item("chat")); await a.click("panel", "#wide"); await a.click("bar", '[data-id="narrow"]'); await a.size(1180 + round * 40, 720); await a.click("panel", "#close");
-      busy.push(await a.in("phone", "heard()")); if (twin) { await sleep(1200); busy[round].twin = twin.beside(since, Date.now() - 1200); await a.in("phone", "heard()"); }
+      busy.push(await a.in("phone", "heard()")); const till = Date.now(); if (twin) { await sleep(1200); busy[round].twin = twin.beside(since, till); await a.in("phone", "heard()"); } info(`sound: heard ${busy[round].heard} of what was sent, ${busy[round].played} by the clock on the wall`); mustBeReady(busy[round], since, till);
     }
     twin?.stop();
     const share = (h) => h.madeUpMs / h.seconds / 1000;
-    ok("20 presses on the bar, the full page and back, and another window size, three times, in one live call: no gap, nothing lost, never muted", busy.every((h) => h.longestGapMs <= 20 && h.lost === 0 && h.muted === 0 && !h.paused && h.line === "connected/connected" && h.tracks === "live/live" && share(h) < 0.1), JSON.stringify(busy));
+    ok("20 presses on the bar, the full page and back, and another window size, three times, in one live call: no gap, nothing lost, never muted", busy.every((h) => !outside.broken(h).length), JSON.stringify(busy));
     ok("and no more filled in than when nobody touches it", Math.min(...busy.map(share)) <= Math.max(...alone.map(share)) + 0.002, `${busy.map((h) => h.madeUpMs)} ms / left alone ${alone.map((h) => h.madeUpMs)} ms`);
     await a.in("phone", "heard()"); await a.main("main_().hide(); 1"); await sleep(1500); await a.main("main_().show(); 1"); await sleep(800); await a.main("main_().minimize(); 1"); await sleep(1500); await a.main("main_().restore(); 1"); await sleep(800); await a.front();
-    const away = await a.in("phone", "heard()"); ok("the window hidden, back, minimized and back in the live call: no gap, nothing lost, never muted, and the call is still in the bar", away.longestGapMs <= 20 && away.lost === 0 && away.muted === 0 && !away.paused && away.line === "connected/connected" && away.tracks === "live/live" && (await line_(a)).call.length === 6, JSON.stringify(away)); await asked();
+    const away = await a.in("phone", "heard()"); ok("the window hidden, back, minimized and back in the live call: no gap, nothing lost, never muted, and the call is still in the bar", !outside.broken(away).length && (await line_(a)).call.length === 6, JSON.stringify(away)); await asked();
     await a.click("bar", "#call-end"); await sleep(300); l = await line_(a);
     ok("End ends it, and the bar is the bar again", l.call.length === 0 && l.status === "Available" && (await a.shut()), JSON.stringify(l));
 

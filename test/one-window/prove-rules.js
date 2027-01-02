@@ -12,7 +12,7 @@ const some = part ? null : process.argv[3]?.split(","); // "11,12": only those
 // Faults for a live call: the phone page is parked beside the window, and three seconds later the app does this to its own call.
 // Each makes its harm in a process of the app, while the outside timer (outside.js) runs on. They are not to be measured again.
 // "starts": not by a move, but four seconds after the call is on the line. "once": in the very moment that it is parked for long, and
-// only the first time, so a second try would hear nothing of it.
+// only the first time, so a second try would hear nothing of it. "hides": in the middle of "20 times hidden and shown", once.
 const PARKED = (harm, when = "later") => `this.phone.setBackgroundColor(PAPER); (${parked})(this.phone, (${harm}), "${when}");`;
 const parked = (view, harm, when) => {
   const fs = require("fs"), cp = require("child_process"), e = require("electron"), was = view.setBounds.bind(view); let wait, last = 0, done = false;
@@ -23,8 +23,19 @@ const parked = (view, harm, when) => {
     cp.execFile("powershell", ["-NoProfile", "-Command", "Add-Type -Name P -Namespace W -MemberDefinition '[DllImport(\"ntdll.dll\")] public static extern int NtSuspendProcess(IntPtr h); [DllImport(\"ntdll.dll\")] public static extern int NtResumeProcess(IntPtr h);'; $h = (Get-Process -Id " + pid + ").Handle; $from = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); $null = [W.P]::NtSuspendProcess($h); Start-Sleep -Milliseconds " + ms + "; $null = [W.P]::NtResumeProcess($h); [string]$from + ' ' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()"], (e, said) => note(...(e ? ["failed", e.message] : said.trim().split(" ")))); // (spawn is run.js' own in there)
   };
   const mute = (ms) => view.webContents.executeJavaScript("call_.track.enabled = false; call_.track.dispatchEvent(new Event('mute')); setTimeout(() => (call_.track.enabled = true), " + ms + "); 1");
-  const to = { still, network, page, mute };
+  // Our side's own sound stands still: nothing of it is a gap, for nothing counts then. ms 0: it stays so.
+  const stop = (ms) => view.webContents.executeJavaScript("call_.ours.suspend(); " + (ms ? "setTimeout(() => call_.ours.resume(), " + ms + "); " : "") + "1");
+  const to = { still, network, page, mute, stop };
   if (when === "starts") { const look = setInterval(() => !view.webContents || view.webContents.isDestroyed() ? clearInterval(look) : view.webContents.executeJavaScript("!!window.call_").then((on) => { if (on && !done) { done = true; clearInterval(look); setTimeout(() => harm(to), 4000); } }, () => {}), 250); return; }
+  if (when === "hides") {
+    let quick = 0, at = 0;
+    view.setVisible = (on) => {
+      Object.getPrototypeOf(view).setVisible.call(view, on); if (on) return;
+      quick = Date.now() - at < 1000 ? quick + 1 : 0; at = Date.now();
+      if (quick === 3 && !done) view.webContents.executeJavaScript("!!window.call_").then((call) => { if (call && !done) { done = true; harm(to); } }, () => {});
+    };
+    return;
+  }
   view.setBounds = (b) => {
     was(b); clearTimeout(wait); const quiet = Date.now() - last; last = Date.now(); if (b.x !== 1500 || b.y !== 200) return;
     if (when === "later") wait = setTimeout(() => harm(to), 3000); else if (quiet > 400 && !done) { done = true; harm(to); }
@@ -131,6 +142,8 @@ const RULES = [
   ["98 a call that a move drops", "one-shell.js", /this\.phone\.setBackgroundColor\(PAPER\);/, PARKED((to) => process.kill(to.network())), "a live call never notices that the phone moves", "15 seconds parked: no gap, nothing lost, the line stays"],
   ["99 a call that is muted for a moment as it starts", "one-shell.js", /this\.phone\.setBackgroundColor\(PAPER\);/, PARKED((to) => to.mute(300), "starts"), "a live call never notices that the phone moves", "the line is good before anything moves"],
   ["100 a call that is muted for a moment as it is parked, once", "one-shell.js", /this\.phone\.setBackgroundColor\(PAPER\);/, PARKED((to) => to.mute(300), "once"), "a live call never notices that the phone moves", "15 seconds parked: no gap, nothing lost, the line stays"],
+  ["101 our side's sound stops for a moment while the phone is hidden and shown", "one-shell.js", /this\.phone\.setBackgroundColor\(PAPER\);/, PARKED((to) => to.stop(300), "hides"), "a live call never notices that the phone moves", "20 times hidden and shown: no gap, nothing lost, the line stays", , "heard"],
+  ["102 our side's sound stops then and stays quiet", "one-shell.js", /this\.phone\.setBackgroundColor\(PAPER\);/, PARKED((to) => to.stop(0), "hides"), "a live call never notices that the phone moves", "20 times hidden and shown: no gap, nothing lost, the line stays", , "heard"],
   // Last: without the rule the app closes and opens itself, and that copy is nobody's to stop.
   ["18 a crash mended long ago is over", "case-rules.js", /return f\.read \? "later" : "page";/, 'return "later";', "a crashed phone behind Cases", "the phone crashes with the panel closed, four times: back each time, and the app never closes itself"],
 ];
@@ -140,7 +153,7 @@ const all = RULES.map(([rule]) => rule), ran = [], red = [];
 const say = (finished) => fs.writeFileSync(path.join(out, "ran.json"), JSON.stringify({ all, ran, finished, red }, null, 1));
 fs.mkdirSync(out, { recursive: true }); say(false);
 let bad = 0;
-RULES.forEach(([rule, file, from, to, only, mustFail], i) => {
+RULES.forEach(([rule, file, from, to, only, mustFail, , by], i) => {
   if (part ? i % part[2] !== part[1] - 1 : some && !some.includes(rule.split(" ")[0])) return;
   const f = path.join(dist, file);
   const good = fs.readFileSync(f, "utf8");
@@ -153,9 +166,11 @@ RULES.forEach(([rule, file, from, to, only, mustFail], i) => {
     fs.writeFileSync(f, good);
   }
   const r = JSON.parse(fs.readFileSync(path.join(dir, "results.json"), "utf8")).find((x) => x.name === mustFail);
-  const caught = r && !r.pass;
+  // `by`: it has to be this limit that notices, whatever else does.
+  const told = by ? (fs.existsSync(path.join(dir, "measured-again.txt")) ? fs.readFileSync(path.join(dir, "measured-again.txt"), "utf8") : "").split("\n").filter((l) => l.startsWith("NOT MEASURED AGAIN") && mustFail.startsWith(/AGAIN  (.*?): /.exec(l)?.[1])).map((l) => /: (.*?) broken/.exec(l)?.[1]) : [];
+  const caught = r && !r.pass && (!by || told.some((l) => l?.split(", ").includes(by)));
   if (!caught) bad++;
-  console.log(`${caught ? "CAUGHT" : "MISSED"}  rule ${rule} removed -> "${mustFail}" ${r ? (r.pass ? "still passed" : "failed") : "never ran"}`);
+  console.log(`${caught ? "CAUGHT" : "MISSED"}  rule ${rule} removed -> "${mustFail}" ${r ? (r.pass ? "still passed" : "failed") : "never ran"}${by ? `, and "${by}" noticed it: ${told.join(" | ") || "no"}` : ""}`);
   const sound = path.join(dir, "measured-again.txt"); // a live call: say what was measured again, and that must be nothing that the fault did
   if (fs.existsSync(sound)) console.log(fs.readFileSync(sound, "utf8").trim().split("\n").map((l) => "        " + l.slice(0, 600)).join("\n"));
   // How long the sound needs to be back: outside.js RETURNS is made from this.

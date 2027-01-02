@@ -28,7 +28,7 @@ jobs:
           - { name: "all-2", more: "--part 2/4" }
           - { name: "all-3", more: "--part 3/4" }
           - { name: "all-4", more: "--part 4/4" }
-          - { name: "faults", faults: "95,96,97,98,99,100" } # harm that the app does to its own call stays red, here where machines stand still now and then
+          - { name: "faults", faults: "95,96,97,98,99,100,101,102" } # harm that the app does to its own call stays red, here where machines stand still now and then
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4

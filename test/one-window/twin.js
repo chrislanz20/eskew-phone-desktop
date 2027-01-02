@@ -21,7 +21,7 @@ exports.start = (args, home) => {
     stop: () => p.kill(),
     beside(from, to) {
       const then = all.filter((h) => h.to > from && h.to - h.seconds * 1000 < to), secs = then.reduce((n, h) => n + h.seconds, 0);
-      return { seconds: +secs.toFixed(1), gaps: then.flatMap((h) => h.gaps), played: +(then.reduce((n, h) => n + h.played * h.seconds, 0) / (secs || 1)).toFixed(3), leastPlayedInOneSecond: Math.min(...then.map((h) => h.played)), slowestTimerMs: Math.max(...then.map((h) => h.slowestTimerMs)), madeUpMs: then.reduce((n, h) => n + h.madeUpMs, 0) };
+      return { seconds: +secs.toFixed(1), gaps: then.flatMap((h) => h.gaps), played: +(then.reduce((n, h) => n + h.played * h.seconds, 0) / (secs || 1)).toFixed(3), heard: +(then.reduce((n, h) => n + h.heard * h.seconds, 0) / (secs || 1)).toFixed(3), leastPlayedInOneSecond: Math.min(...then.map((h) => h.played)), slowestTimerMs: Math.max(...then.map((h) => h.slowestTimerMs)), madeUpMs: then.reduce((n, h) => n + h.madeUpMs, 0) };
     },
   };
 };

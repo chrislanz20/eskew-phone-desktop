@@ -113,8 +113,10 @@ window.ring = (toFront) => {
 };
 // A made-up call that is a real one to the browser: this page's tone goes out over WebRTC and comes back in, as a Twilio
 // call does, and plays. What comes out is counted by the sound card's own clock, so a gap of any length shows.
+// The caller has a sound clock of their own, as somebody at the other end has: what was heard is held against what they sent, and when
+// our side's sound stops, theirs goes on.
 window.line = async () => {
-  const c = new AudioContext(), tone = c.createOscillator(), mic = c.createMediaStreamDestination(); tone.connect(mic); tone.start();
+  const c = new AudioContext(), far = new AudioContext(), tone = far.createOscillator(), mic = far.createMediaStreamDestination(); tone.connect(mic); tone.start();
   const out = new RTCPeerConnection(), back = new RTCPeerConnection(), track = mic.stream.getTracks()[0];
   out.onicecandidate = (e) => e.candidate && back.addIceCandidate(e.candidate); back.onicecandidate = (e) => e.candidate && out.addIceCandidate(e.candidate);
   const got = new Promise((r) => (back.ontrack = (e) => r(e.track)));
@@ -123,17 +125,20 @@ window.line = async () => {
   await back.setLocalDescription(await back.createAnswer()); await out.setRemoteDescription(back.localDescription);
   const theirs = await got, stream = new MediaStream([theirs]), plays = new Audio(); plays.srcObject = stream; await plays.play();
   const code = 'registerProcessor("ear", class extends AudioWorkletProcessor { constructor() { super(); this.all = this.quiet = this.run = this.worst = 0; this.gaps = []; this.port.onmessage = () => { this.over(); this.port.postMessage([this.all, this.quiet, this.worst, this.gaps]); this.all = this.quiet = this.worst = 0; this.gaps = []; }; } over() { const ms = Math.round(this.run / sampleRate * 1000); if (ms > 20) this.gaps.push([Math.min(this.since, Date.now() - ms) /* a page that stood still makes up its silence in a few ms */, Date.now(), ms]); this.run = 0; } process([i]) { const x = i[0]; let top = 0; if (x) for (const v of x) top = Math.max(top, Math.abs(v)); this.all += 128; if (top < 0.01) { if (!this.run) this.since = Date.now(); this.quiet += 128; this.run += 128; this.worst = Math.max(this.worst, this.run); } else if (this.run) this.over(); return true; } })';
-  await c.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
-  window.call_ = { track, theirs, plays }; // for the planted faults (prove-rules.js): what an app could do to a call
+  for (const x of [c, far]) await x.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+  window.call_ = { track, theirs, plays, ours: c }; // for the planted faults (prove-rules.js): what an app could do to a call
   const ear = new AudioWorkletNode(c, "ear"); c.createMediaStreamSource(stream).connect(ear); ear.connect(c.destination);
+  const mouth = new AudioWorkletNode(far, "ear"); tone.connect(mouth); mouth.connect(far.destination);
+  // What one of the two counted since the last time. Sound that stands still doesn't answer: then it counted nothing.
+  const count = (node) => new Promise((r) => { const t = setTimeout(() => r(null), 1500); node.port.onmessage = (e) => { clearTimeout(t); r(e.data); }; node.port.postMessage(0); });
   let beat = performance.now(), late = 0; setInterval(() => { const n = performance.now(); late = Math.max(late, n - beat); beat = n; }, 100);
   const stats = async () => { for (const s of (await back.getStats()).values()) if (s.type === "inbound-rtp") return s; };
-  let was = await stats(), from = performance.now(), muted = 0; track.onmute = theirs.onmute = () => muted++;
+  let was = await stats(), from = performance.now(), muted = 0, stopped = 0; track.onmute = theirs.onmute = () => muted++; plays.onpause = c.onstatechange = () => stopped++;
   // Everything since the last time it was asked.
   window.heard = async () => {
-    const [all, quiet, worst, gaps] = await new Promise((r) => { ear.port.onmessage = (e) => r(e.data); ear.port.postMessage(0); });
-    const now = await stats(), ms = performance.now() - from, r = { seconds: +(ms / 1000).toFixed(1), played: +(all / c.sampleRate / (ms / 1000)).toFixed(3), quietMs: Math.round(quiet / c.sampleRate * 1000), longestGapMs: Math.round(worst / c.sampleRate * 1000), gaps, packets: now.packetsReceived - was.packetsReceived, lost: now.packetsLost - was.packetsLost, madeUpMs: Math.round((now.concealedSamples - was.concealedSamples) / 48), slowestTimerMs: Math.round(late), line: out.connectionState + "/" + back.connectionState, tracks: track.readyState + "/" + theirs.readyState, muted, paused: plays.paused };
-    was = now; from = performance.now(); late = muted = 0; return r;
+    const end = performance.now(), [[all, quiet, worst, gaps], [said, hush]] = (await Promise.all([count(ear), count(mouth)])).map((x) => x ?? [0, 0, 0, []]);
+    const now = await stats(), ms = end - from, sent = (said - hush) / far.sampleRate, r = { seconds: +(ms / 1000).toFixed(1), sentS: +sent.toFixed(2), heard: sent ? +((all - quiet) / c.sampleRate / sent).toFixed(3) : 0, played: +(all / c.sampleRate / (ms / 1000)).toFixed(3), quietMs: Math.round(quiet / c.sampleRate * 1000), longestGapMs: Math.round(worst / c.sampleRate * 1000), gaps, packets: now.packetsReceived - was.packetsReceived, lost: now.packetsLost - was.packetsLost, madeUpMs: Math.round((now.concealedSamples - was.concealedSamples) / 48), slowestTimerMs: Math.round(late), line: out.connectionState + "/" + back.connectionState, tracks: track.readyState + "/" + theirs.readyState, muted, paused: plays.paused || stopped > 0 };
+    was = now; from = end; late = muted = stopped = 0; return r;
   };
   // On the line once sound has really come in: only then is there anything to count from.
   return new Promise((r) => { const t = setInterval(async () => { const s = back.connectionState === "connected" && (await stats()); if (!s || !s.packetsReceived) return; was ||= s; clearInterval(t); r("connected"); }, 50); setTimeout(() => r(back.connectionState + ", no sound"), 15000); });
