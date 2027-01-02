@@ -1,17 +1,22 @@
 // A timer outside the app and outside its pages: a process of its own that only looks at the clock. Test machines stand still
 // now and then, all of them at once, and then the sound of a made-up call has a gap that the app didn't make. This says which.
 //
-//   Measured again: ONLY a gap, and only when this timer stood still too, at that moment, at least as long as the gap, while the
-//   machine did next to nothing. Any other limit broken, or any gap without that: red, at once.
+//   Measured again: ONLY a gap, and only when this timer stood still too, for at least as long, while the machine did next to
+//   nothing, and the WHOLE gap lies in that time (RETURNS). Any other limit broken, or any gap without that: red, at once.
+//   It is the same before anything moves. And "again" is all of it: back in plain sight, settled, the same move, and every moment of that is heard.
 //
 // Can the app fool it? A busy app can: when it uses up every core, this timer waits as well. So the work of all cores in that
 // time is counted, and when half of them or more were busy, no matter with what, it counts as the app's doing. The same when
 // this process had to be read back from the disk, as after an app that took all memory. What is left is red, never "again".
 "use strict";
 const cp = require("child_process"), os = require("os");
-const TICK = 10, FROZEN = 100, BUSY = 0.5, LATE = 300;
-/** So often a step may be measured again for a machine that stood still, and so many tries has a call that nothing was done to yet. */
-const REPEATS = 2, TRIES = 3;
+const TICK = 10, FROZEN = 100, BUSY = 0.5;
+/** Sound runs on for a while when everything stops, from the browser's own buffer, so a gap begins later than the standstill. That
+    needs no number: a gap that begins after it is never the machine's. It ends when the first new sound is there, and that
+    takes this long after the machine goes on. */
+const RETURNS = 50;
+/** So often a step may be measured again for a machine that stood still. */
+const REPEATS = 2;
 
 /** Every limit for the sound of a call, and the ones that this round broke. */
 const share = (h) => h.madeUpMs / h.seconds / 1000;
@@ -21,16 +26,30 @@ const LIMITS = {
 };
 const broken = (h) => Object.keys(LIMITS).filter((k) => !LIMITS[k](h));
 
-/** Was it the machine? `h.gaps`: [when it ended, how long] of each gap; `stood`: when this timer stood still. */
+/** Was it the machine? `h.gaps`: [when it began, when it ended, how long] of each gap; `stood`: when this timer stood still. */
 function machine(h, stood) {
-  const why = broken(h), gaps = (h.gaps || []).filter(([, ms]) => ms > 20);
+  const why = broken(h), gaps = (h.gaps || []).filter(([, , ms]) => ms > 20);
   if (why.join() !== "gap") return { again: false, why: `${why.join(", ")} broken: never measured again` };
-  if (!gaps.length || Math.max(...gaps.map(([, ms]) => ms)) < h.longestGapMs) return { again: false, why: "nobody knows when the gap was" };
-  for (const [to, ms] of gaps) {
-    const then = stood.filter((s) => s.from <= to - ms + 20 && s.to >= to - ms - LATE && s.to <= to + 20), s = then.find((x) => x.ms >= ms && x.busy < BUSY && x.faults === 0);
+  if (!gaps.length || Math.max(...gaps.map(([, , ms]) => ms)) < h.longestGapMs) return { again: false, why: "nobody knows when the gap was" };
+  for (const [from, to, ms] of gaps) {
+    const then = stood.filter((s) => from >= s.from && from <= s.to && to <= s.to + RETURNS), s = then.find((x) => x.ms >= ms && x.busy < BUSY && x.faults === 0);
     if (!s) return { again: false, why: `a gap of ${ms} ms, and the outside timer ${then.length ? "stood still, but " + then.map((x) => `${x.ms} ms, ${Math.round(x.busy * 100)}% busy, ${x.faults} read back`).join("; ") : "ran on"}` };
   }
   return { again: true, why: "the whole machine stood still at that moment" };
+}
+
+/** One round of a step, with its sound. `before`: back to where it starts. `move`: what is done to the call. `hear`: everything that
+    was heard since the last time, with `outsideStood`, so no moment of the call falls between two rounds or two steps. `used`: how
+    often each step was measured again. */
+async function measured({ step, before, move, hear, used, tell }) {
+  for (;;) {
+    await before(); await move();
+    const h = await hear(); if (!broken(h).length) return h;
+    const m = machine(h, h.outsideStood), more = m.again && (used[step] ?? 0) < REPEATS;
+    if (more) used[step] = (used[step] ?? 0) + 1;
+    tell(`${more ? `MEASURED AGAIN (${used[step]} of ${REPEATS})` : "NOT MEASURED AGAIN"}  ${step}: ${m.why}; the page's timer ${h.slowestTimerMs} ms late, the outside timer ${h.outsideLateMs} ms  ${JSON.stringify(h)}`);
+    if (!more) return h;
+  }
 }
 
 /** Starts the timer. ask(): the longest it was late since the last time, and when it stood still in the last minute. */
@@ -40,6 +59,27 @@ function start() {
   return { pid: p.pid, stop: () => p.kill(), ask: () => new Promise((r) => { if (gone) return r({ late: null, stood: [] }); waits.push(r); p.send("ask", () => {}); }) };
 }
 
+/** What the machine itself was like, through a whole run: a line each second with the share of all cores at work, the memory left, how
+    late this was, and how long a small write to the disk took. A red check prints the lines that stand out (slow), and changes nothing by it. */
+function trail(file) { const p = cp.fork(__filename, ["--trail", file], { stdio: "ignore" }); p.on("error", () => {}); return { stop: () => p.kill() }; }
+function slow(file, secs = 60) {
+  let all = []; try { all = require("fs").readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l)); } catch { /* not there yet */ }
+  const then = all.filter((l) => l.at > Date.now() - secs * 1000), most = (k) => Math.max(...then.map((l) => l[k]));
+  if (!then.length) return "nothing known";
+  const odd = then.filter((l) => l.late > 300 || l.disk > 300 || l.busy > 0.9 || l.free < 500);
+  return `last ${secs} s: cores ${Math.round(most("busy") * 100)}% at most, ${Math.min(...then.map((l) => l.free))} MB left at least, ${most("late")} ms late at most, a write to the disk ${most("disk")} ms at most${odd.length ? "; " + odd.slice(-12).map((l) => `${new Date(l.at).toISOString().slice(11, 19)} ${Math.round(l.busy * 100)}% ${l.free} MB late ${l.late} disk ${l.disk}`).join(" | ") : ""}`;
+}
+if (require.main === module && process.argv[2] === "--trail") {
+  const fs = require("fs"), file = process.argv[3], probe = file + ".probe", cores = () => os.cpus().reduce((a, c) => { const t = c.times, all = t.user + t.nice + t.sys + t.irq + t.idle; return [a[0] + all - t.idle, a[1] + all]; }, [0, 0]);
+  let was = cores(), due = Date.now() + 1000;
+  const look = () => {
+    const at = Date.now(), now = cores(), busy = (now[0] - was[0]) / Math.max(1, now[1] - was[1]); was = now;
+    try { const f = fs.openSync(probe, "w"); fs.writeSync(f, Buffer.alloc(65536)); fs.fsyncSync(f); fs.closeSync(f); } catch { /* the next one */ }
+    const disk = Date.now() - at; try { fs.appendFileSync(file, JSON.stringify({ at, busy: +busy.toFixed(2), free: Math.round(os.freemem() / 1048576), late: Math.max(0, at - due), disk }) + "\n"); } catch { /* the next one */ }
+    due = Date.now() + 1000; setTimeout(look, 1000);
+  };
+  setTimeout(look, 1000); process.on("disconnect", () => process.exit());
+}
 if (require.main === module && process.argv[2] === "--timer") {
   const cores = os.cpus().length, work = () => os.cpus().reduce((n, c) => n + c.times.user + c.times.nice + c.times.sys + c.times.irq, 0), read = () => process.resourceUsage().majorPageFault;
   let at = performance.now(), wall = Date.now(), did = work(), faults = read(), late = 0, stood = [];
@@ -52,4 +92,4 @@ if (require.main === module && process.argv[2] === "--timer") {
   process.on("message", () => { stood = stood.filter((s) => s.to > Date.now() - 60000); process.send({ late: Math.round(late), stood }); late = 0; });
   process.on("disconnect", () => process.exit());
 }
-module.exports = { start, machine, broken, share, REPEATS, TRIES };
+module.exports = { start, trail, slow, machine, measured, broken, share, REPEATS, RETURNS };

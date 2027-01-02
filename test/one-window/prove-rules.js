@@ -11,15 +11,24 @@ const part = /^(\d+)of(\d+)$/.exec(process.argv[3] ?? ""); // "1of4": the first,
 const some = part ? null : process.argv[3]?.split(","); // "11,12": only those
 // Faults for a live call: the phone page is parked beside the window, and three seconds later the app does this to its own call.
 // Each makes its harm in a process of the app, while the outside timer (outside.js) runs on. They are not to be measured again.
-const PARKED = (harm) => `this.phone.setBackgroundColor(PAPER); (${parked})(this.phone, (${harm}));`;
-const parked = (view, harm) => {
-  const cp = require("child_process"), e = require("electron"), was = view.setBounds.bind(view); let wait;
+// "starts": not by a move, but four seconds after the call is on the line. "once": in the very moment that it is parked for long, and
+// only the first time, so a second try would hear nothing of it.
+const PARKED = (harm, when = "later") => `this.phone.setBackgroundColor(PAPER); (${parked})(this.phone, (${harm}), "${when}");`;
+const parked = (view, harm, when) => {
+  const fs = require("fs"), cp = require("child_process"), e = require("electron"), was = view.setBounds.bind(view); let wait, last = 0, done = false;
   const network = () => e.app.getAppMetrics().find((p) => /network/i.test(p.serviceName || p.name || "")).pid, page = () => view.webContents.getOSProcessId();
   const still = (pid, ms) => {
-    if (process.platform !== "win32") { process.kill(pid, "SIGSTOP"); return void cp.spawn("/bin/sh", ["-c", "sleep " + ms / 1000 + "; kill -CONT " + pid]); }
-    cp.spawn("powershell", ["-NoProfile", "-Command", "Add-Type -Name P -Namespace W -MemberDefinition '[DllImport(\"ntdll.dll\")] public static extern int NtSuspendProcess(IntPtr h); [DllImport(\"ntdll.dll\")] public static extern int NtResumeProcess(IntPtr h);'; $h = (Get-Process -Id " + pid + ").Handle; [W.P]::NtSuspendProcess($h); Start-Sleep -Milliseconds " + ms + "; [W.P]::NtResumeProcess($h)"]);
+    const note = (from, to) => process.env.STOOD && fs.appendFileSync(process.env.STOOD, from + " " + to + "\n");
+    if (process.platform !== "win32") { const from = Date.now(); process.kill(pid, "SIGSTOP"); return void setTimeout(() => { process.kill(pid, "SIGCONT"); note(from, Date.now()); }, ms); }
+    cp.execFile("powershell", ["-NoProfile", "-Command", "Add-Type -Name P -Namespace W -MemberDefinition '[DllImport(\"ntdll.dll\")] public static extern int NtSuspendProcess(IntPtr h); [DllImport(\"ntdll.dll\")] public static extern int NtResumeProcess(IntPtr h);'; $h = (Get-Process -Id " + pid + ").Handle; $from = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); $null = [W.P]::NtSuspendProcess($h); Start-Sleep -Milliseconds " + ms + "; $null = [W.P]::NtResumeProcess($h); [string]$from + ' ' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()"], (e, said) => note(...(e ? ["failed", e.message] : said.trim().split(" ")))); // (spawn is run.js' own in there)
   };
-  view.setBounds = (b) => { was(b); clearTimeout(wait); if (b.x === 1500 && b.y === 200) wait = setTimeout(() => harm({ still, network, page }), 3000); };
+  const mute = (ms) => view.webContents.executeJavaScript("call_.track.enabled = false; call_.track.dispatchEvent(new Event('mute')); setTimeout(() => (call_.track.enabled = true), " + ms + "); 1");
+  const to = { still, network, page, mute };
+  if (when === "starts") { const look = setInterval(() => !view.webContents || view.webContents.isDestroyed() ? clearInterval(look) : view.webContents.executeJavaScript("!!window.call_").then((on) => { if (on && !done) { done = true; clearInterval(look); setTimeout(() => harm(to), 4000); } }, () => {}), 250); return; }
+  view.setBounds = (b) => {
+    was(b); clearTimeout(wait); const quiet = Date.now() - last; last = Date.now(); if (b.x !== 1500 || b.y !== 200) return;
+    if (when === "later") wait = setTimeout(() => harm(to), 3000); else if (quiet > 400 && !done) { done = true; harm(to); }
+  };
 };
 const RULES = [
   ["1 one ringer", "one-shell.js", /cancel: d\.resourceType === "mainFrame" \|\| d\.resourceType === "subFrame"/, "cancel: false", "one ringer, and dialing only in the phone", "and never inside a case page"],
@@ -120,6 +129,8 @@ const RULES = [
   ["96 the phone page and the app itself blocked", "one-shell.js", /this\.phone\.setBackgroundColor\(PAPER\);/, PARKED((to) => { to.still(to.page(), 700); for (const t = Date.now(); Date.now() - t < 700; ); }), "a live call never notices that the phone moves", "15 seconds parked: no gap, nothing lost, the line stays"],
   ["97 an app that uses up the machine is no machine that stood still", "one-shell.js", /this\.phone\.setBackgroundColor\(PAPER\);/, PARKED((to) => { const { Worker } = require("worker_threads"); for (let i = 0; i < require("os").cpus().length * 4; i++) new Worker("const t = Date.now() + 4000; while (Date.now() < t);", { eval: true }); setTimeout(() => to.still(to.network(), 450), 500); }), "a live call never notices that the phone moves", "15 seconds parked: no gap, nothing lost, the line stays"],
   ["98 a call that a move drops", "one-shell.js", /this\.phone\.setBackgroundColor\(PAPER\);/, PARKED((to) => process.kill(to.network())), "a live call never notices that the phone moves", "15 seconds parked: no gap, nothing lost, the line stays"],
+  ["99 a call that is muted for a moment as it starts", "one-shell.js", /this\.phone\.setBackgroundColor\(PAPER\);/, PARKED((to) => to.mute(300), "starts"), "a live call never notices that the phone moves", "the line is good before anything moves"],
+  ["100 a call that is muted for a moment as it is parked, once", "one-shell.js", /this\.phone\.setBackgroundColor\(PAPER\);/, PARKED((to) => to.mute(300), "once"), "a live call never notices that the phone moves", "15 seconds parked: no gap, nothing lost, the line stays"],
   // Last: without the rule the app closes and opens itself, and that copy is nobody's to stop.
   ["18 a crash mended long ago is over", "case-rules.js", /return f\.read \? "later" : "page";/, 'return "later";', "a crashed phone behind Cases", "the phone crashes with the panel closed, four times: back each time, and the app never closes itself"],
 ];
@@ -137,7 +148,7 @@ RULES.forEach(([rule, file, from, to, only, mustFail], i) => {
   const dir = path.join(out, String(i + 1));
   try {
     fs.writeFileSync(f, good.replace(from, to));
-    cp.spawnSync(process.execPath, [path.join(__dirname, "run.js"), "--out", dir, "--only", only], { stdio: "ignore" });
+    cp.spawnSync(process.execPath, [path.join(__dirname, "run.js"), "--out", dir, "--only", only], { stdio: "ignore", env: { ...process.env, STOOD: path.join(dir, "stood.txt") } });
   } finally {
     fs.writeFileSync(f, good);
   }
@@ -147,6 +158,9 @@ RULES.forEach(([rule, file, from, to, only, mustFail], i) => {
   console.log(`${caught ? "CAUGHT" : "MISSED"}  rule ${rule} removed -> "${mustFail}" ${r ? (r.pass ? "still passed" : "failed") : "never ran"}`);
   const sound = path.join(dir, "measured-again.txt"); // a live call: say what was measured again, and that must be nothing that the fault did
   if (fs.existsSync(sound)) console.log(fs.readFileSync(sound, "utf8").trim().split("\n").map((l) => "        " + l.slice(0, 600)).join("\n"));
+  // How long the sound needs to be back: outside.js RETURNS is made from this.
+  const stood = path.join(dir, "stood.txt"), gaps = fs.existsSync(sound) ? [...fs.readFileSync(sound, "utf8").matchAll(/"gaps":(\[\[.*?\]\])/g)].flatMap((m) => JSON.parse(m[1])) : [];
+  if (fs.existsSync(stood)) for (const [from, to] of fs.readFileSync(stood, "utf8").trim().split("\n").map((l) => l.split(" ").map(Number))) for (const g of gaps.filter((g) => g[0] >= from && g[0] <= to + 1000)) console.log(`        stopped for ${to - from} ms: the sound went ${g[0] - from} ms after that began and was back ${g[1] - to} ms after it ended`);
   ran.push(rule); if (!caught) red.push(rule); say(false);
 });
 say(true);

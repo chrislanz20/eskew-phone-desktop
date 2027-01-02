@@ -16,7 +16,7 @@ const outside = require("./outside.js");
 
 const arg = (n, d) => { const i = process.argv.indexOf("--" + n); return i > 0 ? process.argv[i + 1] : d; };
 const ROOT = path.join(__dirname, "..", "..");
-const OUT = path.resolve(arg("out", path.join(os.tmpdir(), "one-window-test")));
+const OUT = path.resolve(arg("out", path.join(os.tmpdir(), "one-window-test"))), TRAIL = path.join(OUT, "machine.txt");
 const EXE = arg("app", null);
 const SCALE = arg("scale", null);
 const ONLY = arg("only", null);
@@ -26,7 +26,7 @@ const WIN = process.platform === "win32";
 fs.mkdirSync(OUT, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = [];
-const ok = (name, pass, note = "") => { results.push({ name, pass: !!pass }); console.log(`${pass ? "PASS" : "FAIL"}  ${name}${note !== "" ? "  [" + note + "]" : ""}`); };
+const ok = (name, pass, note = "") => { results.push({ name, pass: !!pass }); console.log(`${pass ? "PASS" : "FAIL"}  ${name}${note !== "" ? "  [" + note + "]" : ""}`); if (!pass) console.log(`      the machine, ${outside.slow(TRAIL)}`); };
 const info = (m) => console.log(`      ${m}`);
 let lastError = null;
 /** Ask until it is so, for so long and no longer. A question put to a page at the very moment it is replaced never gets an
@@ -962,45 +962,40 @@ tests["a live call never notices that the phone moves"] = async function () {
     await sleep(2500);
     // A test machine has hiccups of its own, in plain sight too: then the browser fills in a few ms of sound. So each is
     // done three times, against the same call left alone. Every time: no gap, nothing lost, the line stays, never muted.
-    // A gap while the WHOLE machine stood still is measured again, twice at most for each step: outside.js. Nothing else is.
-    // And what a move itself does to the sound, it does every time: the best of the three is no worse than left alone.
-    const { share } = outside, line = (h) => !outside.broken(h).length;
-    const during = async (what) => { await clock.ask(); await a.in("phone", "heard()"); const from = Date.now(); await what(); const h = await a.in("phone", "heard()"), o = await clock.ask(); return { ...h, outsideLateMs: o.late, outsideStood: o.stood.filter((s) => s.to > from - 1000) }; };
-    const measured = async (step, what) => {
-      for (;;) {
-        const h = await during(what); if (line(h)) return h;
-        const m = outside.machine(h, h.outsideStood), more = m.again && (used[step] ?? 0) < outside.REPEATS;
-        tell(`${more ? `MEASURED AGAIN (${used[step] = (used[step] ?? 0) + 1} of ${outside.REPEATS})` : "NOT MEASURED AGAIN"}  ${step}: ${m.why}; the page's timer ${h.slowestTimerMs} ms late, the outside timer ${h.outsideLateMs} ms  ${JSON.stringify(h)}`);
-        if (!more) return h;
-      }
-    };
-    // Nothing has been done to the call yet: what is wrong here is the test machine's own sound, and it gets three tries to be good.
-    let alone; for (let i = 1; i <= outside.TRIES; i++) { alone = []; for (let k = 0; k < 3; k++) alone.push(await during(() => sleep(4000))); if (alone.every(line)) break; tell(`BEFORE ANYTHING MOVES, try ${i} of ${outside.TRIES}: not good  ${JSON.stringify(alone)}`); }
+    // A gap while the WHOLE machine stood still is measured again, twice at most for each step, also before anything moves, and
+    // then all of it: back in plain sight, settled, the same move, and every moment of that is heard (outside.js). Nothing else is.
+    const { share } = outside, line = (h) => !outside.broken(h).length, view = `main_().contentView.children.find((v) => v.webContents === page("https://eskewphone.info"))`;
+    await a.main(`globalThis.kept = ${view}; 1`);
+    const inSight = () => a.main(`(() => { const w = main_(), v = globalThis.kept; if (!w.contentView.children.some((c) => c.webContents === v.webContents)) w.contentView.addChildView(v); v.setBounds({ x: 1000, y: 200, width: 400, height: 540 }); v.setVisible(true); return 1; })()`);
+    let from = 0; const hear = async () => { const h = await a.in("phone", "heard()"), o = await clock.ask(), since = from; from = Date.now(); return { ...h, outsideLateMs: o.late, outsideStood: o.stood.filter((s) => s.to > since - 1000) }; };
+    const answered = await hear(); // its sound is only just coming in, so there is nothing to say about gaps yet
+    ok("while it is answered: never muted, nothing lost, the line stays", !outside.broken(answered).some((k) => !["gap", "played", "filled in", "packets"].includes(k)), JSON.stringify(answered));
+    const measured = (step, move, before = async () => { await inSight(); await sleep(500); }) => outside.measured({ step, before, move, hear, used, tell });
+    const alone = []; for (let i = 0; i < 3; i++) alone.push(await measured("the line before anything moves", () => sleep(4000), async () => {}));
     ok("the line is good before anything moves", alone.every(line), JSON.stringify(alone));
     const judge = (name, all, than = alone) => {
       ok(`${name}: no gap, nothing lost, the line stays`, all.every(line), JSON.stringify(all));
       ok(`${name}: no more filled in than when nothing moves`, Math.min(...all.map(share)) <= Math.max(...than.map(share)) + 0.002, `${all.map((h) => h.madeUpMs)} ms / left alone ${than.map((h) => h.madeUpMs)} ms`);
     };
-    const view = `main_().contentView.children.find((v) => v.webContents === page("https://eskewphone.info"))`;
     const does = {
       "moved": (i) => a.main(`${view}.setBounds({ x: ${i % 2 ? 1500 : 1000 - i * 7}, y: 200, width: 400, height: 540 }); 1`),
       "made another size": (i) => a.main(`${view}.setBounds({ x: 900, y: 120, width: ${i % 2 ? 320 + i * 20 : 560}, height: ${i % 3 ? 300 + i * 15 : 1} }); 1`),
       "hidden and shown": (i) => a.main(`${view}.setVisible(${i % 2 === 1}); 1`),
-      "taken out of the window and put back": (i) => a.main(`(() => { const w = main_(), v = globalThis.kept = globalThis.kept || ${view}; ${i % 2 ? "w.contentView.addChildView(v)" : "w.contentView.removeChildView(v)"}; return 1; })()`),
+      "taken out of the window and put back": (i) => a.main(`(() => { const w = main_(), v = globalThis.kept; ${i % 2 ? "w.contentView.addChildView(v)" : "w.contentView.removeChildView(v)"}; return 1; })()`),
       "sent to another page": (i) => a.in("phone", `(() => { history.pushState(null, "", ["/calls", "/calls?tab=sms", "/voicemails", "/messages"][${i % 4}]); document.querySelector(".list").innerHTML = Array.from({ length: 400 }, (_, n) => "<div class=row><b>Page ${i} row " + n + "</b></div>").join(""); return 1; })()`),
       "all of it at once": async (i) => { await a.main(`(() => { const v = ${view}; v.setVisible(false); v.setBounds({ x: ${600 + i * 10}, y: ${80 + i * 5}, width: ${380 + i * 5}, height: 500 }); v.setVisible(true); v.webContents.focus(); return 1; })()`); await a.in("phone", `history.pushState(null, "", "/calls?n=${i}"); 1`); },
     };
     for (const [what, act] of Object.entries(does)) {
-      const all = []; for (let round = 0; round < 3; round++) all.push(await measured(`20 times ${what}`, async () => { for (let i = 0; i < 20; i++) { await act(i); await sleep(180); } }));
+      const all = []; for (let round = 0; round < 3; round++) all.push(await measured(`20 times ${what}`, async () => { for (let i = 0; i < 20; i++) { await act(i); await sleep(180); } await sleep(300); }));
       judge(`20 times ${what}`, all);
     }
     // Long stays, in turns with the same time in plain sight.
     const stays = { shown: [], parked: [], hidden: [] };
-    for (let i = 0; i < 3; i++) for (const how of Object.keys(stays)) {
-      await a.main(`(() => { const v = ${view}; v.setBounds({ x: ${how === "parked" ? 1500 : 1000}, y: 200, width: 400, height: 540 }); v.setVisible(${how !== "hidden"}); return 1; })()`);
-      await sleep(500); stays[how].push(how === "shown" ? await during(() => sleep(15000)) : await measured(`15 seconds ${how}`, () => sleep(15000)));
-    }
-    await a.main(`${view}.setVisible(true); 1`);
+    // Heard from before it goes until it is back again.
+    for (let i = 0; i < 3; i++) for (const how of Object.keys(stays)) stays[how].push(await measured(`15 seconds ${how}`, async () => {
+      if (how !== "shown") await a.main(`(() => { const v = globalThis.kept; v.setBounds({ x: ${how === "parked" ? 1500 : 1000}, y: 200, width: 400, height: 540 }); v.setVisible(${how !== "hidden"}); return 1; })()`);
+      await sleep(15000); await inSight(); await sleep(300);
+    }));
     for (const how of ["parked", "hidden"]) judge(`15 seconds ${how}`, stays[how], stays.shown);
     ok("and the page was never loaded again", (await a.in("phone", "born")) === born && (await a.in("phone", "what.textContent")) === "On a call");
     tell(`measured again: ${Object.entries(used).map(([k, n]) => `${k} ${n}`).join(", ") || "nothing"}`);
@@ -3358,7 +3353,7 @@ tests["Quit asks while somebody types on the phone"] = async function () {
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(130));
 process.on("exit", () => apps.forEach((a) => a.gone || a.proc?.kill("SIGKILL"))); // never leave an app running
 (async () => {
-  server = await sites.start(cert(), state);
+  server = await sites.start(cert(), state); const machine = outside.trail(TRAIL);
   const ctx = {}, ran = [], all = Object.keys(tests), mine = new Set(all.filter((_, i) => Math.floor((i * PARTS) / all.length) === PART - 1));
   // --only: a test's whole name, or else a piece of it. One that fits no test is red: a try that runs nothing must never look green (Jan 1).
   const wanted = ONLY && new Set(ONLY === "opens every time" ? [] : ["layout"]);
@@ -3381,7 +3376,7 @@ process.on("exit", () => apps.forEach((a) => a.gone || a.proc?.kill("SIGKILL")))
     }
   } finally {
     for (const a of apps) await a.stop();
-    server.stop();
+    server.stop(); machine.stop();
   }
   const bad = results.filter((r) => !r.pass);
   fs.writeFileSync(path.join(OUT, "results.json"), JSON.stringify(results, null, 1));
