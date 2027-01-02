@@ -33,6 +33,7 @@ jobs:
     outputs:
       machines: ${{ steps.pick.outputs.machines }}
       all: ${{ steps.pick.outputs.all }}
+      again: ${{ steps.pick.outputs.again }}
     steps:
       - id: pick
         env:
@@ -44,14 +45,64 @@ jobs:
           const shares = (size, of) => only ? [{ name: size, size }] : Array.from({ length: of }, (_, i) => ({ name: `${size}-${i + 1}`, size, part: `${i + 1}/${of}` }));
           const all = [{ name: "starts", size: "starts" }, ...["100", "125", "150", "175", "200", "laptop100", "laptop125"].flatMap((s) => shares(s, 3)), ...[1, 2, 3, 4, 5, 6].map((i) => ({ name: `rules-${i}`, size: "rules", part: only || `${i}of6` }))];
           const late = [1, 2, 3].map((i) => ({ name: `late-pages-${i}`, size: "late-pages" })); // only when asked for
-          const some = want.join() === "late-pages" ? late : all.filter((m) => want.length ? want.includes(m.size) || want.includes(m.name) : !only || /\d$/.test(m.size));
-          if (!some.length) throw new Error("no such machine: " + want);
+          // "again": one red test by itself, ten times in one job, with the same call beside it without the app (twin.js). Never part of a full run.
+          const A = { "again-moves": ["macos-latest", "a live call never notices that the phone moves"], "again-presses": ["macos-latest", "the phone bar"], "again-goback": ["windows-latest", "a switch counts, and nothing opens while it ends"], "again-card": ["windows-latest", "a new text waits for a call"], "again-moves-windows": ["windows-latest", "a live call never notices that the phone moves"] };
+          const again = Object.entries(A).filter(([n]) => want.includes(n) || want.includes("again")).map(([name, [os, only]]) => ({ name, os, only }));
+          console.log("again=" + JSON.stringify(again));
+          const byHand = again.length || want.includes("late-pages");
+          const some = byHand ? (want.includes("late-pages") ? late : []) : all.filter((m) => want.length ? want.includes(m.size) || want.includes(m.name) : !only || /\d$/.test(m.size));
+          if (!some.length && !again.length) throw new Error("no such machine: " + want);
           console.log("machines=" + JSON.stringify(some));
           console.log("all=" + (some.length === all.length && !only));
           JS
 
+  again:
+    needs: pick
+    if: needs.pick.outputs.again != '[]'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.pick.outputs.again) }}
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - if: runner.os == 'macOS'
+        run: sudo mdutil -a -i off || true
+      - run: npm ci
+      - run: npm run build:ts && node test/one-window/rest.js
+      - name: Ten times
+        shell: bash
+        env:
+          TWIN: "1"
+          ONLY: ${{ matrix.only }}
+        run: |
+          red=0
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            echo "TIME $i"; node test/one-window/run.js --out "shots/$i" --only "$ONLY" > one.txt 2>&1 && e=0 || e=$?
+            grep -E "FAIL |the machine, |MEASURED AGAIN|ASKED AS BEFORE|[0-9]+ of [0-9]+ passed" one.txt | cut -c1-3000 || true
+            echo "TIME $i: exit $e"; [ $e = 0 ] || red=$((red + 1)); mv one.txt "shots/$i/said.txt"
+          done
+          echo "RED $red OF 10"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            shots/**/*.txt
+            shots/**/*.log
+          retention-days: 7
+
   windows:
     needs: pick
+    if: needs.pick.outputs.machines != '[]'
     runs-on: windows-latest
     timeout-minutes: 65
     strategy:

@@ -951,8 +951,10 @@ const tests = {
 };
 
 // The bar at the bottom moves the phone page about all day. Nothing it does to the page may be heard in a call.
+/** The same call beside it, without the app (twin.js). Only when it is asked for. */
+const twinOf = (a) => process.env.TWIN ? require("./twin.js").start(a.args(), fs.mkdtempSync(path.join(os.tmpdir(), "twin-"))) : null;
 tests["a live call never notices that the phone moves"] = async function () {
-  const a = await launch("moves", { saved: true, size: [1500, 800] }), clock = outside.start(), used = {};
+  const a = await launch("moves", { saved: true, size: [1500, 800] }), clock = outside.start(), used = {}, twin = twinOf(a);
   const tell = (m) => { info(m); fs.appendFileSync(path.join(OUT, "measured-again.txt"), m + "\n"); };
   try {
     await until(async () => (await a.cases()).seen, 15000); await settle(a);
@@ -967,7 +969,7 @@ tests["a live call never notices that the phone moves"] = async function () {
     const { share } = outside, line = (h) => !outside.broken(h).length, view = `main_().contentView.children.find((v) => v.webContents === page("https://eskewphone.info"))`;
     await a.main(`globalThis.kept = ${view}; 1`);
     const inSight = () => a.main(`(() => { const w = main_(), v = globalThis.kept; if (!w.contentView.children.some((c) => c.webContents === v.webContents)) w.contentView.addChildView(v); v.setBounds({ x: 1000, y: 200, width: 400, height: 540 }); v.setVisible(true); return 1; })()`);
-    let from = 0, worked = 0; const hear = async () => { const h = await a.in("phone", "heard()"), o = await clock.ask(), since = from, work = await a.main("E.app.getAppMetrics().reduce((n, p) => n + (p.cpu.cumulativeCPUUsage || 0), 0)"), did = work - worked; from = Date.now(); worked = work; return { ...h, appWorkedS: +did.toFixed(2) /* all of the app's processes together, in seconds of one core */, outsideLateMs: o.late, outsideStood: o.stood.filter((s) => s.to > since - 1000) }; };
+    let from = 0, worked = 0; const hear = async () => { const h = await a.in("phone", "heard()"), o = await clock.ask(), since = from, work = await a.main("E.app.getAppMetrics().reduce((n, p) => n + (p.cpu.cumulativeCPUUsage || 0), 0)"), did = work - worked; from = Date.now(); worked = work; return { ...h, ...(twin ? { twin: twin.beside(since, from) } : {}), appWorkedS: +did.toFixed(2) /* all of the app's processes together, in seconds of one core */, outsideLateMs: o.late, outsideStood: o.stood.filter((s) => s.to > since - 1000) }; };
     const answered = await hear(); // its sound is only just coming in, so there is nothing to say about gaps yet
     ok("while it is answered: never muted, nothing lost, the line stays", !outside.broken(answered).some((k) => !["gap", "played", "filled in", "packets"].includes(k)), JSON.stringify(answered));
     const measured = (step, move, before = async () => { await inSight(); await sleep(500); }) => outside.measured({ step, before, move, hear, used, tell });
@@ -999,7 +1001,7 @@ tests["a live call never notices that the phone moves"] = async function () {
     for (const how of ["parked", "hidden"]) judge(`15 seconds ${how}`, stays[how], stays.shown);
     ok("and the page was never loaded again", (await a.in("phone", "born")) === born && (await a.in("phone", "what.textContent")) === "On a call");
     tell(`measured again: ${Object.entries(used).map(([k, n]) => `${k} ${n}`).join(", ") || "nothing"}`);
-  } finally { clock.stop(); await a.stop(); }
+  } finally { clock.stop(); twin?.stop(); await a.stop(); }
 };
 
 // ---- The phone bar, with a phone page that talks to it -----------------------------------------
@@ -1271,7 +1273,9 @@ tests["a new text waits for a call"] = async function () {
         two pieces of the app's work (setImmediate): a question from outside can cut into the middle of place(), when the panel has its
         new size and the card's turn is next. Nobody sees that: nothing is drawn before place() is done (Jan 2, 5 of 76 times red). */
     const both = () => a.main(`new Promise((r) => setImmediate(() => { const all = main_().contentView.children, page = (v) => v.webContents.getURL(), n = all.find((v) => page(v).includes("note.html")); r([n && n.on_ ? n.getBounds() : null, all.filter((v) => !/(cover|panel|note)\\.html/.test(page(v)))[1].getBounds()]); }))`);
-    const covers = async (ms) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(40)) { const [n, p] = await both(); if (n && n.x < p.x + p.width && p.x < n.x + n.width && n.y < p.y + p.height && p.y < n.y + n.height) return JSON.stringify([n, p, (await a.bounds()).content]); } return ""; };
+    /** Only in the "again" jobs: the question as it was asked before Jan 2, to see how often that one is wrong where `both` is right. */
+    const asBefore = async () => { const [n, p] = await a.main(`(() => { const all = main_().contentView.children, page = (v) => v.webContents.getURL(), n = all.find((v) => page(v).includes("note.html")); return [n && n.on_ ? n.getBounds() : null, all.filter((v) => !/(cover|panel|note)\\.html/.test(page(v)))[1].getBounds()]; })()`); if (n && n.x < p.x + p.width && p.x < n.x + n.width && n.y < p.y + p.height && p.y < n.y + n.height) info(`ASKED AS BEFORE: they lie on each other ${JSON.stringify([n, p])}`); };
+    const covers = async (ms) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(40)) { if (process.env.TWIN) await asBefore(); const [n, p] = await both(); if (n && n.x < p.x + p.width && p.x < n.x + n.width && n.y < p.y + p.height && p.y < n.y + n.height) return JSON.stringify([n, p, (await a.bounds()).content]); } return ""; };
     const rings = async () => { await a.in("phone", "ring(true); 1"); return until(() => high(300), 3000); }, over = async () => { await a.in("phone", "document.getElementById('end').click(); 1"); };
 
     let was = Number(await count()), front = await a.main("main_().isFocused()"); await rings();
@@ -1488,13 +1492,14 @@ tests["a call in the phone bar"] = async function () {
     await a.in("phone", `keepLine = false; Object.assign(says.counts, JSON.parse(before)); Object.assign(says.call, { name: "Pat Sample", seconds: 90, held: false, muted: false }); tell({}); 1`); await a.main("(main_().setMinimumSize(900, 600), 1)"); await a.size(1280, 760); await sleep(200); await asked();
 
     // The whole day's presses on one live call.
-    await a.in("phone", "heard()"); const alone = [], busy = [];
+    await a.in("phone", "heard()"); const alone = [], busy = [], twin = twinOf(a); if (twin) await sleep(6000);
     for (let round = 0; round < 3; round++) {
-      await sleep(6000); alone.push(await a.in("phone", "heard()"));
+      await sleep(6000); alone.push(await a.in("phone", "heard()")); const since = Date.now();
       for (let i = 0; i < 20; i++) await a.click("bar", item(["texts", "texts", "voicemail", "chat", "more", "calls", "calls"][i % 7])); // some open it, some close it, some change its page
       await a.click("bar", item("chat")); if (await a.shut()) await a.click("bar", item("chat")); await a.click("panel", "#wide"); await a.click("bar", '[data-id="narrow"]'); await a.size(1180 + round * 40, 720); await a.click("panel", "#close");
-      busy.push(await a.in("phone", "heard()"));
+      busy.push(await a.in("phone", "heard()")); if (twin) { await sleep(1200); busy[round].twin = twin.beside(since, Date.now() - 1200); await a.in("phone", "heard()"); }
     }
+    twin?.stop();
     const share = (h) => h.madeUpMs / h.seconds / 1000;
     ok("20 presses on the bar, the full page and back, and another window size, three times, in one live call: no gap, nothing lost, never muted", busy.every((h) => h.longestGapMs <= 20 && h.lost === 0 && h.muted === 0 && !h.paused && h.line === "connected/connected" && h.tracks === "live/live" && share(h) < 0.1), JSON.stringify(busy));
     ok("and no more filled in than when nobody touches it", Math.min(...busy.map(share)) <= Math.max(...alone.map(share)) + 0.002, `${busy.map((h) => h.madeUpMs)} ms / left alone ${alone.map((h) => h.madeUpMs)} ms`);
@@ -2069,9 +2074,10 @@ tests["a switch counts, and nothing opens while it ends"] = async function () {
   const during = await a.cases(), early = await a.main("exits");
   ok("Cases is turned on while Reset clears its files: it does not open", early === 0 && during.there === 0, JSON.stringify({ early, during }));
   ok("and Reset goes ahead", !!(await until(async () => (await a.main("exits")) === 1, 8000)));
+  const asked = state.casesLoads.length, since = Date.now(), late = async () => { const page = await a.main(`(() => { const v = main_().contentView.children[0].webContents; return { address: v.getURL(), loading: v.isLoadingMainFrame() }; })()`), came = await until(async () => (await a.cases()).seen, 40000); return { page, cameAfterMs: came ? Date.now() - since : "never" }; };
   const button = await until(async () => /true/.test(await a.covers()), 6000), pressed = await a.goBack();
   const opens = await until(async () => (await a.cases()).seen, 8000); // red: was the press lost (the cover still lies there), or does Cases not come?
-  ok("Go back: the app stays, and Cases opens then", !!opens, JSON.stringify({ button: !!button, pressed, covers: await a.covers(), cases: await a.cases() }));
+  ok("Go back: the app stays, and Cases opens then", !!opens, JSON.stringify({ button: !!button, pressed, covers: await a.covers(), cases: await a.cases(), askedTheSite: state.casesLoads.length - asked, ...(opens ? {} : await late()) }));
   state.on = true;
   await a.stop();
 };
