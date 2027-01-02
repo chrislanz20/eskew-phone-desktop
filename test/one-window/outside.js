@@ -23,27 +23,30 @@ const REPEATS = 2;
 const BESIDE = 0.03;
 /** Every limit for the sound of a call, and the ones that this round broke.
     "heard": what came out of our side's sound, held against what the caller sent by a sound clock of their own (sites.js). "played": our
-    side's sound against the clock on the wall. That clock stays the limit on Windows (Jan 2: 0 of 280 rounds short). The sound clock of a
-    GitHub Mac runs slow by itself, with nothing moving and without the app too (32 of 900 rounds under 97%, and 35 of the call beside it
-    in a bare Electron), so there it is red under 90%: a real long silence can't hide behind a slow clock. */
-const WALL = (win) => (win ? (h) => h.played > 0.97 : (h) => h.played >= 0.9);
+    side's sound against the clock on the wall: above 97%, on Windows and on a Mac. For some hours on Jan 2 it was 90% on a Mac, for the
+    sound clock of a GitHub Mac that is busy with itself runs slow, without the app too. Now no run begins before the Mac is at rest
+    (rest.js), and at rest 0 of 366 rounds were under 98.4%. One that gets busy later ends the run (notReady), and that is never green. */
 const share = (h) => h.madeUpMs / h.seconds / 1000;
 const LIMITS = {
   gap: (h) => h.longestGapMs <= 20, lost: (h) => h.lost === 0, line: (h) => h.line === "connected/connected", tracks: (h) => h.tracks === "live/live",
-  muted: (h) => h.muted === 0, paused: (h) => h.paused === false, packets: (h) => h.packets > h.seconds * 45, heard: (h) => h.heard > 0.97, "second clock": (h) => h.heard <= 1 + BESIDE, "filled in": (h) => share(h) < 0.1,
+  muted: (h) => h.muted === 0, paused: (h) => h.paused === false, packets: (h) => h.packets > h.seconds * 45, heard: (h) => h.heard > 0.97, played: (h) => h.played > 0.97, "second clock": (h) => h.heard <= 1 + BESIDE, "filled in": (h) => share(h) < 0.1,
 };
 /** More heard than was sent: then the second clock ran slow, and "heard" says nothing. No such round is ever green. */
-const broken = (h, win = process.platform === "win32") => [...Object.keys(LIMITS).filter((k) => !LIMITS[k](h)), ...(WALL(win)(h) ? [] : ["played"])];
+const broken = (h) => Object.keys(LIMITS).filter((k) => !LIMITS[k](h));
+/** The first seconds of a call, while its sound comes in: one silence, before the first sound, and no second one (97 calls up to Jan 2: never
+    two). The sound card only starts then, so nothing is said about shares. All the rest is as ever: never muted, never stopped, nothing lost. */
+const STARTING = ["gap", "played", "heard", "second clock", "filled in", "packets"];
+const starts = (h) => broken(h).every((k) => STARTING.includes(k)) && h.gaps.length <= 1;
 
 /** One line for each round, to be read afterwards. */
 const speeds = (h) => `sound: heard ${h.heard} of what was sent; by the clock on the wall our clock ran at ${h.played}, the second one at ${h.secondClock}${h.twin ? `, beside it ${h.twin.played} and ${h.twin.secondClock}` : ""}`;
 
 /** The second clock ran slow by itself, or a GitHub Mac is busy with itself: then the whole run is thrown away and started again from the beginning, and it is never green.
-    The Mac: only when less than 90% was played by the clock on the wall and every other limit held (fewer packets come then too: the caller's
+    The Mac: only when 97% or less was played by the clock on the wall and every other limit held (fewer packets come then too: the caller's
     clock is the same machine's), the call beside it in a bare Electron was just as short in that same round, and the machine was not at rest. */
 const NOT_READY = "MACHINE NOT READY: this run is thrown away and starts again from the beginning. It never counts as green", AT_REST = 0.3;
 function notReady(h, busy, win = process.platform === "win32") {
-  const why = broken(h, win); if (why.join() === "second clock") return true;
+  const why = broken(h); if (why.join() === "second clock") return true;
   if (win || !why.includes("played") || why.some((k) => k !== "played" && k !== "packets")) return false;
   return !!h.twin && h.twin.seconds > 0 && Math.abs(h.twin.played - h.played) <= BESIDE && busy !== null && busy >= AT_REST;
 }
@@ -118,4 +121,4 @@ if (require.main === module && process.argv[2] === "--timer") {
   process.on("message", () => { stood = stood.filter((s) => s.to > Date.now() - 60000); process.send({ late: Math.round(late), stood }); late = 0; });
   process.on("disconnect", () => process.exit());
 }
-module.exports = { start, trail, slow, machine, measured, broken, notReady, busyIn, speeds, NOT_READY, AT_REST, share, REPEATS, RETURNS };
+module.exports = { start, trail, slow, machine, measured, broken, starts, notReady, busyIn, speeds, NOT_READY, AT_REST, share, REPEATS, RETURNS };

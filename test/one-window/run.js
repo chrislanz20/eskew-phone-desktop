@@ -966,6 +966,20 @@ const mustBeReady = (h, from, to) => {
   ok(`${outside.NOT_READY}`, false, `${outside.speeds(h)}; ${busy === null ? "nobody knows how many" : Math.round(busy * 100) + "%"} of the cores at work: ${JSON.stringify(h)}`);
   fs.writeFileSync(path.join(OUT, "results.json"), JSON.stringify(results, null, 1)); process.exit(3);
 };
+/** One live call that is heard from its first sound to its last: hear() is everything since the time before, each stretch is held
+    against every limit, and nothing is ever read and put aside. judge() says it of the stretches with that name. */
+const listen = (a, twin) => {
+  const all = [], clock = outside.start(), note = (m) => { info(m); fs.appendFileSync(path.join(OUT, "measured-again.txt"), m + "\n"); }; let since = Date.now();
+  const hear = async (what) => { const h = { what, ...(await a.in("phone", "heard()")), since, till: Date.now() }, o = await clock.ask(); Object.assign(h, { outsideLateMs: o.late, outsideStood: o.stood.filter((s) => s.to > since - 1000) }); since = h.till; all.push(h); return h; };
+  /** The call beside it says each second what it heard, so its words come a moment later. That moment is part of the next stretch. */
+  const weigh = async () => { const fresh = all.filter((h) => !h.weighed); if (twin && fresh.length) await sleep(1300); for (const h of fresh) { h.weighed = true; if (twin) h.twin = twin.beside(h.since, h.till); info(`${h.what}: ${outside.speeds(h)}`); if (h !== all[0]) mustBeReady(h, h.since, h.till); } };
+  const judge = async (what, name) => {
+    await weigh(); const these = all.filter((h) => h.what === what), red = these.filter((h) => outside.broken(h).length); for (const h of these) h.judged = true;
+    for (const h of red) note(`NOT MEASURED AGAIN  ${what}: ${outside.broken(h).join(", ")} broken; ${outside.machine(h, h.outsideStood).why}: ${JSON.stringify(h)}`);
+    ok(`${what}${name}: no gap, nothing lost, never muted`, these.length > 0 && !red.length, JSON.stringify(these)); return these;
+  };
+  return { hear, judge, first: async () => { const h = await hear("while it is answered"); h.judged = true; return h; }, left: () => all.filter((h) => !h.judged).map((h) => h.what), stop: () => clock.stop() };
+};
 tests["a live call never notices that the phone moves"] = async function () {
   const a = await launch("moves", { saved: true, size: [1500, 800] }), clock = outside.start(), used = {}, twin = twinOf(a);
   const tell = (m) => { info(m); fs.appendFileSync(path.join(OUT, "measured-again.txt"), m + "\n"); };
@@ -984,7 +998,7 @@ tests["a live call never notices that the phone moves"] = async function () {
     const inSight = () => a.main(`(() => { const w = main_(), v = globalThis.kept; if (!w.contentView.children.some((c) => c.webContents === v.webContents)) w.contentView.addChildView(v); v.setBounds({ x: 1000, y: 200, width: 400, height: 540 }); v.setVisible(true); return 1; })()`);
     let from = 0, worked = 0; const hear = async () => { const h = await a.in("phone", "heard()"), o = await clock.ask(), since = from, work = await a.main("E.app.getAppMetrics().reduce((n, p) => n + (p.cpu.cumulativeCPUUsage || 0), 0)"), did = work - worked; from = Date.now(); worked = work; const r = { ...h, ...(twin ? { twin: twin.beside(since, from) } : {}), appWorkedS: +did.toFixed(2) /* all of the app's processes together, in seconds of one core */, outsideLateMs: o.late, outsideStood: o.stood.filter((s) => s.to > since - 1000) }; if (since) { info(outside.speeds(r)); mustBeReady(r, since, from); } return r; };
     const answered = await hear(); // its sound is only just coming in, so there is nothing to say about gaps yet
-    ok("while it is answered: never muted, nothing lost, the line stays", !outside.broken(answered).some((k) => !["gap", "played", "heard", "second clock", "filled in", "packets"].includes(k)), JSON.stringify(answered));
+    ok("while it is answered: one silence before the first sound at most, never muted, nothing lost, the line stays", outside.starts(answered), JSON.stringify(answered));
     const measured = (step, move, before = async () => { await inSight(); await sleep(500); }) => outside.measured({ step, before, move, hear, used, tell });
     const alone = []; for (let i = 0; i < 3; i++) alone.push(await measured("the line before anything moves", () => sleep(4000), async () => {}));
     ok("the line is good before anything moves", alone.every(line), JSON.stringify(alone));
@@ -1011,7 +1025,8 @@ tests["a live call never notices that the phone moves"] = async function () {
       if (how !== "shown") await a.main(`(() => { const v = globalThis.kept; v.setBounds({ x: ${how === "parked" ? 1500 : 1000}, y: 200, width: 400, height: 540 }); v.setVisible(${how !== "hidden"}); return 1; })()`);
       await sleep(15000); await inSight(); await sleep(300);
     }));
-    for (const how of ["parked", "hidden"]) judge(`15 seconds ${how}`, stays[how], stays.shown);
+    judge("15 seconds shown", stays.shown); for (const how of ["parked", "hidden"]) judge(`15 seconds ${how}`, stays[how], stays.shown);
+    const last = await measured("after the last move", () => sleep(3000), async () => {}); ok("after the last move, 3 seconds: no gap, nothing lost, the line stays", line(last), JSON.stringify(last)); // what comes late is heard too
     ok("and the page was never loaded again", (await a.in("phone", "born")) === born && (await a.in("phone", "what.textContent")) === "On a call");
     tell(`measured again: ${Object.entries(used).map(([k, n]) => `${k} ${n}`).join(", ") || "nothing"}`);
   } finally { clock.stop(); twin?.stop(); await a.stop(); }
@@ -1436,9 +1451,9 @@ tests["the phone's sign-in runs out"] = async function () {
 };
 
 tests["a call in the phone bar"] = async function () {
-  let a;
+  let a, twin, live;
   try {
-    a = await speaking("bar-call", [1280, 800]);
+    a = await speaking("bar-call", [1280, 800]); twin = twinOf(a);
     const born = [await a.in("phone", "born"), await a.in("cases", "born")], asked = () => a.in("phone", "asks.splice(0).map((x) => x.do + (x.call || x.to || '')).join()");
     await a.in("phone", "ring(true)");
     ok("a ring: the phone page comes up by itself", await until(() => a.beside(), 3000) && (await line_(a)).status === "Ringing");
@@ -1450,9 +1465,10 @@ tests["a call in the phone bar"] = async function () {
     ok("answered: name, time and the call's buttons are in the bar", l.status === "On a call" && /^Pat Sample1:1\d$/.test(l.call[0]) && l.call.slice(1).join() === "Mute,Hold,Transfer,Notes,End", JSON.stringify(l));
     const colour = await a.in("bar", "['mute', 'notes', 'end'].map((x) => getComputedStyle(document.getElementById('call-' + x)).backgroundColor).join('|')").then((c) => c.split("|"));
     ok("End is red, so nobody mixes it up with Mute", colour[2] !== colour[0] && colour[2] !== colour[1], colour.join(" "));
-    const line = await a.in("phone", "line()"); ok("a made-up call is on the line", line === "connected", line);
+    const line = await a.in("phone", "line()"); ok("a made-up call is on the line", line === "connected", line); live = listen(a, twin);
+    await sleep(1500); const answered = await live.first(); ok("while it is answered: one silence before the first sound at most, never muted, nothing lost, the line stays", outside.starts(answered), JSON.stringify(answered));
     ok("nobody touches the phone: the panel goes, the call stays in the bar", await until(() => a.shut(), 9000) && (await line_(a)).call.length === 6); await a.shot("86-on-a-call-1280");
-    await sleep(1500); await a.in("phone", "heard()");
+    await sleep(1500); await live.hear("the panel goes by itself"); await live.judge("the panel goes by itself", " in a live call");
     await a.click("bar", "#call-mute"); await sleep(250); l = await line_(a); ok("Mute presses the page's own, and shows what the page says", (await asked()) === "muteCA-one" && l.call[1] === "Unmute", JSON.stringify(l)); await a.click("bar", "#call-mute");
     await a.click("bar", "#call-hold"); await sleep(250); l = await line_(a); ok("Hold: the bar says so, and Mute waits", (await asked()) === "muteCA-one,holdCA-one" && l.status === "On hold" && l.call[2] === "Resume" && l.call[1] === "Mute -", JSON.stringify(l)); await a.shot("87-on-hold-1280"); await a.click("bar", "#call-hold"); await asked();
     await a.click("bar", "#call-notes"); ok("Notes: the panel comes up with them", await until(() => a.beside(), 3000) && (await asked()) === "notesCA-one"); heard = (await inOrder()).split(", ").slice(-2).join(", "); ok("and they come before it hears that it is seen", heard === "notes, open", heard); await a.click("bar", item("texts")); await sleep(200);
@@ -1460,6 +1476,7 @@ tests["a call in the phone bar"] = async function () {
     await a.click("bar", "#call-transfer"); ok("Transfer: the page's own", await until(() => a.beside(), 3000) && (await asked()) === "transferCA-one"); await a.click("panel", "#close"); await until(() => a.shut(), 3000);
     await a.in("bar", "shell.press('call-end', 'CA-other'); shell.press('call-mute'); shell.press('call-answer', 'CA-one'); 1"); await sleep(200);
     ok("a press for another call, or a button that isn't there, does nothing", (await asked()) === "" && (await line_(a)).call.length === 6);
+    await live.hear("Mute, Hold, Notes, Texts and Transfer"); await live.judge("Mute, Hold, Notes, Texts and Transfer", ", pressed in a live call"); // the page's own Mute and Hold only count here, so the sound goes on
 
     // Pressed on one call, let go on the next: nothing. By the mouse, Space, and an Enter that is held down.
     const wrong = [], works = [], call = (id) => a.in("phone", id === "one" ? "clearInterval(ticks); onCall(true); 1" : id ? "nextCall(); 1" : "clearInterval(ticks); tell({ call: null }); 1");
@@ -1484,6 +1501,7 @@ tests["a call in the phone bar"] = async function () {
     ok("pressed on one call and let go on the next one: nothing happens to the next", !wrong.length, wrong.join("; "));
     await call("two"); await sleep(150); await a.click("bar", "#call-mute"); ok("and a press of its own works on the next call", (await asked()) === "muteCA-two");
     await a.in("phone", "keepLine = false"); await call("one"); await sleep(200); await a.click("panel", "#close"); await until(() => a.shut(), 3000);
+    await live.hear("54 presses on the call's buttons"); await live.judge("54 presses on the call's buttons", ", by the mouse, Space and Enter, in a live call");
 
     await a.size(1000, 700); l = await line_(a); ok("at 1000 wide all of it fits, and each button still has its name", l.over === 0 && l.call.length === 6 && l.items.length === 5, JSON.stringify(l)); await a.shot("88-on-a-call-1000");
 
@@ -1503,21 +1521,22 @@ tests["a call in the phone bar"] = async function () {
     info(`the fullest bar: ${[...new Set(sizes)].join("; ")}`);
     ok("the fullest bar at 900, 960, 1024 and 1366 wide, and down to 640: End is whole and its very edge works, and the name can be read", !full.length, full.join("; "));
     await a.in("phone", `keepLine = false; Object.assign(says.counts, JSON.parse(before)); Object.assign(says.call, { name: "Pat Sample", seconds: 90, held: false, muted: false }); tell({}); 1`); await a.main("(main_().setMinimumSize(900, 600), 1)"); await a.size(1280, 760); await sleep(200); await asked();
+    await live.hear("the fullest bar"); await live.judge("the fullest bar", ", at eight window sizes, in a live call");
 
     // The whole day's presses on one live call.
-    await a.in("phone", "heard()"); const alone = [], busy = [], twin = twinOf(a); if (twin) await sleep(6000);
+    const alone = [], busy = [], presses = "20 presses on the bar, the full page and back, and another window size, three times";
     for (let round = 0; round < 3; round++) {
-      await sleep(6000); alone.push(await a.in("phone", "heard()")); const since = Date.now();
+      await sleep(6000); alone.push(await live.hear("left alone"));
       for (let i = 0; i < 20; i++) await a.click("bar", item(["texts", "texts", "voicemail", "chat", "more", "calls", "calls"][i % 7])); // some open it, some close it, some change its page
       await a.click("bar", item("chat")); if (await a.shut()) await a.click("bar", item("chat")); await a.click("panel", "#wide"); await a.click("bar", '[data-id="narrow"]'); await a.size(1180 + round * 40, 720); await a.click("panel", "#close");
-      busy.push(await a.in("phone", "heard()")); const till = Date.now(); if (twin) { await sleep(1200); busy[round].twin = twin.beside(since, till); await a.in("phone", "heard()"); } info(outside.speeds(busy[round])); mustBeReady(busy[round], since, till);
+      busy.push(await live.hear(presses)); await sleep(2000); await live.hear("after the panel closes");
     }
-    twin?.stop();
     const share = (h) => h.madeUpMs / h.seconds / 1000;
-    ok("20 presses on the bar, the full page and back, and another window size, three times, in one live call: no gap, nothing lost, never muted", busy.every((h) => !outside.broken(h).length), JSON.stringify(busy));
+    await live.judge("left alone", ", 6 seconds, three times"); await live.judge(presses, ", in one live call"); await live.judge("after the panel closes", ", 2 seconds, three times");
     ok("and no more filled in than when nobody touches it", Math.min(...busy.map(share)) <= Math.max(...alone.map(share)) + 0.002, `${busy.map((h) => h.madeUpMs)} ms / left alone ${alone.map((h) => h.madeUpMs)} ms`);
-    await a.in("phone", "heard()"); await a.main("main_().hide(); 1"); await sleep(1500); await a.main("main_().show(); 1"); await sleep(800); await a.main("main_().minimize(); 1"); await sleep(1500); await a.main("main_().restore(); 1"); await sleep(800); await a.front();
-    const away = await a.in("phone", "heard()"); ok("the window hidden, back, minimized and back in the live call: no gap, nothing lost, never muted, and the call is still in the bar", !outside.broken(away).length && (await line_(a)).call.length === 6, JSON.stringify(away)); await asked();
+    await a.main("main_().hide(); 1"); await sleep(1500); await a.main("main_().show(); 1"); await sleep(800); await a.main("main_().minimize(); 1"); await sleep(1500); await a.main("main_().restore(); 1"); await sleep(800); await a.front(); await sleep(1500);
+    await live.hear("the window hidden, back, minimized and back"); await live.judge("the window hidden, back, minimized and back", " in the live call"); ok("and the call is still in the bar", (await line_(a)).call.length === 6); await asked();
+    ok("every moment of that live call was held against the limits", !live.left().length, live.left().join(", "));
     await a.click("bar", "#call-end"); await sleep(300); l = await line_(a);
     ok("End ends it, and the bar is the bar again", l.call.length === 0 && l.status === "Available" && (await a.shut()), JSON.stringify(l));
 
@@ -1570,7 +1589,7 @@ tests["a call in the phone bar"] = async function () {
     await a.in("phone", "tell({ asks: false }); 1"); ok("answered: it goes again", await until(() => a.shut(), 9000));
     ok("neither page was loaded again in all of that", (await a.in("phone", "born")) === born[0] && (await a.in("cases", "born")) === born[1]);
     await a.quit();
-  } finally { state.speaks = false; await a?.stop(); }
+  } finally { state.speaks = false; live?.stop(); twin?.stop(); await a?.stop(); }
 };
 
 // A Call link that starts the app. On a Mac the link comes by another road, so
