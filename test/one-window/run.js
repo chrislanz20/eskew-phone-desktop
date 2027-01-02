@@ -1264,6 +1264,17 @@ tests["a new text waits for a call"] = async function () {
     await text("Pat Sample", "Comes up under the mouse"); await until(() => noteUp(a), 2000); await on(true); await sleep(9500);
     if (await a.main("main_().isFocused()")) ok("a card that comes up under a mouse that never moves waits", !!(await noteUp(a))); await on(false); ok("and goes when the mouse is gone", await until(async () => !(await noteUp(a)), 5000));
 
+    // Held open for long it says how old it is.
+    const since = () => a.in("note", "document.getElementById('age').textContent").catch(() => ""), later_ = (min) => a.in("note", `window.now_ ||= Date.now; Date.now = () => now_() + ${min} * 60000; 1`);
+    await text("Pat Sample", "Read for a long time"); await until(() => noteUp(a), 2000); await sleep(300); await enters(true); const ages = [await since()];
+    for (const min of [1.1, 10.1, 125]) { await later_(min); const was = ages[ages.length - 1]; await until(async () => (await since()) !== was, 7000); ages.push(await since()); }
+    ok("the mouse holds a card open: it stays, and says how old it is by then", !!(await noteUp(a)) && ages.join() === "Just now,1 minute ago,10 minutes ago,2 hours ago", ages.join()); await later_(0); await enters(false); await until(async () => !(await noteUp(a)), 5000);
+
+    // The bar changes in the middle of the fade (a call's clock does, each second): the card goes on fading.
+    await text("Pat Sample", "Fades while the clock runs"); await until(() => noteUp(a), 2000);
+    const drawnSo = await a.main(`new Promise((done) => { const v = main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")), w = v.webContents, was = w.send, out = []; w.send = function (c, s) { was.call(w, c, s); if (!s) { delete w.send; return done(out); } if (!out.length && !s.fades) return; out.push(s.fades ? "fades" : "bright"); if (out.length === 1) page("https://eskewphone.info").executeJavaScript("tell({}); 1"); }; setTimeout(() => { delete w.send; done(["never gone", ...out]); }, 12000); })`);
+    ok("the bar changes while a card fades: it goes on fading, never bright again", drawnSo.length >= 2 && drawnSo.every((x) => x === "fades"), drawnSo.join());
+
     // It takes no click that isn't for it.
     const fading = `new Promise((done) => { const v = main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")), w = v.webContents, was = w.send, out = []; w.send = function (c, s) { was.call(w, c, s); if (!s || !s.fades) return; delete w.send; setTimeout(() => { w.sendInputEvent({ type: "mouseMove", x: 60, y: 60 }); setTimeout(() => done(v.on_ === false), 30); }, 60); }; setTimeout(() => done("never faded"), 12000); })`;
     await text("Pat Sample", "Fades away"); await until(() => noteUp(a), 2000); let gone = await a.main(fading);
@@ -1325,7 +1336,24 @@ tests["a call in the phone bar"] = async function () {
     await call("two"); await sleep(150); await a.click("bar", "#call-mute"); ok("and a press of its own works on the next call", (await asked()) === "muteCA-two");
     await a.in("phone", "keepLine = false"); await call("one"); await sleep(200); await a.click("panel", "#close"); await until(() => a.shut(), 3000);
 
-    await a.size(1000, 700); l = await line_(a); ok("at 1000 wide all of it fits, and each button still has its name", l.over === 0 && l.call.length === 6 && l.items.length === 5, JSON.stringify(l)); await a.shot("88-on-a-call-1000"); await a.size(1280, 760);
+    await a.size(1000, 700); l = await line_(a); ok("at 1000 wide all of it fits, and each button still has its name", l.over === 0 && l.call.length === 6 && l.items.length === 5, JSON.stringify(l)); await a.shot("88-on-a-call-1000");
+
+    // The fullest the bar can be: the longest name, an hour long, 99+ of everything, every button there, and the longest words on them.
+    await a.main("(main_().setMinimumSize(640, 480), 1)"); await a.in("phone", `window.before = JSON.stringify(says.counts); keepLine = true; Object.assign(says.counts, { calls: 120, texts: 120, voicemail: 120, chat: 120 }); Object.assign(says.call, { name: "Bartholomew Examplestonehaugh-Placeholdersmith", seconds: 5025 }); 1`); await asked();
+    const sizes = [], full = [];
+    for (const w of [900, 960, 1024, 1366, 1280, 1200, 800, 640]) for (const on of ["held", "muted"]) {
+      await a.size(w, 700); await a.in("phone", `Object.assign(says.call, { held: ${on === "held"}, muted: ${on === "muted"} }); tell({}); 1`); await sleep(250);
+      const e = await a.in("bar", `(() => { const b = document.getElementById("call-end"), r = b.getBoundingClientRect(), on = (x, y) => b.contains(document.elementFromPoint(x, y)), seen = [...document.querySelectorAll("#line button")].filter((x) => x.getClientRects().length);
+        return { wide: innerWidth, left: Math.round(r.left), right: Math.round(r.right), whole: r.left >= 0 && r.right <= innerWidth && r.width >= 36 && r.top >= 0 && r.bottom <= innerHeight && [r.left + 3, r.right - 3].every((x) => [r.top + 4, r.bottom - 4].every((y) => on(x, y))), name: Math.round(document.getElementById("name").getBoundingClientRect().width), buttons: seen.length,
+          out: seen.filter((x) => x.getBoundingClientRect().right > innerWidth || x.getBoundingClientRect().left < 0).length, y: Math.round(r.y + r.height / 2), full: [...document.querySelectorAll(".count")].filter((x) => x.textContent === "99+").length, hover: document.getElementById("who").title }; })()`);
+      await a.main(`(() => { const w = ${view_("bar")}; for (const type of ["mouseDown", "mouseUp"]) w.sendInputEvent({ type, x: ${e.right - 3}, y: ${e.y}, button: "left", clickCount: 1 }); return 1; })()`); await sleep(150);
+      const pressed = await asked(), well = e.whole && e.out === 0 && e.name >= 60 && e.buttons === 11 && e.full === 4 && pressed === "endCA-one" && e.hover.endsWith("Placeholdersmith");
+      sizes.push(`${w}: End ${e.left} to ${e.right} of ${e.wide}, the name ${e.name}`); if (!well) full.push(`${w}, ${on}: ${JSON.stringify(e)}, pressed: ${pressed || "nothing"}`);
+      if (on === "held" && [640, 900].includes(w)) await a.shot(`88-everything-at-once-${w}`);
+    }
+    info(`the fullest bar: ${[...new Set(sizes)].join("; ")}`);
+    ok("the fullest bar at 900, 960, 1024 and 1366 wide, and down to 640: End is whole and its very edge works, and the name can be read", !full.length, full.join("; "));
+    await a.in("phone", `keepLine = false; Object.assign(says.counts, JSON.parse(before)); Object.assign(says.call, { name: "Pat Sample", seconds: 90, held: false, muted: false }); tell({}); 1`); await a.main("(main_().setMinimumSize(900, 600), 1)"); await a.size(1280, 760); await sleep(200); await asked();
 
     // The whole day's presses on one live call.
     await a.in("phone", "heard()"); const alone = [], busy = [];

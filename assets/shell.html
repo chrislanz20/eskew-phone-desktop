@@ -70,11 +70,24 @@
       #line #call button#call-end:hover:enabled { background: #84190f; }
       [hidden] { display: none !important; }
       /* In a call there is no room for the words in a narrower window: the icons and counts stay, and a screen reader still hears the words. */
-      @media (max-width: 1180px) {
+      @media (max-width: 1240px) {
         .calling .item .word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
         .calling #name { max-width: 170px; }
       }
-      @media (max-width: 800px) { .calling #status { display: none; } .calling #name { max-width: 90px; } }
+      /* End is always whole, whoever calls and however much waits: only the name gives way, and it keeps room to be read. 900 is the
+         smallest window; a screen drawn twice as large leaves less, down to 640. */
+      @media (max-width: 1060px) {
+        .calling #status { margin-right: 8px; gap: 7px; min-width: 0; }
+        .calling #line .item { padding: 0 6px; gap: 5px; min-width: 36px; justify-content: center; }
+        .calling #line #call { gap: 4px; }
+        .calling #line #call button:not(#who) { padding: 0 7px; }
+      }
+      @media (max-width: 880px) { .calling #status { display: none; } .calling #name { max-width: 120px; } }
+      @media (max-width: 780px) {
+        .calling #line { gap: 2px; padding: 0 6px 0 8px; }
+        .calling #line .item { position: relative; padding: 0 9px; }
+        .calling .count { position: absolute; top: 1px; right: 0; min-width: 16px; height: 15px; padding: 0 4px; font-size: 10.5px; line-height: 15px; }
+      }
     </style>
   </head>
   <body>
@@ -104,7 +117,7 @@
       <button class="item" data-id="item" data-about="more"><svg viewBox="0 0 16 16"><path d="M3.500 8h.01M8 8h.01M12.500 8h.01" stroke-width="2.400" /></svg><span class="word">More</span></button>
       <span class="grow"></span>
       <div id="call" role="group" aria-label="This call">
-        <button data-id="call-call" id="who" title="Show the call"><span id="name"></span><span id="time"></span></button>
+        <button data-id="call-call" id="who"><span id="name"></span><span id="time"></span></button>
         <button data-id="call-mute" id="call-mute">Mute</button>
         <button data-id="call-hold" id="call-hold">Hold</button>
         <button data-id="call-transfer" id="call-transfer">Transfer</button>
@@ -171,6 +184,7 @@
         $("status").querySelector(".dot").className = "dot " + (busy || bar.status.tone === "ok" ? "ok" : "");
         if (!call) return;
         $("name").textContent = call.name;
+        $("who").title = `Show the call with ${call.name}`; // all of it: the bar may cut it
         $("time").textContent = time(call.seconds);
         $("who").setAttribute("aria-label", `Show the call with ${call.name}, ${time(call.seconds)}`);
         $("call-mute").textContent = call.muted ? "Unmute" : "Mute";

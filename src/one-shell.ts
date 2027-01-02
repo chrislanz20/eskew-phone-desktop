@@ -1281,9 +1281,15 @@ export class OneShell {
       if (this.mouseOnNote()) return this.fadeNote(HELD_MS);
       if (systemPreferences.getAnimationSettings().prefersReducedMotion) return this.dropNote(); // nothing fades then
       this.noteFades = true;
-      this.draw(this.noteView!, { ...this.note, fades: true });
+      this.showNote();
       this.noteTimer = setTimeout(() => this.dropNote(), FADE_MS);
     }, ms);
+  }
+
+  /** The ONE place that draws the card: what it says, since when, and whether it fades just now. A draw in the middle of a
+      fade that left that out would light it up again. */
+  private showNote(): void {
+    if (this.noteView) this.draw(this.noteView, this.note && { ...this.note, born: this.noteBorn, fades: this.noteFades });
   }
 
   private mouseOnNote(): boolean {
@@ -1297,7 +1303,7 @@ export class OneShell {
     if (!this.note || this.note.n !== n || !this.noteUp) return;
     if (!holds) return this.fadeNote(HELD_MS);
     this.stopNote();
-    this.draw(this.noteView!, this.note);
+    this.showNote();
   }
 
   /** The card says which text it shows now. Those before it are the "and 1 more". */
@@ -1992,7 +1998,7 @@ export class OneShell {
       }
     }
     this.draw(this.frame, { title: this.bar?.title ?? "Phone", filing: !this.bar || this.bar.at === "calls", card: this.cardNow() !== null });
-    if (this.noteView) this.draw(this.noteView, this.note);
+    this.showNote();
     this.win.webContents.send("shell:state", {
       mac: process.platform === "darwin" && !this.win.isFullScreen(),
       panel,

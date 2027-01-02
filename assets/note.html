@@ -19,6 +19,7 @@
       .grow { flex: 1; }
       #card { display: flex; flex-direction: column; padding: 11px 16px 14px; }
       #first { display: flex; justify-content: space-between; font-size: 14px; color: var(--soft); }
+      #age { flex: none; margin-left: 12px; }
       #name { margin-top: 2px; font-size: 18px; line-height: 1.25; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       #about { font-size: 14px; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       #about:empty { display: none; }
@@ -32,7 +33,7 @@
   </head>
   <body>
     <div id="card" role="status">
-      <div id="first"><span id="kind">New text</span><span>Just now</span></div>
+      <div id="first"><span id="kind">New text</span><span id="age" aria-live="off"></span></div>
       <div id="name"></div>
       <div id="about"></div>
       <div id="words"></div>
@@ -54,9 +55,18 @@
       document.addEventListener("mouseleave", () => { mouse = false; hold(); });
       document.addEventListener("focusin", () => { keys = true; hold(); });
       document.addEventListener("focusout", (e) => { if (!e.relatedTarget) { keys = false; hold(); } });
+      // How old it is, for as long as it is up: under the mouse that can be long. Nothing reads each minute aloud.
+      let born = 0;
+      const age = () => {
+        const m = Math.floor((Date.now() - born) / 60000), h = Math.floor(m / 60), ago = (n, one) => `${n} ${one}${n === 1 ? "" : "s"} ago`;
+        $("age").textContent = m < 1 ? "Just now" : h < 1 ? ago(m, "minute") : ago(h, "hour");
+      };
+      setInterval(() => born && age(), 5000);
       window.shell.onState((s) => {
+        born = s ? s.born : 0;
         document.body.className = s && s.fades ? "fades" : "";
         if (!s) return void (mouse = keys = false);
+        age();
         const other = n !== s.n;
         n = s.n;
         // Every text gets buttons of its own, as every call does on the bar: a press begun on the one before is no press on this one.
