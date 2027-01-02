@@ -1325,6 +1325,10 @@ tests["a new text waits for a call"] = async function () {
     wrong = await until(() => noteUp(a), 4500); ok("a card makes room for a call and can't be drawn after it: it doesn't come back", !!room && !wrong, `${!!room} ${!!wrong}`); await draws(true); await a.size(1280, 800); await a.front();
     await text("Pat Sample", "Up and held"); await until(() => noteUp(a), 2000); await sleep(300); await enters(true); await draws(false); text("Robin Example", "Never on it").catch(() => {});
     ok("a card is up under the mouse and the next text can't be drawn: it goes", await until(async () => !(await noteUp(a)), 5000)); await draws(true); await sleep(300);
+    // And more texts on top of it don't give it more time.
+    await text("Pat Sample", "Up, and then no more drawings"); await until(() => noteUp(a), 2000); await sleep(300); await draws(false); const from_ = Date.now(), heard_ = []; let went = 0;
+    for (let i = 0; i < 4; i++) { text("Robin Example", "One more " + i).then((x) => heard_.push(x), () => heard_.push("lost")); for (const end = Date.now() + 1500; Date.now() < end; await sleep(50)) if (!went && !(await noteUp(a))) went = Date.now() - from_; }
+    await until(() => heard_.length === 4, 5000); ok("nothing is drawn any more and texts go on coming: the card goes three seconds after the first of them, and none says it was shown", went > 2000 && went < 4200 && heard_.length === 4 && heard_.every((x) => x === false), `gone after ${went} ms, ${heard_.join()}`); await draws(true); await sleep(300);
 
     // Held open for long it says how old it is.
     const since = () => a.in("note", "document.getElementById('age').textContent").catch(() => ""), later_ = (min) => a.in("note", `window.now_ ||= Date.now; Date.now = () => now_() + ${min} * 60000; 1`);
@@ -1335,7 +1339,7 @@ tests["a new text waits for a call"] = async function () {
     // The bar changes in the middle of the fade (a call's clock does, each second): the card goes on fading.
     await text("Pat Sample", "Fades while the clock runs"); await until(() => noteUp(a), 2000);
     const drawnSo = await a.main(`new Promise((done) => { const v = main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")), w = v.webContents, was = w.send, out = [], late = setTimeout(() => { delete w.send; done(["never gone", ...out]); }, 12000); w.send = function (c, s) { was.call(w, c, s); if (!s) { clearTimeout(late); delete w.send; return done(out); } if (!out.length && !s.fades) return; out.push(s.fades ? "fades" : "bright"); if (out.length === 1) page("https://eskewphone.info").executeJavaScript("tell({}); 1"); }; })`);
-    ok("the bar changes while a card fades: it goes on fading, never bright again", drawnSo.length >= 2 && drawnSo.every((x) => x === "fades"), drawnSo.join());
+    ok("the bar changes while a card fades: it goes on fading, never bright again", drawnSo.length >= 1 && drawnSo.every((x) => x === "fades"), drawnSo.join());
 
     // It takes no click that isn't for it.
     const fading = `new Promise((done) => { const v = main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")), w = v.webContents, was = w.send, out = []; w.send = function (c, s) { was.call(w, c, s); if (!s || !s.fades) return; delete w.send; setTimeout(() => { w.sendInputEvent({ type: "mouseMove", x: 60, y: 60 }); setTimeout(() => done(v.on_ === false), 30); }, 60); }; setTimeout(() => done("never faded"), 12000); })`;

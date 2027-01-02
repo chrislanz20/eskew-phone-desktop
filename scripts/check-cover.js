@@ -526,7 +526,7 @@ class Day {
       back: () => this.goBack(typed), panel: () => this.shell.press("phone"), wide: () => this.shell.press(this.shell.isWide() ? "narrow" : "wide"), barCrash: () => this.shell.ready(),
       barSays: () => this.barSays(), barQuiet: () => this.shell.heardBar?.(null), item: () => this.shell.press("item", this.one(["calls", "texts", "voicemail", "chat", "more", "nowhere"])), barKeys: () => this.cmd("bar-keys", null, () => {}),
       callButton: () => this.shell.press(`call-${this.one(["mute", "hold", "transfer", "notes", "end", "call", "answer"])}`, this.r() < 0.7 ? this.line : "CA0"),
-      newText: () => this.named() && this.shell.newText?.({ name: "Pat Sample", words: "Running late", number: "+13175550100" }, this.phone.getURL()), textReply: () => this.shell.press(this.one(["text-reply", "text-later"]), this.r() < 0.8 ? this.shell.note?.n : 0), blank: () => this.shell.press("blank"),
+      newText: () => this.named() && this.shell.newText?.({ name: "Pat Sample", words: "Running late", number: "+13175550100" }, this.phone.getURL()), textReply: () => this.shell.press(this.one(["text-reply", "text-later"]), this.r() < 0.8 ? this.shell.text?.page?.n : 0), blank: () => this.shell.press("blank"),
     };
   }
   /** What held a page up is gone: it does what waited, and Electron says that it answers again. */

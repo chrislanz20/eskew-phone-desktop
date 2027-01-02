@@ -230,7 +230,6 @@ const OWN = { // calls between the deeds themselves, and what is not a press
   reloadCases: 1, reloadPhone: 1, step: 1, // Reload, Back and Forward on whichever has the keyboard
   goBackFrom: 1, // a cover that crashed
   askPhone: 3, // to say again what is so, once somebody is signed in again; whether the panel is on the screen, and before that which screen they asked for (showPhone)
-  dropNote: 11, // the card of a text: it fades already and the next one comes, a call comes, or its page is gone; nobody is signed in to the phone, Cases leaves the screen, its time is up (with and without a fade), the mouse comes while it fades, it waited too long for a call, the bar under it goes, or it was never drawn
 };
 for (const deed of new Set([...deeds.matchAll(/this\.(?!deps|setPanel|isWide|panelNow|cardNow|notice|tell)(\w+)\(/g)].map((m) => m[1]))) {
   const calls = rest.split("\n").filter((l) => l.includes(`this.${deed}(`) && !/this\.may\("/.test(l));
