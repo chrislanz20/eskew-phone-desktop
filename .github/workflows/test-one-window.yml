@@ -43,7 +43,8 @@ jobs:
           const only = (process.env.ONLY || "").trim(), want = (process.env.JOBS || "").split(/[\s,]+/).filter(Boolean);
           const shares = (size, of) => only ? [{ name: size, size }] : Array.from({ length: of }, (_, i) => ({ name: `${size}-${i + 1}`, size, part: `${i + 1}/${of}` }));
           const all = [{ name: "starts", size: "starts" }, ...["100", "125", "150", "175", "200", "laptop100", "laptop125"].flatMap((s) => shares(s, 3)), ...[1, 2, 3, 4, 5, 6].map((i) => ({ name: `rules-${i}`, size: "rules", part: only || `${i}of6` }))];
-          const some = all.filter((m) => want.length ? want.includes(m.size) || want.includes(m.name) : !only || /\d$/.test(m.size));
+          const late = [1, 2, 3].map((i) => ({ name: `late-pages-${i}`, size: "late-pages" })); // only when asked for
+          const some = want.join() === "late-pages" ? late : all.filter((m) => want.length ? want.includes(m.size) || want.includes(m.name) : !only || /\d$/.test(m.size));
           if (!some.length) throw new Error("no such machine: " + want);
           console.log("machines=" + JSON.stringify(some));
           console.log("all=" + (some.length === all.length && !only));
@@ -115,6 +116,7 @@ jobs:
           some=(); [ -z "$PART" ] || some=(--part "$PART"); [ -z "$ONLY" ] || some=(--only "$ONLY")
           case "$SIZE" in
             starts) node test/one-window/run.js --app "$EXE" --out shots/starts --only "opens every time" --starts 40 ;;
+            late-pages) node test/one-window/late-pages.js "shots/$NAME" 60 ;;
             rules) node test/one-window/prove-rules.js "shots/$NAME" "$PART" ;;
             *) node test/one-window/run.js --app "$EXE" --out "shots/$NAME" "${size[@]}" "${some[@]}" ;;
           esac
