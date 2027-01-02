@@ -1272,7 +1272,7 @@ tests["a new text waits for a call"] = async function () {
 
     // The bar changes in the middle of the fade (a call's clock does, each second): the card goes on fading.
     await text("Pat Sample", "Fades while the clock runs"); await until(() => noteUp(a), 2000);
-    const drawnSo = await a.main(`new Promise((done) => { const v = main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")), w = v.webContents, was = w.send, out = []; w.send = function (c, s) { was.call(w, c, s); if (!s) { delete w.send; return done(out); } if (!out.length && !s.fades) return; out.push(s.fades ? "fades" : "bright"); if (out.length === 1) page("https://eskewphone.info").executeJavaScript("tell({}); 1"); }; setTimeout(() => { delete w.send; done(["never gone", ...out]); }, 12000); })`);
+    const drawnSo = await a.main(`new Promise((done) => { const v = main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")), w = v.webContents, was = w.send, out = [], late = setTimeout(() => { delete w.send; done(["never gone", ...out]); }, 12000); w.send = function (c, s) { was.call(w, c, s); if (!s) { clearTimeout(late); delete w.send; return done(out); } if (!out.length && !s.fades) return; out.push(s.fades ? "fades" : "bright"); if (out.length === 1) page("https://eskewphone.info").executeJavaScript("tell({}); 1"); }; })`);
     ok("the bar changes while a card fades: it goes on fading, never bright again", drawnSo.length >= 2 && drawnSo.every((x) => x === "fades"), drawnSo.join());
 
     // It takes no click that isn't for it.
