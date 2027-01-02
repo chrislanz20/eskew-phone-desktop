@@ -4,7 +4,7 @@ name: Test the phone bar (Mac)
 on:
   workflow_dispatch:
   push:
-    branches: [feat/phone-bar-2-dec31]
+    branches: [feat/phone-bar-2-dec31, feat/phone-bar-4-jan1]
 
 permissions:
   contents: read
@@ -23,10 +23,12 @@ jobs:
         include:
           - { name: "moves", more: '--only "a live call never notices that the phone moves"' }
           - { name: "bar", more: '--only "the phone bar|a call in the phone bar|the phone starts closed, and the way they left it|a panel that a call opened closes again|a ring never takes the keyboard|sound and wake during a call"' }
+          - { name: "card", more: "--only \"a call's card in the corner|a new text waits for a call\"" }
           - { name: "all-1", more: "--part 1/4" }
           - { name: "all-2", more: "--part 2/4" }
           - { name: "all-3", more: "--part 3/4" }
           - { name: "all-4", more: "--part 4/4" }
+          - { name: "faults", faults: "60,95,96,97,98,99,100,101,102,103,104,105" } # harm that the app does to its own call stays red, here where machines stand still now and then
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4
@@ -36,7 +38,12 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: The search program of a new Mac reads every file and takes most of the cores. Off
+        run: sudo mdutil -a -i off || true
       - run: npm ci
+      - name: A real mouse and keyboard, for planted fault 60
+        if: matrix.faults
+        run: brew install cliclick && cliclick -V
       - run: |
           npm run check:one-window
           npm run check:orders
@@ -45,7 +52,11 @@ jobs:
           npm run check:dial-link
           npm run check:ring-focus
         if: matrix.name == 'bar'
-      - run: npm run build:ts && node test/one-window/run.js --out "shots/${{ matrix.name }}" ${{ matrix.more }}
+      - run: npm run build:ts && node test/one-window/rest.js
+      - run: node test/one-window/run.js --out "shots/${{ matrix.name }}" ${{ matrix.more }}
+        if: ${{ !matrix.faults }}
+      - run: node test/one-window/prove-rules.js "shots/${{ matrix.name }}" "${{ matrix.faults }}"
+        if: ${{ matrix.faults }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -202,7 +202,7 @@ class Window extends EventEmitter {
 const nothing = { setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {}, setPreloads() {}, webRequest: { onBeforeRequest() {}, onHeadersReceived() {} }, on() {} };
 const electron = {
   app: { getVersion: () => "1", getPath: () => "/", isPackaged: false, on() {}, getName: () => "x", setPath() {} }, BrowserWindow: Window, WebContentsView: View, Notification: class { static isSupported() { return false; } },
-  nativeTheme: { shouldUseHighContrastColors: true }, systemPreferences: { getAnimationSettings: () => ({ shouldRenderRichAnimation: false }) }, session: { fromPartition: () => nothing }, shell: { openExternal: () => { day.outside = (day.outside || 0) + 1; return Promise.resolve(); } }, Menu: { buildFromTemplate: (items) => ({ items, popup() { if (day.menu) day.menu.up = false; day.menu = Object.assign(this, { up: true, of: day.clickedOn }); }, closePopup() { this.up = false; } }) },
+  nativeTheme: { shouldUseHighContrastColors: true }, screen: { getCursorScreenPoint: () => ({ x: -9, y: -9 }) }, systemPreferences: { getAnimationSettings: () => ({ shouldRenderRichAnimation: false }) }, session: { fromPartition: () => nothing }, shell: { openExternal: () => { day.outside = (day.outside || 0) + 1; return Promise.resolve(); } }, Menu: { buildFromTemplate: (items) => ({ items, popup() { if (day.menu) day.menu.up = false; day.menu = Object.assign(this, { up: true, of: day.clickedOn }); }, closePopup() { this.up = false; } }) },
   clipboard: { writeText: async () => void day.copied++ }, webContents: { getFocusedWebContents: () => focused }, dialog: { showMessageBox: (win, o) => day.drawsQuestion(win, o) }, ipcMain: new EventEmitter(),
 };
 const load = Module._load;
@@ -479,9 +479,12 @@ class Day {
     if (ask.do !== "panel") seen.askedOfThePhone = (seen.askedOfThePhone || 0) + 1;
   }
   /** What the phone page says of itself now. */
+  /** The page has said who is signed in (main.ts hands it on): without that nothing it says counts. */
+  named() { this.shell.personIs?.("ana"); return true; }
   barSays() {
+    this.named();
     this.line = this.call?.answered ? (this.line ||= `CA${++this.word}`) : null;
-    this.shell.heardBar?.({ status: { text: "Available", more: "", tone: "ok" }, counts: { calls: 0, texts: 2, voicemail: 0, chat: 0 }, at: this.one(["calls", "texts", "voicemail", "chat", "more", "call"]), title: "x", asks: this.r() < 0.1, call: this.line && { id: this.line, name: "Pat Sample", seconds: 5 } });
+    this.shell.heardBar?.({ status: { text: "Available", more: "", tone: "ok" }, counts: { calls: 0, texts: 2, voicemail: 0, chat: 0 }, at: this.one(["calls", "texts", "voicemail", "chat", "more", "call"]), title: "x", asks: this.r() < 0.1, call: this.line && { id: this.line, name: "Pat Sample", seconds: 5 } }, this.phone.getURL());
   }
   steps() {
     const typed = this.one(this.pages()), child = this.children.find((w) => !w.gone), c = this.cases?.gone ? null : this.cases;
@@ -523,7 +526,7 @@ class Day {
       back: () => this.goBack(typed), panel: () => this.shell.press("phone"), wide: () => this.shell.press(this.shell.isWide() ? "narrow" : "wide"), barCrash: () => this.shell.ready(),
       barSays: () => this.barSays(), barQuiet: () => this.shell.heardBar?.(null), item: () => this.shell.press("item", this.one(["calls", "texts", "voicemail", "chat", "more", "nowhere"])), barKeys: () => this.cmd("bar-keys", null, () => {}),
       callButton: () => this.shell.press(`call-${this.one(["mute", "hold", "transfer", "notes", "end", "call", "answer"])}`, this.r() < 0.7 ? this.line : "CA0"),
-      newText: () => this.shell.newText?.({ name: "Pat Sample", words: "Running late", number: "+13175550100" }), textReply: () => this.shell.press(this.one(["text-reply", "text-later"]), this.r() < 0.8 ? this.shell.note?.n : 0), blank: () => this.shell.press("blank"),
+      newText: () => this.named() && this.shell.newText?.({ name: "Pat Sample", words: "Running late", number: "+13175550100" }, this.phone.getURL()), textReply: () => this.shell.press(this.one(["text-reply", "text-later"]), this.r() < 0.8 ? this.shell.text?.page?.n : 0), blank: () => this.shell.press("blank"),
     };
   }
   /** What held a page up is gone: it does what waited, and Electron says that it answers again. */

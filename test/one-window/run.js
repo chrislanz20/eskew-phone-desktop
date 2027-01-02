@@ -12,20 +12,21 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const sites = require("./sites.js");
+const outside = require("./outside.js");
 
 const arg = (n, d) => { const i = process.argv.indexOf("--" + n); return i > 0 ? process.argv[i + 1] : d; };
 const ROOT = path.join(__dirname, "..", "..");
-const OUT = path.resolve(arg("out", path.join(os.tmpdir(), "one-window-test")));
+const OUT = path.resolve(arg("out", path.join(os.tmpdir(), "one-window-test"))), TRAIL = path.join(OUT, "machine.txt");
 const EXE = arg("app", null);
 const SCALE = arg("scale", null);
 const ONLY = arg("only", null);
 const [PART, PARTS] = arg("part", "1/1").split("/").map(Number); // one share of the list, so several machines run it side by side; "layout" opens the app the next ones use
-const STARTS = Number(arg("starts", 5));
+const STARTS = Number(arg("starts", 5)); let STARTING = false; // "opens every time" is on
 const WIN = process.platform === "win32";
 fs.mkdirSync(OUT, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = [];
-const ok = (name, pass, note = "") => { results.push({ name, pass: !!pass }); console.log(`${pass ? "PASS" : "FAIL"}  ${name}${note !== "" ? "  [" + note + "]" : ""}`); };
+const ok = (name, pass, note = "") => { results.push({ name, pass: !!pass }); console.log(`${pass ? "PASS" : "FAIL"}  ${name}${note !== "" ? "  [" + note + "]" : ""}`); if (!pass) console.log(`      the machine, ${outside.slow(TRAIL)}`); };
 const info = (m) => console.log(`      ${m}`);
 let lastError = null;
 /** Ask until it is so, for so long and no longer. A question put to a page at the very moment it is replaced never gets an
@@ -51,11 +52,12 @@ function cert() {
 const state = { on: true, who: "ana", readFails: false, phoneSlow: null, slowPicture: false, caseLogins: 0, phoneLoads: [], casesLoads: [], phoneDown: false, phoneBlank: false, casesDown: false, casesSlow: false, casesHeld: null, slowFiles: [], typed: [], speaks: false };
 let server;
 
+let netlogs = 0; // NETLOG=1, by hand only: where does the time go when a page comes late (late-read.js)
 class App {
   constructor(name) { this.name = name; this.scale = SCALE; this.dir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-user-")); }
   args() {
     const rules = `MAP eskewphone.info 127.0.0.1:${server.phonePort},MAP eskew-os.vercel.app 127.0.0.1:${server.casesPort},MAP * ~NOTFOUND`;
-    return [`--user-data-dir=${this.dir}`, `--host-resolver-rules=${rules}`, "--ignore-certificate-errors", "--mute-audio", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required", "--disable-features=WebRtcHideLocalIpsWithMdns", ...(this.scale ? [`--force-device-scale-factor=${this.scale}`] : [])];
+    return [`--user-data-dir=${this.dir}`, `--host-resolver-rules=${rules}`, "--ignore-certificate-errors", "--mute-audio", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required", "--disable-features=WebRtcHideLocalIpsWithMdns", ...(process.env.NETLOG ? [`--log-net-log=${path.resolve(OUT, `net-${this.name}-${++netlogs}.json`)}`] : []), ...(this.scale ? [`--force-device-scale-factor=${this.scale}`] : [])];
   }
   exe() { return EXE ? [EXE, []] : [require(path.join(ROOT, "node_modules", "electron")), [ROOT]]; }
   async start({ saved = false, link = null, size = [1280, 800] } = {}) {
@@ -93,6 +95,10 @@ class App {
       return e.app.isReady() && !!main_(); })()`), 20000);
     if (this.gone) throw new Error(`the app died as it opened, code ${this.code}`);
     if (!ready) throw new Error("the app did not get ready: " + (lastError?.message ?? "not yet"));
+    // Windows makes each session's cookie file when it is first asked for, and no page comes before that. On these test machines any new
+    // file now and then takes 4 to 14 seconds, another program's too (late-read.js, Jan 2: 18 of 18 late pages, with and without the
+    // app). So the files are there before a step counts its seconds. "opens every time" still counts all of it.
+    if (!STARTING) await this.main(`Promise.all(["persist:eskewphone", "persist:eskewos"].map((p) => E.session.fromPartition(p).cookies.get({}))).then(() => 1)`).catch(() => {});
     if (size) await this.sized(size); // null: as the app itself opens
     await this.front();
     return this;
@@ -262,12 +268,12 @@ const tests = {
       if ((await a.bounds()).content[0] !== w) info(`the screen only gave ${JSON.stringify((await a.bounds()).content)} for ${w}x${h}`);
       let b = await a.bounds();
       const W = b.content[0], H = b.content[1];
-      ok(`${w}x${h}: Cases fills the window`, b.views[0].width === W && b.views[0].height === H - 78 && b.views[1].x >= W);
+      ok(`${w}x${h}: Cases fills the window`, b.views[0].width === W && b.views[0].height === H - 90 && b.views[1].x >= W);
       await a.shot(`02-cases-${w}`);
       await a.click("bar", '[data-id="phone"]');
       await until(async () => (await a.bounds()).views[1].x === W - 413);
       b = await a.bounds();
-      ok(`${w}x${h}: Phone opens on the right, 400 wide, over the case, just above the phone bar`, b.views[1].y + b.views[1].height < H - 38 && b.views[1].y > 78 && b.views[1].x === W - 413 && b.views[1].width === 400 && b.views[0].width === W, JSON.stringify(b));
+      ok(`${w}x${h}: Phone opens on the right, 400 wide, over the case, just above the phone bar`, b.views[1].y + b.views[1].height < H - 50 && b.views[1].y > 78 && b.views[1].x === W - 413 && b.views[1].width === 400 && b.views[0].width === W, JSON.stringify(b));
       ok(`${w}x${h}: the case site stayed on its page`, (await a.in("cases", "location.pathname")) === "/");
       await sleep(300);
       await a.shot(`03-panel-${w}`);
@@ -813,6 +819,7 @@ const tests = {
   },
 
   async "opens every time"() {
+    STARTING = true;
     const slow = [];
     for (let i = 1; i <= STARTS; i++) {
       state.on = true;
@@ -832,6 +839,7 @@ const tests = {
       } catch (e) { slow.push(`${i}: ${e.message.split("\n")[0]}, exit ${await Promise.race([apps[apps.length - 1].exited, sleep(1000).then(() => "still open")])}`); }
       info(`start ${i}: window ${shown} ms, cases ${up} ms`);
     }
+    STARTING = false;
     ok(`opened ${STARTS} times: the window and Cases came up every time`, slow.length === 0, slow.join(" | "));
   },
 
@@ -950,48 +958,84 @@ const tests = {
 };
 
 // The bar at the bottom moves the phone page about all day. Nothing it does to the page may be heard in a call.
+/** The same call beside it, without the app (twin.js). On a Mac always: it tells a Mac that wasn't ready from an app that stops the sound. */
+const twinOf = (a) => process.env.TWIN || !WIN ? require("./twin.js").start(a.args(), fs.mkdtempSync(path.join(os.tmpdir(), "twin-"))) : null;
+/** A Mac that is busy with itself: the run ends here, in so many words, and it is red. */
+const mustBeReady = (h, from, to) => {
+  const busy = outside.busyIn(TRAIL, from, to); if (!outside.notReady(h, busy)) return;
+  ok(`${outside.NOT_READY}`, false, `${outside.speeds(h)}; ${busy === null ? "nobody knows how many" : Math.round(busy * 100) + "%"} of the cores at work: ${JSON.stringify(h)}`);
+  fs.writeFileSync(path.join(OUT, "results.json"), JSON.stringify(results, null, 1)); process.exit(3);
+};
+/** Two apps have just started, this one and the one beside it, and for some seconds they use every core of a test machine. The call begins when
+    that is over: 3 seconds in a row with less than 30% of the cores at work. Not within half a minute: then it begins all the same. */
+const atRest = async () => {
+  const from = Date.now(), calm = await until(() => { const now = Date.now(); return now - from > 3500 && [0, 1, 2].every((i) => (outside.busyIn(TRAIL, now - 1000 * (i + 2), now - 1000 * (i + 2)) ?? 1) < outside.AT_REST); }, 30000);
+  info(`the call begins after ${Math.round((Date.now() - from) / 1000)} s, the machine ${calm ? "at rest" : "still busy"}`);
+};
+/** One live call that is heard from its first sound to its last: hear() is everything since the time before, each stretch is held
+    against every limit, and nothing is ever read and put aside. judge() says it of the stretches with that name. */
+const listen = (a, twin) => {
+  const all = [], clock = outside.start(), note = (m) => { info(m); fs.appendFileSync(path.join(OUT, "measured-again.txt"), m + "\n"); }; let since = Date.now();
+  const hear = async (what) => { const h = { what, ...(await a.in("phone", "heard()")), since, till: Date.now() }, o = await clock.ask(); Object.assign(h, { outsideLateMs: o.late, outsideStood: o.stood.filter((s) => s.to > since - 1000) }); since = h.till; all.push(h); return h; };
+  /** The call beside it says each second what it heard, so its words come a moment later. That moment is part of the next stretch. */
+  const weigh = async () => { const fresh = all.filter((h) => !h.weighed); if (twin && fresh.length) await sleep(1300); for (const h of fresh) { h.weighed = true; if (twin) h.twin = twin.beside(h.since, h.till); info(`${h.what}: ${outside.speeds(h)}`); if (h !== all[0]) mustBeReady(h, h.since, h.till); } };
+  const judge = async (what, name) => {
+    await weigh(); const these = all.filter((h) => h.what === what), red = these.filter((h) => outside.broken(h).length); for (const h of these) h.judged = true;
+    for (const h of red) note(`NOT MEASURED AGAIN  ${what}: ${outside.broken(h).join(", ")} broken; ${outside.machine(h, h.outsideStood).why}: ${JSON.stringify(h)}`);
+    ok(`${what}${name}: no gap, nothing lost, never muted`, these.length > 0 && !red.length, JSON.stringify(these)); return these;
+  };
+  return { hear, judge, first: async () => { const h = await hear("while it is answered"); h.judged = true; return h; }, left: () => all.filter((h) => !h.judged).map((h) => h.what), stop: () => clock.stop() };
+};
 tests["a live call never notices that the phone moves"] = async function () {
-  const a = await launch("moves", { saved: true, size: [1500, 800] });
+  const a = await launch("moves", { saved: true, size: [1500, 800] }), clock = outside.start(), used = {}, twin = twinOf(a);
+  const tell = (m) => { info(m); fs.appendFileSync(path.join(OUT, "measured-again.txt"), m + "\n"); };
   try {
     await until(async () => (await a.cases()).seen, 15000); await settle(a);
-    const born = await a.in("phone", "born");
+    const born = await a.in("phone", "born"); await atRest();
     await a.in("phone", "ring(true)"); await sleep(300); await a.in("phone", "document.getElementById('answer').click(); 1");
     ok("a made-up call is on the line", (await a.in("phone", "line()")) === "connected");
     await sleep(2500);
     // A test machine has hiccups of its own, in plain sight too: then the browser fills in a few ms of sound. So each is
     // done three times, against the same call left alone. Every time: no gap, nothing lost, the line stays, never muted.
-    // And what a move itself does to the sound, it does every time: the best of the three is no worse than left alone.
-    const share = (h) => h.madeUpMs / h.seconds / 1000, line = (h) => h.longestGapMs <= 20 && h.lost === 0 && h.line === "connected/connected" && h.tracks === "live/live" && h.muted === 0 && h.paused === false && h.packets > h.seconds * 45 && h.played > 0.97 && share(h) < 0.1;
-    const during = async (what) => { await a.in("phone", "heard()"); await what(); return a.in("phone", "heard()"); };
-    const alone = []; for (let i = 0; i < 3; i++) alone.push(await during(() => sleep(4000)));
+    // A gap while the WHOLE machine stood still is measured again, twice at most for each step, also before anything moves, and
+    // then all of it: back in plain sight, settled, the same move, and every moment of that is heard (outside.js). Nothing else is.
+    const { share } = outside, line = (h) => !outside.broken(h).length, view = `main_().contentView.children.find((v) => v.webContents === page("https://eskewphone.info"))`;
+    await a.main(`globalThis.kept = ${view}; 1`);
+    const inSight = () => a.main(`(() => { const w = main_(), v = globalThis.kept; if (!w.contentView.children.some((c) => c.webContents === v.webContents)) w.contentView.addChildView(v); v.setBounds({ x: 1000, y: 200, width: 400, height: 540 }); v.setVisible(true); return 1; })()`);
+    let from = 0, worked = 0; const hear = async () => { const h = await a.in("phone", "heard()"), o = await clock.ask(), since = from, work = await a.main("E.app.getAppMetrics().reduce((n, p) => n + (p.cpu.cumulativeCPUUsage || 0), 0)"), did = work - worked; from = Date.now(); worked = work; const r = { ...h, ...(twin ? { twin: twin.beside(since, from) } : {}), appWorkedS: +did.toFixed(2) /* all of the app's processes together, in seconds of one core */, outsideLateMs: o.late, outsideStood: o.stood.filter((s) => s.to > since - 1000) }; if (since) { info(outside.speeds(r)); mustBeReady(r, since, from); } return r; };
+    const answered = await hear(); // its sound is only just coming in, so there is nothing to say about gaps yet
+    ok("while it is answered: one silence before the first sound at most, never muted, nothing lost, the line stays", outside.starts(answered), JSON.stringify(answered));
+    const measured = (step, move, before = async () => { await inSight(); await sleep(500); }) => outside.measured({ step, before, move, hear, used, tell });
+    const alone = []; for (let i = 0; i < 3; i++) alone.push(await measured("the line before anything moves", () => sleep(4000), async () => {}));
     ok("the line is good before anything moves", alone.every(line), JSON.stringify(alone));
     const judge = (name, all, than = alone) => {
       ok(`${name}: no gap, nothing lost, the line stays`, all.every(line), JSON.stringify(all));
       ok(`${name}: no more filled in than when nothing moves`, Math.min(...all.map(share)) <= Math.max(...than.map(share)) + 0.002, `${all.map((h) => h.madeUpMs)} ms / left alone ${than.map((h) => h.madeUpMs)} ms`);
     };
-    const view = `main_().contentView.children.find((v) => v.webContents === page("https://eskewphone.info"))`;
     const does = {
       "moved": (i) => a.main(`${view}.setBounds({ x: ${i % 2 ? 1500 : 1000 - i * 7}, y: 200, width: 400, height: 540 }); 1`),
       "made another size": (i) => a.main(`${view}.setBounds({ x: 900, y: 120, width: ${i % 2 ? 320 + i * 20 : 560}, height: ${i % 3 ? 300 + i * 15 : 1} }); 1`),
       "hidden and shown": (i) => a.main(`${view}.setVisible(${i % 2 === 1}); 1`),
-      "taken out of the window and put back": (i) => a.main(`(() => { const w = main_(), v = globalThis.kept = globalThis.kept || ${view}; ${i % 2 ? "w.contentView.addChildView(v)" : "w.contentView.removeChildView(v)"}; return 1; })()`),
+      "taken out of the window and put back": (i) => a.main(`(() => { const w = main_(), v = globalThis.kept; ${i % 2 ? "w.contentView.addChildView(v)" : "w.contentView.removeChildView(v)"}; return 1; })()`),
       "sent to another page": (i) => a.in("phone", `(() => { history.pushState(null, "", ["/calls", "/calls?tab=sms", "/voicemails", "/messages"][${i % 4}]); document.querySelector(".list").innerHTML = Array.from({ length: 400 }, (_, n) => "<div class=row><b>Page ${i} row " + n + "</b></div>").join(""); return 1; })()`),
       "all of it at once": async (i) => { await a.main(`(() => { const v = ${view}; v.setVisible(false); v.setBounds({ x: ${600 + i * 10}, y: ${80 + i * 5}, width: ${380 + i * 5}, height: 500 }); v.setVisible(true); v.webContents.focus(); return 1; })()`); await a.in("phone", `history.pushState(null, "", "/calls?n=${i}"); 1`); },
     };
     for (const [what, act] of Object.entries(does)) {
-      const all = []; for (let round = 0; round < 3; round++) all.push(await during(async () => { for (let i = 0; i < 20; i++) { await act(i); await sleep(180); } }));
+      const all = []; for (let round = 0; round < 3; round++) all.push(await measured(`20 times ${what}`, async () => { for (let i = 0; i < 20; i++) { await act(i); await sleep(180); } await sleep(300); }));
       judge(`20 times ${what}`, all);
     }
     // Long stays, in turns with the same time in plain sight.
     const stays = { shown: [], parked: [], hidden: [] };
-    for (let i = 0; i < 3; i++) for (const how of Object.keys(stays)) {
-      await a.main(`(() => { const v = ${view}; v.setBounds({ x: ${how === "parked" ? 1500 : 1000}, y: 200, width: 400, height: 540 }); v.setVisible(${how !== "hidden"}); return 1; })()`);
-      await sleep(500); stays[how].push(await during(() => sleep(15000)));
-    }
-    await a.main(`${view}.setVisible(true); 1`);
-    for (const how of ["parked", "hidden"]) judge(`15 seconds ${how}`, stays[how], stays.shown);
+    // Heard from before it goes until it is back again.
+    for (let i = 0; i < 3; i++) for (const how of Object.keys(stays)) stays[how].push(await measured(`15 seconds ${how}`, async () => {
+      if (how !== "shown") await a.main(`(() => { const v = globalThis.kept; v.setBounds({ x: ${how === "parked" ? 1500 : 1000}, y: 200, width: 400, height: 540 }); v.setVisible(${how !== "hidden"}); return 1; })()`);
+      await sleep(15000); await inSight(); await sleep(300);
+    }));
+    judge("15 seconds shown", stays.shown); for (const how of ["parked", "hidden"]) judge(`15 seconds ${how}`, stays[how], stays.shown);
+    const last = await measured("after the last move", () => sleep(6000), async () => {}); ok("after the last move, 6 seconds: no gap, nothing lost, the line stays", line(last), JSON.stringify(last)); // what comes late is heard too
     ok("and the page was never loaded again", (await a.in("phone", "born")) === born && (await a.in("phone", "what.textContent")) === "On a call");
-  } finally { await a.stop(); }
+    tell(`measured again: ${Object.entries(used).map(([k, n]) => `${k} ${n}`).join(", ") || "nothing"}`);
+  } finally { clock.stop(); twin?.stop(); await a.stop(); }
 };
 
 // ---- The phone bar, with a phone page that talks to it -----------------------------------------
@@ -1051,7 +1095,7 @@ tests["the phone bar"] = async function () {
     const caseAt = JSON.stringify(b.views[0]);
     await a.click("bar", item("texts")); await until(() => a.beside(), 3000); await sleep(300); b = await a.bounds(); l = await line_(a);
     ok("Texts: the panel opens on the texts page, and the case doesn't move", (await a.beside()) && JSON.stringify(b.views[0]) === caseAt && (await asked()) === "gotexts" && l.items[1] === "Texts, 3 new texts *" && (await a.in("panel", "document.getElementById('title').textContent")) === "Texts", JSON.stringify([b, l]));
-    ok("it lies just above the bar", b.views[1].y + b.views[1].height <= b.content[1] - 38 && b.views[1].y + b.views[1].height > b.content[1] - 60, JSON.stringify(b));
+    ok("it lies just above the bar", b.views[1].y + b.views[1].height <= b.content[1] - 50 && b.views[1].y + b.views[1].height > b.content[1] - 72, JSON.stringify(b));
     ok("and now the page knows that it is seen", (await a.in("phone", "panelNow")) === "open");
     const inOrder = () => a.in("phone", "heardAll.splice(0).join(', ')");
     let heard = await inOrder(); ok("it is sent to the texts page BEFORE it hears that it is seen: what lay there before is not read", heard.endsWith("closed, go texts, open"), heard);
@@ -1079,7 +1123,7 @@ tests["the phone bar"] = async function () {
     await sleep(300); const words = await a.in("note", "document.getElementById('card').innerText.split('\\n').filter(Boolean).join('|')");
     ok("who, and the first words", words === "New text|Just now|Pat Sample|Running ten minutes late, is that okay?|Reply|Later", words);
     const card = await noteUp(a); b = await a.bounds();
-    ok("above the bar, at the right", card.y + card.height - 10 < b.content[1] - 38 && card.x + card.width > b.content[0] - 20, JSON.stringify(card));
+    ok("above the bar, at the right", card.y + card.height - 10 < b.content[1] - 50 && card.x + card.width > b.content[0] - 20, JSON.stringify(card));
     await a.shot("83-new-text-1280");
     ok("it goes by itself, and the count stays", (await until(async () => !(await noteUp(a)), 9500)) === true && (await count()) === "1,4,2", await count());
     await a.in("phone", `textComes("Robin Example", "Thank you")`); await until(() => noteUp(a), 2000); await sleep(200); await a.click("note", "#later");
@@ -1143,10 +1187,279 @@ tests["the phone bar"] = async function () {
   } finally { state.speaks = false; await a?.stop(); }
 };
 
-tests["a call in the phone bar"] = async function () {
+// The card of a call is all there is in the panel, just so high; and nothing that comes up takes a letter from who types.
+tests["a call's card in the corner"] = async function () {
   let a;
   try {
-    a = await speaking("bar-call", [1280, 800]);
+    a = await speaking("card", [1512, 860]);
+    const born = [await a.in("phone", "born"), await a.in("cases", "born")], asked = () => a.in("phone", "asks.splice(0).map((x) => x.do + (x.to || x.chat || x.number || x.call || '')).join()");
+    await a.in("phone", "cards(); 1");
+    /** The card is there, so high (on a low screen: as high as fits), in the corner right above the bar, and with no top of its own. */
+    const high = async (n) => { const b = await a.bounds(), v = b.views[1]; return v.x === b.content[0] - 413 && v.width === 400 && v.height === Math.min(n, b.content[1] - 116) && v.y + v.height === b.content[1] - 63; };
+    const top = () => a.in("panel", "!!document.getElementById('top').getClientRects().length"), where = async () => JSON.stringify(await a.bounds());
+    const note = () => a.in("cases", "note.value"), there = () => a.in("cases", "document.hasFocus() && document.activeElement.id === 'note'");
+    const notes = async () => { const [is, pressed] = await a.in("bar", "(() => { const b = document.getElementById('call-notes'); return [getComputedStyle(b).backgroundColor, b.getAttribute('aria-pressed')]; })()"); return `${pressed} ${is}`; };
+
+    // His words: "Pop-ups sit in the corner and never take over what I am typing."
+    const words = "The client asked about the hearing, the plea offer and what to bring on Tuesday.", bit = (from, to) => a.type(words.slice(from, to), false);
+    await a.front(); await a.click("cases", "#note"); await bit(0, 12);
+    await Promise.all([bit(12, 24), a.in("phone", "ring(true); 1")]);
+    ok("it rings while they type: the card, and only the card", (await until(() => high(300), 3000)) && !(await top()), await where());
+    await bit(24, 34); ok("no letter is lost, and the caret stays in the box", (await note()) === words.slice(0, 34) && (await there()), await note());
+    await a.shot("91-ring-card-1512");
+    await Promise.all([bit(34, 44), a.in("phone", `textComes("Robin Example", "Do I need to bring anything?", "+13175550123", "Example, Robin: OWI")`)]);
+    const text = await until(() => noteUp(a), 2000); let b = await a.bounds();
+    ok("a text comes too: its card lies beside the other, not on Answer", !!text && text.x + text.width - 10 <= b.views[1].x, JSON.stringify([text, b]));
+    ok("with the case of who wrote", (await a.in("note", "document.getElementById('card').innerText.split('\\n').filter(Boolean).join('|')")) === "New text|Just now|Robin Example|Example, Robin: OWI|Do I need to bring anything?|Reply|Later");
+    ok("still no letter lost", (await note()) === words.slice(0, 44) && (await there()), await note()); await a.shot("92-ring-and-text-1512");
+    await a.click("phone", "#answer"); await sleep(400);
+    ok("answered: the keyboard is back in the box where they typed, nobody has to click there again", await there());
+    await bit(44, words.length); ok("every letter of it is there", (await note()) === words, await note());
+    ok("and not one went to the phone", (await a.in("phone", "[text.value, notes.value, document.querySelector('.dial').value].join('')")) === "");
+    ok("the card of the call is there now", await until(() => high(520), 3000), await where()); await a.shot("93-call-card-1512");
+    ok("Notes is green: its card is open", (await notes()) === "true rgb(23, 79, 47)", await notes());
+    ok("nobody touches it: it goes, and the call stays in the bar", (await until(() => a.shut(), 9000)) && (await line_(a)).call.length === 6 && (await notes()).startsWith("false"), await notes());
+    // The name in the bar says what a press on it does now, to see and to hear.
+    const press = () => a.in("bar", "(() => { const w = document.getElementById('who'); return [w.title, w.getAttribute('aria-label').replace(/, [0-9:]+$/, '')].join('|'); })()"), says = async (word) => { const l = `${word} the call with Pat Sample`; return !!(await until(async () => (await press()) === `${l}|${l}`, 2000)); };
+    const shut = await says("Show"); await a.click("bar", "#who"); await until(() => high(520), 3000); const opened = await says("Hide"); await a.click("bar", "#who"); const closes = !!(await until(() => a.shut(), 3000));
+    ok("the caller's name says what a press does: Show the call, and Hide the call while it is open", shut && opened && closes && (await says("Show")), `${shut} ${opened} ${closes} ${await press()}`);
+    await asked();
+
+    // Notes opens and closes it. Who works on it keeps it.
+    await a.click("bar", "#call-notes"); ok("Notes: the card is back, just as high", (await until(() => high(520), 3000)) && (await asked()) === "notesCA-one" && (await notes()).startsWith("true"), await where());
+    await a.click("phone", "#notes"); await a.write("phone", "half a thought"); await sleep(8000);
+    ok("they stop to listen: the card and the words stay", (await high(520)) && (await a.in("phone", "notes.value")) === "half a thought");
+    await a.click("bar", "#call-notes"); ok("Notes again: it closes", await until(() => a.shut(), 3000) && (await asked()) === "" && (await a.in("phone", "line_on()")));
+    await a.click("bar", "#call-notes"); await until(() => high(520), 3000); ok("and once more: the words are still there", (await a.in("phone", "notes.value")) === "half a thought");
+    await a.in("phone", "tell({ card: 440 }); 1"); ok("the card gets smaller: the panel with it", await until(() => high(440), 2000), await where());
+    await a.in("phone", "notes.value = ''; 1"); await a.click("bar", "#call-end");
+    let big = false; ok("End: the card goes with the call", await until(async () => { const v = (await a.bounds()).views[1], w = (await a.bounds()).content[0]; big ||= v.x < w && v.height > 530; return a.shut(); }, 3000));
+    ok("and no big panel flashes up in between", !big);
+
+    // Touched once in a call that opened it by itself: it stays too. And Decline.
+    await a.in("phone", "ring(true); 1"); await until(() => high(300), 3000); await a.click("phone", "#answer"); await until(() => high(520), 3000); await sleep(600);
+    await a.click("phone", "#notes"); await a.write("phone", "x"); await a.in("phone", "notes.value = ''; 1"); await sleep(12000);
+    ok("a call they answered and take notes in: the card stays for the call", await high(520)); await a.click("bar", "#call-end"); await until(() => a.shut(), 3000);
+    await a.front(); await a.click("cases", "#note"); await a.in("phone", "ring(true); 1"); await until(() => high(300), 3000); await a.click("phone", "#end");
+    ok("Decline: the card is gone, and the keyboard is back in the case", (await until(() => a.shut(), 2500)) && (await there()));
+    await a.in("phone", "ring(true); 1"); await until(() => high(300), 3000); await a.main(`E.Menu.getApplicationMenu().items.flatMap((i) => i.submenu ? i.submenu.items : []).find((i) => i.label === "Go to the Phone Bar").click()`); await sleep(300);
+    info(`F6 while it rings: the keyboard is in ${await a.main("(E.webContents.getFocusedWebContents() || { getURL: () => 'nothing' }).getURL().slice(-30)")}`);
+    await a.in("phone", "document.getElementById('end').click(); 1"); await until(() => a.shut(), 2500);
+    await a.click("bar", item("texts")); await until(() => a.beside(), 3000); await sleep(200); b = await a.bounds();
+    ok("Texts after all that: the whole panel with its top, as ever", b.views[1].height === Math.min(677, b.content[1] - 157) && (await top()), await where());
+    await a.in("phone", "ring(true); 1"); await sleep(600); ok("it rings with Texts open: the panel stays as it is", (await a.bounds()).views[1].height === b.views[1].height && (await top()));
+    await a.in("phone", "document.getElementById('end').click(); 1"); await sleep(1500); ok("and stays open after it: it is theirs", await a.beside()); await a.click("panel", "#close"); await until(() => a.shut(), 3000); await asked();
+
+    // The caller is gone, and Texts is pressed before the empty card has closed. Both pressed from inside the app: it has to be within 200 ms.
+    await a.in("phone", "ring(true); 1"); await until(() => high(300), 3000);
+    const [card, taken] = await a.main(`(async () => {
+      const v = () => main_().contentView.children.find((x) => x.webContents === page("https://eskewphone.info")).getBounds();
+      await page("https://eskewphone.info").mainFrame.executeJavaScript("document.getElementById('end').click(); 1"); const t = Date.now();
+      await new Promise((r) => setTimeout(r, 60)); const was = v();
+      await main_().webContents.mainFrame.executeJavaScript(${JSON.stringify(`document.querySelector('${item("texts")}').click(); 1`)});
+      return [was, Date.now() - t];
+    })()`); await sleep(500);
+    info(`the call was over, Texts ${taken} ms later, the card still ${card.height} high`);
+    ok("the caller hangs up and Texts is pressed at once: the whole panel, not the height of the card that was there", card.width === 400 && card.x < b.content[0] && (await a.bounds()).views[1].height === b.views[1].height && (await top()), await where());
+    await a.click("panel", "#close"); await until(() => a.shut(), 3000); await asked();
+
+    // Somebody here writes. (In a small window the text from before waited for the call's card, and is up now: let it go first.)
+    await until(async () => !(await noteUp(a)), 15000);
+    await a.in("phone", `eskewPhoneBar.newText({ name: "Ana Example", words: "Can you take the next one?", number: "", chat: "c-7" })`); await until(() => noteUp(a), 2000); await sleep(200);
+    ok("a message from somebody here: a card of its own", (await a.in("note", "document.getElementById('kind').textContent")) === "New message"); await a.shot("94-new-message-1512");
+    await a.click("note", "#reply"); ok("Reply: that chat", (await until(() => a.beside(), 3000)) && (await asked()) === "chatc-7"); await a.click("panel", "#close"); await until(() => a.shut(), 3000);
+
+    // It fades by itself; the mouse on it holds it.
+    await a.main("(E.systemPreferences.getAnimationSettings = () => ({ prefersReducedMotion: false }), 1)"); // a test machine may have them off
+    await a.front(); await a.in("phone", `textComes("Pat Sample", "Goes by itself")`); await until(() => noteUp(a), 2000);
+    ok("it fades before it goes", await until(() => a.in("note", "document.body.className === 'fades'").catch(() => false), 9500)); ok("and is gone", await until(async () => !(await noteUp(a)), 1500));
+    const mouse = (on) => a.in("note", `document.dispatchEvent(new MouseEvent("mouse${on ? "enter" : "leave"}")); 1`);
+    await a.in("phone", `textComes("Pat Sample", "Somebody reads this")`); await until(() => noteUp(a), 2000); await sleep(200); await mouse(true); await sleep(10000);
+    ok("the mouse is on it: it waits", !!(await noteUp(a))); await mouse(false); ok("and goes a moment after", await until(async () => !(await noteUp(a)), 5000));
+    ok("neither page was loaded again in all of that", (await a.in("phone", "born")) === born[0] && (await a.in("cases", "born")) === born[1]);
+
+    // The card of a call lies open, and its page goes: the panel is whole again, or the phone page would lie over Close and Open full page.
+    const PHONE = `page("https://eskewphone.info")`, bornNow = () => a.main(`Promise.race([${PHONE}.mainFrame.executeJavaScript("window.born || null"), new Promise((r) => setTimeout(() => r(null), 1000))])`).catch(() => null);
+    for (const [what, go] of [["crashes", () => { a.main(`${PHONE}.forcefullyCrashRenderer(); 1`).catch(() => {}); }], ["is loaded again", () => a.in("phone", "removeEventListener('beforeunload', guard); setTimeout(() => location.reload(), 50); 1")]]) {
+      await a.in("phone", "ring(true); 1"); await until(() => high(300), 3000); await a.click("phone", "#answer"); await until(() => high(520), 3000); await sleep(300);
+      await a.click("bar", "#call-notes"); const closed = await until(() => a.shut(), 3000); await a.click("bar", "#call-notes"); const open = await until(() => high(520), 3000), old = await bornNow();
+      await go(); const back = await until(async () => { const n = await bornNow(); return n && n !== old; }, 15000);
+      const whole = await until(async () => { const n = await a.bounds(); return (await a.beside()) && n.views[1].height === Math.min(677, n.content[1] - 157) && (await top()); }, 3000);
+      ok(`the card of a call is open and the phone page ${what}: the whole panel, with Close in sight`, !!closed && !!open && !!back && !!whole, `${!!closed} ${!!open} ${!!back} ${await where()}`);
+      await a.click("panel", "#close"); await until(() => a.shut(), 3000); await sleep(1500); await a.in("phone", "cards(); 1");
+    }
+    await a.in("cases", "note.value = ''; 1"); await a.quit();
+  } finally { state.speaks = false; await a?.stop(); }
+};
+
+// Nothing of ours lies on a call's card. In a window with no room beside it the card of a text waits for the call.
+tests["a new text waits for a call"] = async function () {
+  let a;
+  try {
+    a = await speaking("waits", [1280, 800]); await a.in("phone", "cards(); 1");
+    await a.main(`(() => { E.screen.getCursorScreenPoint = () => globalThis.mouse_ || { x: -9, y: -9 }; E.systemPreferences.getAnimationSettings = () => ({ prefersReducedMotion: !!globalThis.still_ }); main_().setMinimumSize(700, 480); return 1; })()`);
+    await a.size(768, 580); await a.front();
+    const text = (name, words, about) => a.in("phone", `textComes(${JSON.stringify(name)}, ${JSON.stringify(words)}, "+13175550123", ${JSON.stringify(about)})`), chat = (words) => a.in("phone", `eskewPhoneBar.newText({ name: "Ana Example", words: ${JSON.stringify(words)}, number: "", chat: "c-7" })`);
+    const high = async (n) => (await a.bounds()).views[1].height === Math.min(n, (await a.bounds()).content[1] - 116), count = async () => (await line_(a)).counts.split(",")[1];
+    const shows = () => a.in("note", "document.getElementById('words').textContent").catch(() => ""), later = async () => { await sleep(200); await a.click("note", "#later"); };
+    /** For so long, looked at again and again: does the text's card lie on the phone, even for a moment? Both are read in one go:
+        read one after the other, the panel may have moved in between, and then it only looks as if they lie on each other. And between
+        two pieces of the app's work (setImmediate): a question from outside can cut into the middle of place(), when the panel has its
+        new size and the card's turn is next. Nobody sees that: nothing is drawn before place() is done (Jan 2, 5 of 76 times red). */
+    const both = () => a.main(`new Promise((r) => setImmediate(() => { const all = main_().contentView.children, page = (v) => v.webContents.getURL(), n = all.find((v) => page(v).includes("note.html")); r([n && n.on_ ? n.getBounds() : null, all.filter((v) => !/(cover|panel|note)\\.html/.test(page(v)))[1].getBounds()]); }))`);
+    /** Only in the "again" jobs: the question as it was asked before Jan 2, to see how often that one is wrong where `both` is right. */
+    const asBefore = async () => { const [n, p] = await a.main(`(() => { const all = main_().contentView.children, page = (v) => v.webContents.getURL(), n = all.find((v) => page(v).includes("note.html")); return [n && n.on_ ? n.getBounds() : null, all.filter((v) => !/(cover|panel|note)\\.html/.test(page(v)))[1].getBounds()]; })()`); if (n && n.x < p.x + p.width && p.x < n.x + n.width && n.y < p.y + p.height && p.y < n.y + n.height) info(`ASKED AS BEFORE: they lie on each other ${JSON.stringify([n, p])}`); };
+    const covers = async (ms) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(40)) { if (process.env.TWIN) await asBefore(); const [n, p] = await both(); if (n && n.x < p.x + p.width && p.x < n.x + n.width && n.y < p.y + p.height && p.y < n.y + n.height) return JSON.stringify([n, p, (await a.bounds()).content]); } return ""; };
+    const rings = async () => { await a.in("phone", "ring(true); 1"); return until(() => high(300), 3000); }, over = async () => { await a.in("phone", "document.getElementById('end').click(); 1"); };
+
+    let was = Number(await count()), front = await a.main("main_().isFocused()"); await rings();
+    const told = await text("Robin Example", "While it rings", "Example, Robin: OWI"); let lies = await covers(1500);
+    ok("a narrow window, it rings, a text comes: nothing lies on Answer", lies === "" && !(await noteUp(a)), lies); await a.shot("95-ring-and-a-text-that-waits-768");
+    ok("the count on the bar shows it, and no second notice is asked for", Number(await count()) === was + 1 && told === front, `${await count()}, ${told}`);
+    await over(); ok("the ring is over: now the card comes", !!(await until(() => noteUp(a), 4000)) && (await shows()) === "While it rings", await shows()); await later();
+
+    await text("Pat Sample", "Just before it rings", "Sample, Pat: OWI"); await until(() => noteUp(a), 2000);
+    const first = covers(3000); await a.in("phone", "ring(true); 1"); await sleep(1200); await a.click("phone", "#answer"); await until(() => high(520), 3000); lies = await first;
+    ok("a text is there and then it rings: it makes room, for Answer and for the call's card", lies === "" && !(await noteUp(a)), lies);
+    was = await chat("A message in the call"); lies = await covers(1200); ok("a message from somebody here waits for the call's card too", lies === "" && !(await noteUp(a)) && was === front, lies);
+    await a.click("bar", "#call-end"); ok("the call is over: the newest, and that there is one more", !!(await until(() => noteUp(a), 4000)) && (await a.in("note", "document.getElementById('kind').textContent")) === "New message, and 1 more" && (await shows()) === "A message in the call"); await later();
+
+    await rings(); await text("Robin Example", "Old by then", "Example, Robin: OWI"); was = await count();
+    await a.main(`(() => { const now = Date.now; globalThis.now_ = now; Date.now = () => now() + 61000; return 1; })()`); await over(); await sleep(2500);
+    ok("a minute later it isn't new any more: no card, and the count stays", !(await noteUp(a)) && (await count()) === was); await a.main("(Date.now = now_, 1)");
+
+    await a.click("bar", item("texts")); await until(() => a.beside(), 3000); await a.in("phone", "ring(true); 1"); await sleep(300);
+    await text("Robin Example", "With Texts open", "Example, Robin: OWI"); lies = await covers(1000); ok("it rings with Texts open: nothing lies on that page either", lies === "" && !(await noteUp(a)), lies);
+    await over(); ok("and after it the card is there", !!(await until(() => noteUp(a), 4000))); await later(); await a.click("panel", "#close"); await until(() => a.shut(), 3000);
+
+    // Under the mouse it stays, moved or not.
+    await a.size(1280, 800); const on = (v) => a.main(`(() => { const v = main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")).getBounds(), w = main_().getContentBounds(); globalThis.mouse_ = ${v} ? { x: w.x + v.x + 100, y: w.y + v.y + 60 } : null; return 1; })()`);
+    const enters = (yes) => a.in("note", `document.dispatchEvent(new MouseEvent("mouse${yes ? "enter" : "leave"}")); 1`);
+    await a.front(); await text("Pat Sample", "The first"); await until(() => noteUp(a), 2000); await sleep(300); await enters(true); await sleep(500); await text("Robin Example", "The next one"); await sleep(9500);
+    ok("the mouse is on a card when the next text comes: that one waits too", !!(await noteUp(a)) && (await shows()) === "The next one"); await enters(false); ok("and goes once the mouse does", await until(async () => !(await noteUp(a)), 5000));
+    await text("Pat Sample", "Comes up under the mouse"); await until(() => noteUp(a), 2000); await on(true); await sleep(9500);
+    if (await a.main("main_().isFocused()")) ok("a card that comes up under a mouse that never moves waits", !!(await noteUp(a))); await on(false); ok("and goes when the mouse is gone", await until(async () => !(await noteUp(a)), 5000));
+
+    // Only passed over by the mouse.
+    await text("Pat Sample", "Passed over"); await until(() => noteUp(a), 2000); const shown = Date.now(); await sleep(300); await enters(true); await sleep(200); await enters(false);
+    await sleep(shown + 6500 - Date.now()); const still = !!(await noteUp(a)); ok("the mouse goes over a new card and away again: it still has its full 8 seconds", still && await until(async () => !(await noteUp(a)), 5000), `still there after 6.5 s: ${still}`);
+
+    // One is up, and the next one's drawing takes two seconds: its 8 seconds are those in which it can be read.
+    await text("Pat Sample", "Up first"); await until(() => noteUp(a), 2000); await sleep(300);
+    const CARD = `main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")).webContents`; await a.main(`(() => { const w = ${CARD}, was = w.send; w.send = (...x) => void setTimeout(() => was.apply(w, x), 2000); return 1; })()`);
+    const asked_ = Date.now(); await text("Robin Example", "Drawn late"); const drawn_ = Date.now(), late = drawn_ - asked_ > 1500 && (await shows()) === "Drawn late"; await a.main(`(delete ${CARD}.send, 1)`);
+    await sleep(drawn_ + 7000 - Date.now()); const yet = !!(await noteUp(a)); ok("the next text is drawn two seconds late: its full 8 seconds start then", late && yet && await until(async () => !(await noteUp(a)), 5000), `drawn after ${drawn_ - asked_} ms, still there 7 s later: ${yet}`);
+
+    // Held by the mouse, its own page is gone, and the mouse leaves before it is back.
+    await text("Pat Sample", "Its page is gone"); await until(() => noteUp(a), 2000); await sleep(300); await enters(true); await sleep(300);
+    await a.main(`(() => { const v = main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")); globalThis.blank_ = null; v.webContents.once("render-process-gone", () => setTimeout(() => (blank_ = v.on_), 0)); return 1; })()`);
+    await a.in("note", "window.old_ = 1"); a.main(`main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")).webContents.forcefullyCrashRenderer(); 1`).catch(() => {});
+    const again = await until(async () => (await a.in("note", "window.old_ ? '' : document.getElementById('words').textContent").catch(() => "")) === "Its page is gone", 3000);
+    ok("the mouse is on a card, its page is gone and back, and the mouse is not there any more: the card goes too", again && await until(async () => !(await noteUp(a)), 11000), `back: ${again}`);
+    const blank = await a.main("blank_"); ok("and while its page is gone there is nothing to see and nothing to click", blank === false, String(blank));
+
+    // One card is closed, and the next one is never drawn.
+    await text("Pat Sample", "Only Pat's words", "Sample, Pat: OWI"); await until(() => noteUp(a), 2000); await later(); await until(async () => !(await noteUp(a)), 2000);
+    const NOTE = `main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")).webContents`; await a.main(`(${NOTE}.send = () => {}, 1)`);
+    const undrawn = text("Robin Example", "Never drawn"), empty = await until(() => noteUp(a), 1500), left = await a.in("note", "['kind', 'age', 'name', 'about', 'words'].map((x) => document.getElementById(x).textContent).join('') + (document.getElementById('reply').getAttribute('aria-label') || '')");
+    ok("the next card can't be drawn: nothing of the one before is on it", !empty && left === "", `${!!empty} ${left}`); await undrawn; await a.main(`(delete ${NOTE}.send, 1)`); await until(async () => !(await noteUp(a)), 5000);
+
+    // A card goes up only with its own words on it, also one that waited for a call. Both are about a case: a text that isn't has
+    // a lower card, and that one fits above the ringing call and doesn't wait at all.
+    const draws = (yes) => a.main(yes ? `(delete ${NOTE}.send, 1)` : `(${NOTE}.send = () => {}, 1)`);
+    await a.size(768, 580); await a.front(); was = Number(await count()); await rings(); await text("Pat Sample", "Pat's own words", "Sample, Pat: OWI"); await sleep(500); await draws(false); const since_ = Date.now(); await text("Robin Example", "Robin's own words", "Example, Robin: OWI"); const waits = Date.now() - since_ < 2000 && !(await noteUp(a)); await over();
+    let wrong = await until(() => noteUp(a), 4500); ok("a text waits for a call, the next one can't be drawn, the call ends: no card with the first one's words", waits && !wrong && Number(await count()) === was + 2, `waited: ${waits}, ${!!wrong} ${await shows()} ${await count()}`); await draws(true);
+    await text("Pat Sample", "Makes room", "Sample, Pat: OWI"); const room = await until(() => noteUp(a), 2000); await draws(false); await rings(); await sleep(300); await over();
+    wrong = await until(() => noteUp(a), 4500); ok("a card makes room for a call and can't be drawn after it: it doesn't come back", !!room && !wrong, `${!!room} ${!!wrong}`); await draws(true); await a.size(1280, 800); await a.front();
+    await text("Pat Sample", "Up and held"); await until(() => noteUp(a), 2000); await sleep(300); await enters(true); await draws(false); text("Robin Example", "Never on it").catch(() => {});
+    ok("a card is up under the mouse and the next text can't be drawn: it goes", await until(async () => !(await noteUp(a)), 5000)); await draws(true); await sleep(300);
+    // And more texts on top of it don't give it more time.
+    await text("Pat Sample", "Up, and then no more drawings"); await until(() => noteUp(a), 2000); await sleep(300); await draws(false); const from_ = Date.now(), heard_ = []; let went = 0;
+    for (let i = 0; i < 4; i++) { text("Robin Example", "One more " + i).then((x) => heard_.push(x), () => heard_.push("lost")); for (const end = Date.now() + 1500; Date.now() < end; await sleep(50)) if (!went && !(await noteUp(a))) went = Date.now() - from_; }
+    await until(() => heard_.length === 4, 5000); ok("nothing is drawn any more and texts go on coming: the card goes three seconds after the first of them, and none says it was shown", went > 2000 && went < 4200 && heard_.length === 4 && heard_.every((x) => x === false), `gone after ${went} ms, ${heard_.join()}`); await draws(true); await sleep(300);
+
+    // Held open for long it says how old it is.
+    const since = () => a.in("note", "document.getElementById('age').textContent").catch(() => ""), later_ = (min) => a.in("note", `window.now_ ||= Date.now; Date.now = () => now_() + ${min} * 60000; 1`);
+    await text("Pat Sample", "Read for a long time"); await until(() => noteUp(a), 2000); await sleep(300); await enters(true); const ages = [await since()];
+    for (const min of [1.1, 10.1, 125]) { await later_(min); const was = ages[ages.length - 1]; await until(async () => (await since()) !== was, 7000); ages.push(await since()); }
+    ok("the mouse holds a card open: it stays, and says how old it is by then", !!(await noteUp(a)) && ages.join() === "Just now,1 minute ago,10 minutes ago,2 hours ago", ages.join()); await later_(0); await enters(false); await until(async () => !(await noteUp(a)), 10000);
+
+    // The bar changes in the middle of the fade (a call's clock does, each second): the card goes on fading.
+    await text("Pat Sample", "Fades while the clock runs"); await until(() => noteUp(a), 2000);
+    const drawnSo = await a.main(`new Promise((done) => { const v = main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")), w = v.webContents, was = w.send, out = [], late = setTimeout(() => { delete w.send; done(["never gone", ...out]); }, 12000); w.send = function (c, s) { was.call(w, c, s); if (!s) { clearTimeout(late); delete w.send; return done(out); } if (!out.length && !s.fades) return; out.push(s.fades ? "fades" : "bright"); if (out.length === 1) page("https://eskewphone.info").executeJavaScript("tell({}); 1"); }; })`);
+    ok("the bar changes while a card fades: it goes on fading, never bright again", drawnSo.length >= 1 && drawnSo.every((x) => x === "fades"), drawnSo.join());
+
+    // It takes no click that isn't for it.
+    const fading = `new Promise((done) => { const v = main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")), w = v.webContents, was = w.send, out = []; w.send = function (c, s) { was.call(w, c, s); if (!s || !s.fades) return; delete w.send; setTimeout(() => { w.sendInputEvent({ type: "mouseMove", x: 60, y: 60 }); setTimeout(() => done(v.on_ === false), 30); }, 60); }; setTimeout(() => done("never faded"), 12000); })`;
+    await text("Pat Sample", "Fades away"); await until(() => noteUp(a), 2000); let gone = await a.main(fading);
+    ok("it fades and the mouse comes there: it is gone before the click", gone === true, String(gone));
+    // What nobody can see takes no click. In the middle of the fade the next text comes, and its drawing takes two seconds: until then no card lies there.
+    const inFade = (then, slow) => a.main(`new Promise((done) => { const v = main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")), w = v.webContents, was = w.send; let at = 0, still = 0; w.send = function (c, s) { if (at && ${slow}) return void setTimeout(() => was.call(w, c, s), 2000); was.call(w, c, s); if (at || !s || !s.fades) return; at = Date.now(); setTimeout(() => { ${then} }, 100); const t = setInterval(() => { const ms = Date.now() - at; if (ms > 450 && v.on_) still = ms; if (ms > 1700) { clearInterval(t); delete w.send; done(still); } }, 20); }; setTimeout(() => done("never faded"), 12000); })`);
+    await text("Pat Sample", "Its time is over"); await until(() => noteUp(a), 2000); let under = await inFade(`page("https://eskewphone.info").executeJavaScript('textComes("Robin Example", "Comes in the fade", "+13175550123"); 1')`, true);
+    ok("a card fades, the next text comes and is drawn late: nothing that can't be seen takes a click", under === 0, `still there ${under} ms after the fade began`);
+    const next = await until(() => noteUp(a), 3000); ok("and the next one is there once it is drawn, bright", !!next && (await shows()) === "Comes in the fade" && (await a.in("note", "getComputedStyle(document.getElementById('card')).opacity")) === "1", `${!!next} ${await shows()}`); await later(); await sleep(300);
+    await text("Pat Sample", "The mouse was just there"); await until(() => noteUp(a), 2000); under = await inFade(`w.executeJavaScript('document.dispatchEvent(new MouseEvent("mouseleave")); 1')`, false);
+    ok("a card fades and hears only then that the mouse left: it goes all the same", under === 0, `still there ${under} ms after the fade began`);
+    await a.main("(still_ = true, 1)"); await text("Pat Sample", "Nothing moves here"); await until(() => noteUp(a), 2000);
+    const faded = a.main(`new Promise((done) => { const v = main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")), w = v.webContents, was = w.send; w.send = function (c, s) { was.call(w, c, s); if (s && !s.fades) return; delete w.send; setTimeout(() => done(s ? "it fades" : String(v.on_)), 0); }; setTimeout(() => done("still there"), 12000); })`);
+    gone = await faded; ok("with no animations it closes at once, and no empty window stays", gone === "false", gone);
+
+    // Minimized, and somebody signs out and in.
+    await text("Pat Sample", "Not for the next person"); const up = await until(() => noteUp(a), 2000); await a.main("main_().minimize(); 1");
+    a.in("phone", "signOut()").catch(() => {}); await until(async () => (await a.in("phone", "location.pathname").catch(() => "")) === "/login"); await sleep(300); const stays = await noteUp(a);
+    await a.main("main_().restore(); 1"); await a.in("phone", "signIn('ana')").catch(() => {}); await until(async () => (await a.cases()).seen, 12000);
+    ok("a card is up, the window is minimized, sign out: the card is gone, also when the window is back", !!up && !stays && !(await noteUp(a)), JSON.stringify(stays));
+    await a.quit();
+  } finally { state.speaks = false; await a?.stop(); }
+};
+
+// The sign-in runs out: the page says nothing of it, it only is at the sign-in page. By a change of address without a load (as the real
+// page does it), by a load, or sent on by the server on the way to a screen of the app.
+tests["the phone's sign-in runs out"] = async function () {
+  let a;
+  try {
+    a = await speaking("runs-out", [1280, 800]); await a.main(`(E.screen.getCursorScreenPoint = () => ({ x: -9, y: -9 }), 1)`);
+    const high = async (n) => { const b = await a.bounds(); return b.views[1].height === Math.min(n, b.content[1] - 116); }, at = () => a.in("phone", "location.pathname").catch(() => ""), onIt = async () => JSON.stringify([await a.bounds(), await line_(a), await at()]);
+    const wrote = () => a.in("note", "['kind', 'age', 'name', 'about', 'words'].map((x) => document.getElementById(x).textContent).join('') + (document.getElementById('reply').getAttribute('aria-label') || '')").catch(() => "not read");
+    const whole = async () => { const b = await a.bounds(); return (await a.beside()) && b.views[1].height === Math.min(677, b.content[1] - 157) && (await a.in("panel", "!!document.getElementById('top').getClientRects().length")); };
+    const back = async (after) => { await a.in("phone", "location.href = '/calls'").catch(() => {}); ok(`somebody is in again after ${after}: their bar is there`, !!(await until(async () => (await at()) === "/calls" && (await line_(a)).items.length === 5, 8000)), await onIt()); await sleep(500); await a.click("bar", item("calls")); if (!(await a.shut())) await a.click("panel", "#close"); await until(() => a.shut(), 3000); await a.in("phone", "cards(); 1"); };
+    const ways = [["without a load", "removeEventListener('beforeunload', guard); history.pushState(null, '', '/login'); 1"], ["with a load", "removeEventListener('beforeunload', guard); setTimeout(() => (location.href = '/login'), 30); 1"], ["sent on by the server", "removeEventListener('beforeunload', guard); setTimeout(() => (location.href = '/ran-out'), 30); 1"]];
+    await a.in("phone", "cards(); 1");
+    for (const [how, js] of ways) {
+      await a.front(); await a.in("phone", `textComes("Pat Sample", "Only for who was here", "+13175550123", "Sample, Pat: OWI")`); const up = await until(() => noteUp(a), 2000); await sleep(300);
+      await a.in("note", `document.dispatchEvent(new MouseEvent("mouseenter")); 1`); await sleep(200); await a.in("phone", js); await until(async () => (await at()) === "/login", 5000);
+      const gone = await until(async () => !(await noteUp(a)) && (await wrote()) === "", 1200), bar = await until(async () => !(await line_(a)).items.length, 1200);
+      ok(`a text is up under the mouse, the page moves to sign-in ${how}: no word of it stays`, !!up && !!gone && !!bar, `${!!up} ${!!gone} ${!!bar} ${await wrote()} ${await onIt()}`);
+      const late = await a.in("phone", `eskewPhoneBar.newText({ name: "Pat Sample", words: "Too late", number: "+13175550123" })`).catch(() => null); await sleep(500);
+      ok(`and a text that is still on its way then has no card: ${how}`, late === false && !(await noteUp(a)), String(late));
+      ok(`the sign-in page is open with its Close in sight: ${how}`, !!(await until(whole, 4000)) && (await a.cases()).seen, await onIt()); await back(`a text, ${how}`);
+      await a.in("phone", "ring(true); 1"); await until(async () => high(300), 3000); await a.click("phone", "#answer"); await until(async () => high(520), 3000); await sleep(300);
+      await a.click("bar", "#call-notes"); await until(() => a.shut(), 3000); await a.click("bar", "#call-notes"); const card = await until(async () => high(520), 3000);
+      await a.in("phone", js); await until(async () => (await at()) === "/login", 5000);
+      ok(`a call's card is open, the page moves to sign-in ${how}: the whole panel, with Close in sight`, !!card && !!(await until(whole, 1200)) && !(await line_(a)).call.length, `${!!card} ${await onIt()}`);
+      if (how === "without a load") ok("and the call goes on", (await a.in("phone", "sound()")).state === "running");
+      await a.in("phone", "document.getElementById('end').click(); 1").catch(() => {}); await back(`a call, ${how}`);
+    }
+    // Nobody is in, and the last person's page still says something: a call, with a name and a card. That is dropped for good, though the
+    // page answers each time it is asked, and an address of the app alone is nobody. Whoever is in next has a bar of their own: what
+    // their page said before the app heard who is in is asked for again.
+    const move = (to) => a.in("phone", `history.pushState(null, '', '${to}'); 1`), pats = `Object.assign(says, { at: "call", title: "On a call", card: 520, call: { id: "CA-old", name: "Pat Sample", seconds: 9, muted: false, held: false, canTransfer: true, canNotes: true } }), eskewPhoneBar.say(says), 1`;
+    const none = async () => !(await line_(a)).items.length, clean = `Object.assign(says, { at: "calls", title: "Calls", card: null, call: null, counts: { calls: 7, texts: 0, voicemail: 0, chat: 0 } }), 1`;
+    const pat = async (ms) => { let seen = false; for (const end = Date.now() + ms; Date.now() < end; await sleep(60)) seen ||= (await line_(a)).call.length > 0 || (await high(520)) || /Pat Sample/.test(await a.in("bar", "document.body.textContent + document.getElementById('who').title")); return seen; };
+    const theirs = async () => !!(await until(async () => (await line_(a)).counts.split(",")[0] === "7", 3000)) && !(await pat(300));
+    await move("/login"); await until(none, 2000); await a.in("phone", pats); await sleep(300); await move("/calls");
+    const came = await pat(1500); ok("the last person's page says one more thing at the sign-in page: no word of it, also not when the address has somebody again", !came && (await none()), `${came} ${await onIt()}`);
+    await move("/login"); await sleep(300); await a.in("phone", clean); await a.in("phone", "comeBack(); 1"); ok("the next person's first words come before the news that they are in: they are asked for again, and their bar is there", await theirs(), await onIt());
+    await a.in("phone", `d.phonePerson(null, null); ${pats}`); const still = await pat(1500); ok("the page says that nobody is in, and then one more thing, still at the same address: no word of it", !still && (await none()) && (await at()) === "/calls", `${still} ${await onIt()}`);
+    await a.in("phone", `${clean}; d.phonePerson("ana", true); 1`); ok("and the bar is there once it names somebody", await theirs(), await onIt());
+    await a.quit();
+  } finally { state.speaks = false; await a?.stop(); }
+};
+
+tests["a call in the phone bar"] = async function () {
+  let a, twin, live;
+  try {
+    a = await speaking("bar-call", [1280, 800]); twin = twinOf(a); await atRest();
     const born = [await a.in("phone", "born"), await a.in("cases", "born")], asked = () => a.in("phone", "asks.splice(0).map((x) => x.do + (x.call || x.to || '')).join()");
     await a.in("phone", "ring(true)");
     ok("a ring: the phone page comes up by itself", await until(() => a.beside(), 3000) && (await line_(a)).status === "Ringing");
@@ -1157,10 +1470,11 @@ tests["a call in the phone bar"] = async function () {
     let l = await line_(a);
     ok("answered: name, time and the call's buttons are in the bar", l.status === "On a call" && /^Pat Sample1:1\d$/.test(l.call[0]) && l.call.slice(1).join() === "Mute,Hold,Transfer,Notes,End", JSON.stringify(l));
     const colour = await a.in("bar", "['mute', 'notes', 'end'].map((x) => getComputedStyle(document.getElementById('call-' + x)).backgroundColor).join('|')").then((c) => c.split("|"));
-    ok("End is red and Notes is green, so nobody mixes them up with Mute", new Set(colour).size === 3, colour.join(" "));
-    const line = await a.in("phone", "line()"); ok("a made-up call is on the line", line === "connected", line);
+    ok("End is red, so nobody mixes it up with Mute", colour[2] !== colour[0] && colour[2] !== colour[1], colour.join(" "));
+    const line = await a.in("phone", "line()"); ok("a made-up call is on the line", line === "connected", line); live = listen(a, twin);
+    await sleep(1500); const answered = await live.first(); ok("while it is answered: one silence before the first sound at most, never muted, nothing lost, the line stays", outside.starts(answered), JSON.stringify(answered));
     ok("nobody touches the phone: the panel goes, the call stays in the bar", await until(() => a.shut(), 9000) && (await line_(a)).call.length === 6); await a.shot("86-on-a-call-1280");
-    await sleep(1500); await a.in("phone", "heard()");
+    await sleep(1500); await live.hear("the panel goes by itself"); await live.judge("the panel goes by itself", " in a live call");
     await a.click("bar", "#call-mute"); await sleep(250); l = await line_(a); ok("Mute presses the page's own, and shows what the page says", (await asked()) === "muteCA-one" && l.call[1] === "Unmute", JSON.stringify(l)); await a.click("bar", "#call-mute");
     await a.click("bar", "#call-hold"); await sleep(250); l = await line_(a); ok("Hold: the bar says so, and Mute waits", (await asked()) === "muteCA-one,holdCA-one" && l.status === "On hold" && l.call[2] === "Resume" && l.call[1] === "Mute -", JSON.stringify(l)); await a.shot("87-on-hold-1280"); await a.click("bar", "#call-hold"); await asked();
     await a.click("bar", "#call-notes"); ok("Notes: the panel comes up with them", await until(() => a.beside(), 3000) && (await asked()) === "notesCA-one"); heard = (await inOrder()).split(", ").slice(-2).join(", "); ok("and they come before it hears that it is seen", heard === "notes, open", heard); await a.click("bar", item("texts")); await sleep(200);
@@ -1168,6 +1482,7 @@ tests["a call in the phone bar"] = async function () {
     await a.click("bar", "#call-transfer"); ok("Transfer: the page's own", await until(() => a.beside(), 3000) && (await asked()) === "transferCA-one"); await a.click("panel", "#close"); await until(() => a.shut(), 3000);
     await a.in("bar", "shell.press('call-end', 'CA-other'); shell.press('call-mute'); shell.press('call-answer', 'CA-one'); 1"); await sleep(200);
     ok("a press for another call, or a button that isn't there, does nothing", (await asked()) === "" && (await line_(a)).call.length === 6);
+    await live.hear("Mute, Hold, Notes, Texts and Transfer"); await live.judge("Mute, Hold, Notes, Texts and Transfer", ", pressed in a live call"); // the page's own Mute and Hold only count here, so the sound goes on
 
     // Pressed on one call, let go on the next: nothing. By the mouse, Space, and an Enter that is held down.
     const wrong = [], works = [], call = (id) => a.in("phone", id === "one" ? "clearInterval(ticks); onCall(true); 1" : id ? "nextCall(); 1" : "clearInterval(ticks); tell({ call: null }); 1");
@@ -1192,22 +1507,42 @@ tests["a call in the phone bar"] = async function () {
     ok("pressed on one call and let go on the next one: nothing happens to the next", !wrong.length, wrong.join("; "));
     await call("two"); await sleep(150); await a.click("bar", "#call-mute"); ok("and a press of its own works on the next call", (await asked()) === "muteCA-two");
     await a.in("phone", "keepLine = false"); await call("one"); await sleep(200); await a.click("panel", "#close"); await until(() => a.shut(), 3000);
+    await live.hear("54 presses on the call's buttons"); await live.judge("54 presses on the call's buttons", ", by the mouse, Space and Enter, in a live call");
 
-    await a.size(1000, 700); l = await line_(a); ok("at 1000 wide all of it fits, and each button still has its name", l.over === 0 && l.call.length === 6 && l.items.length === 5, JSON.stringify(l)); await a.shot("88-on-a-call-1000"); await a.size(1280, 760);
+    await a.size(1000, 700); l = await line_(a); ok("at 1000 wide all of it fits, and each button still has its name", l.over === 0 && l.call.length === 6 && l.items.length === 5, JSON.stringify(l)); await a.shot("88-on-a-call-1000");
+
+    // The fullest the bar can be: the longest name, an hour long, 99+ of everything, every button there, and the longest words on them.
+    await a.main("(main_().setMinimumSize(640, 480), 1)"); await a.in("phone", `window.before = JSON.stringify(says.counts); keepLine = true; Object.assign(says.counts, { calls: 120, texts: 120, voicemail: 120, chat: 120 }); Object.assign(says.call, { name: "Bartholomew Examplestonehaugh-Placeholdersmith", seconds: 5025 }); 1`); await asked();
+    const sizes = [], full = [];
+    for (const w of [900, 960, 1024, 1366, 1280, 1200, 800, 640]) for (const on of ["held", "muted"]) {
+      await a.size(w, 700); await a.in("phone", `Object.assign(says.call, { held: ${on === "held"}, muted: ${on === "muted"} }); tell({}); 1`); await sleep(250);
+      const e = await a.in("bar", `(() => { const b = document.getElementById("call-end"), r = b.getBoundingClientRect(), on = (x, y) => b.contains(document.elementFromPoint(x, y)), seen = [...document.querySelectorAll("#line button")].filter((x) => x.getClientRects().length);
+        return { wide: innerWidth, left: Math.round(r.left), right: Math.round(r.right), whole: r.left >= 0 && r.right <= innerWidth && r.width >= 36 && r.top >= 0 && r.bottom <= innerHeight && [r.left + 3, r.right - 3].every((x) => [r.top + 4, r.bottom - 4].every((y) => on(x, y))), name: Math.round(document.getElementById("name").getBoundingClientRect().width), buttons: seen.length,
+          out: seen.filter((x) => x.getBoundingClientRect().right > innerWidth || x.getBoundingClientRect().left < 0).length, y: Math.round(r.y + r.height / 2), full: [...document.querySelectorAll(".count")].filter((x) => x.textContent === "99+").length, hover: document.getElementById("who").title }; })()`);
+      await a.main(`(() => { const w = ${view_("bar")}; for (const type of ["mouseDown", "mouseUp"]) w.sendInputEvent({ type, x: ${e.right - 3}, y: ${e.y}, button: "left", clickCount: 1 }); return 1; })()`); await sleep(150);
+      const pressed = await asked(), well = e.whole && e.out === 0 && e.name >= 60 && e.buttons === 11 && e.full === 4 && pressed === "endCA-one" && e.hover.endsWith("Placeholdersmith");
+      sizes.push(`${w}: End ${e.left} to ${e.right} of ${e.wide}, the name ${e.name}`); if (!well) full.push(`${w}, ${on}: ${JSON.stringify(e)}, pressed: ${pressed || "nothing"}`);
+      if (on === "held" && [640, 900].includes(w)) await a.shot(`88-everything-at-once-${w}`);
+    }
+    info(`the fullest bar: ${[...new Set(sizes)].join("; ")}`);
+    ok("the fullest bar at 900, 960, 1024 and 1366 wide, and down to 640: End is whole and its very edge works, and the name can be read", !full.length, full.join("; "));
+    await a.in("phone", `keepLine = false; Object.assign(says.counts, JSON.parse(before)); Object.assign(says.call, { name: "Pat Sample", seconds: 90, held: false, muted: false }); tell({}); 1`); await a.main("(main_().setMinimumSize(900, 600), 1)"); await a.size(1280, 760); await sleep(200); await asked();
+    await live.hear("the fullest bar"); await live.judge("the fullest bar", ", at eight window sizes, in a live call");
 
     // The whole day's presses on one live call.
-    await a.in("phone", "heard()"); const alone = [], busy = [];
+    const alone = [], busy = [], presses = "20 presses on the bar, the full page and back, and another window size, three times";
     for (let round = 0; round < 3; round++) {
-      await sleep(6000); alone.push(await a.in("phone", "heard()"));
+      await sleep(6000); alone.push(await live.hear("left alone"));
       for (let i = 0; i < 20; i++) await a.click("bar", item(["texts", "texts", "voicemail", "chat", "more", "calls", "calls"][i % 7])); // some open it, some close it, some change its page
       await a.click("bar", item("chat")); if (await a.shut()) await a.click("bar", item("chat")); await a.click("panel", "#wide"); await a.click("bar", '[data-id="narrow"]'); await a.size(1180 + round * 40, 720); await a.click("panel", "#close");
-      busy.push(await a.in("phone", "heard()"));
+      busy.push(await live.hear(presses)); await sleep(6000); await live.hear("after the panel closes"); // as long as the others: the clock of a Mac stumbles for 80 ms now and then, and that is 4% of 2 seconds
     }
     const share = (h) => h.madeUpMs / h.seconds / 1000;
-    ok("20 presses on the bar, the full page and back, and another window size, three times, in one live call: no gap, nothing lost, never muted", busy.every((h) => h.longestGapMs <= 20 && h.lost === 0 && h.muted === 0 && !h.paused && h.line === "connected/connected" && h.tracks === "live/live" && share(h) < 0.1), JSON.stringify(busy));
+    await live.judge("left alone", ", 6 seconds, three times"); await live.judge(presses, ", in one live call"); await live.judge("after the panel closes", ", 6 seconds, three times");
     ok("and no more filled in than when nobody touches it", Math.min(...busy.map(share)) <= Math.max(...alone.map(share)) + 0.002, `${busy.map((h) => h.madeUpMs)} ms / left alone ${alone.map((h) => h.madeUpMs)} ms`);
-    await a.in("phone", "heard()"); await a.main("main_().hide(); 1"); await sleep(1500); await a.main("main_().show(); 1"); await sleep(800); await a.main("main_().minimize(); 1"); await sleep(1500); await a.main("main_().restore(); 1"); await sleep(800); await a.front();
-    const away = await a.in("phone", "heard()"); ok("the window hidden, back, minimized and back in the live call: no gap, nothing lost, never muted, and the call is still in the bar", away.longestGapMs <= 20 && away.lost === 0 && away.muted === 0 && !away.paused && away.line === "connected/connected" && away.tracks === "live/live" && (await line_(a)).call.length === 6, JSON.stringify(away)); await asked();
+    await a.main("main_().hide(); 1"); await sleep(1500); await a.main("main_().show(); 1"); await sleep(800); await a.main("main_().minimize(); 1"); await sleep(1500); await a.main("main_().restore(); 1"); await sleep(800); await a.front(); await sleep(1500);
+    await live.hear("the window hidden, back, minimized and back"); await live.judge("the window hidden, back, minimized and back", " in the live call"); ok("and the call is still in the bar", (await line_(a)).call.length === 6); await asked();
+    ok("every moment of that live call was held against the limits", !live.left().length, live.left().join(", "));
     await a.click("bar", "#call-end"); await sleep(300); l = await line_(a);
     ok("End ends it, and the bar is the bar again", l.call.length === 0 && l.status === "Available" && (await a.shut()), JSON.stringify(l));
 
@@ -1260,7 +1595,7 @@ tests["a call in the phone bar"] = async function () {
     await a.in("phone", "tell({ asks: false }); 1"); ok("answered: it goes again", await until(() => a.shut(), 9000));
     ok("neither page was loaded again in all of that", (await a.in("phone", "born")) === born[0] && (await a.in("cases", "born")) === born[1]);
     await a.quit();
-  } finally { state.speaks = false; await a?.stop(); }
+  } finally { state.speaks = false; live?.stop(); twin?.stop(); await a?.stop(); }
 };
 
 // A Call link that starts the app. On a Mac the link comes by another road, so
@@ -1777,8 +2112,10 @@ tests["a switch counts, and nothing opens while it ends"] = async function () {
   const during = await a.cases(), early = await a.main("exits");
   ok("Cases is turned on while Reset clears its files: it does not open", early === 0 && during.there === 0, JSON.stringify({ early, during }));
   ok("and Reset goes ahead", !!(await until(async () => (await a.main("exits")) === 1, 8000)));
-  await until(async () => /true/.test(await a.covers()), 6000); await a.goBack();
-  ok("Go back: the app stays, and Cases opens then", !!(await until(async () => (await a.cases()).seen, 8000)));
+  const asked = state.casesLoads.length, since = Date.now(), late = async () => { const page = await a.main(`(() => { const v = main_().contentView.children[0].webContents; return { address: v.getURL(), loading: v.isLoadingMainFrame() }; })()`), came = await until(async () => (await a.cases()).seen, 40000); return { page, cameAfterMs: came ? Date.now() - since : "never" }; };
+  const button = await until(async () => /true/.test(await a.covers()), 6000), pressed = await a.goBack();
+  const opens = await until(async () => (await a.cases()).seen, 8000); // red: was the press lost (the cover still lies there), or does Cases not come?
+  ok("Go back: the app stays, and Cases opens then", !!opens, JSON.stringify({ button: !!button, pressed, covers: await a.covers(), cases: await a.cases(), askedTheSite: state.casesLoads.length - asked, ...(opens ? {} : await late()) }));
   state.on = true;
   await a.stop();
 };
@@ -3062,7 +3399,7 @@ tests["Quit asks while somebody types on the phone"] = async function () {
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(130));
 process.on("exit", () => apps.forEach((a) => a.gone || a.proc?.kill("SIGKILL"))); // never leave an app running
 (async () => {
-  server = await sites.start(cert(), state);
+  server = await sites.start(cert(), state); const machine = outside.trail(TRAIL);
   const ctx = {}, ran = [], all = Object.keys(tests), mine = new Set(all.filter((_, i) => Math.floor((i * PARTS) / all.length) === PART - 1));
   // --only: a test's whole name, or else a piece of it. One that fits no test is red: a try that runs nothing must never look green (Jan 1).
   const wanted = ONLY && new Set(ONLY === "opens every time" ? [] : ["layout"]);
@@ -3085,7 +3422,7 @@ process.on("exit", () => apps.forEach((a) => a.gone || a.proc?.kill("SIGKILL")))
     }
   } finally {
     for (const a of apps) await a.stop();
-    server.stop();
+    server.stop(); machine.stop();
   }
   const bad = results.filter((r) => !r.pass);
   fs.writeFileSync(path.join(OUT, "results.json"), JSON.stringify(results, null, 1));

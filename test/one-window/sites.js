@@ -9,16 +9,40 @@ const SPEAKS = String.raw`
 const b = window.eskewPhoneBar; window.asks = []; window.heardAll = []; window.panelNow = null; window.sizeNow = null;
 window.says = { status: { text: "Available", more: "Calls ring here.", tone: "ok" }, counts: { calls: 1, texts: 3, voicemail: 0, chat: 2 }, at: "calls", title: "Calls", call: null, asks: false };
 const names = { calls: "Calls", texts: "Texts", voicemail: "Voicemail", chat: "Chat", more: "More" };
-window.tell = (x) => { Object.assign(says, x); b.say(says); };
-window.textComes = (name, words, number) => { says.counts.texts++; tell({}); return b.newText({ name, words, number: number || "+13175550100" }); };
+// The order of the real page (src/one-shell.ts someoneIn): its screens come at every address but the sign-in page, say their facts and
+// then who is in. They go at the sign-in page with a last null, and nobody answers there. A sign-in that ran out names nobody after it.
+let there = false;
+window.tell = (x) => { Object.assign(says, x); if (there) b.say(says); };
+const comeOrGo = () => {
+  if (there === (location.pathname !== "/login")) return;
+  there = !there; if (there) { tell({}); return void setTimeout(sayWho, 30); }
+  out = true; b.say(null); clearInterval(ticks); Object.assign(says, { at: "calls", title: "Calls", call: null, asks: false }, "card" in says ? { card: null } : {});
+};
+for (const k of ["pushState", "replaceState"]) { const does = history[k]; history[k] = function (...x) { does.apply(this, x); comeOrGo(); }; }
+// The form of the sign-in page, without a load: who it is, then the address.
+window.comeBack = () => { out = false; d.phonePerson(who, null); history.pushState(null, "", "/calls"); };
+window.textComes = (name, words, number, about) => { says.counts.texts++; tell({}); return b.newText({ name, words, number: number || "+13175550100", about }); };
+// The page that has a card for a call says how high it is, each time it changes. The ringing one goes before the call's own comes.
+let cardsOn = false, unaskedNow = false; window.line_on = () => says.call !== null && says.call.id === "CA-one";
+window.cards = () => {
+  cardsOn = true; const rings = window.ring; $("live").insertAdjacentHTML("afterend", "<textarea id=notes placeholder=Notes></textarea>");
+  window.ring = (front) => { rings(front); setTimeout(() => (panelNow !== "open" || unaskedNow) && tell({ card: 300 }), 80); }; // in a page they have open themselves it lies in a corner of it
+  $("answer").addEventListener("click", () => { tell({ card: null }); setTimeout(() => tell({ at: "call", title: "On a call", card: 520 }), 150); });
+  $("end").addEventListener("click", () => tell({ at: "calls", title: "Calls", card: null }));
+  tell({ card: null });
+};
 let ticks;
 window.onCall = (on) => { clearInterval(ticks); tell({ call: on ? { id: "CA-one", name: "Pat Sample", seconds: 72, muted: false, held: false, canTransfer: true, canNotes: true } : null }); if (on) ticks = setInterval(() => { says.call.seconds++; tell({}); }, 1000); };
 window.nextCall = () => tell({ call: { id: "CA-two", name: "Robin Example", seconds: 1, muted: false, held: false, canTransfer: true, canNotes: true } });
 b.onAsk((a) => {
+  if (a.do === "say") return tell({}); // not for a person to see, so no test counts it
   heardAll.push(a.do === "panel" ? a.panel + (a.unasked ? " by itself" : "") : a.do + (a.to ? " " + a.to : "")); // in the order the real page hears it
-  if (a.do === "panel") { panelNow = a.panel; sizeNow = a.size; return; }
+  if (a.do === "panel") { unaskedNow = !!a.unasked; panelNow = a.panel; sizeNow = a.size; return; }
+  if (!there) return;
   asks.push(a);
   if (a.do === "go") tell({ at: a.to, title: names[a.to] });
+  if (cardsOn && (a.do === "notes" || a.do === "call")) tell({ at: "call", title: "On a call" });
+  if (a.do === "chat") tell({ at: "chat", title: "Chat" });
   if (a.do === "thread") tell({ at: "texts", title: "Texts" });
   if (a.do === "mute") { says.call.muted = !says.call.muted; tell({}); }
   if (a.do === "hold") { says.call.held = !says.call.held; tell({}); }
@@ -26,7 +50,7 @@ b.onAsk((a) => {
 });
 $("answer").addEventListener("click", () => onCall(true));
 $("end").addEventListener("click", () => onCall(false));
-if (location.pathname !== "/login") tell({});
+comeOrGo();
 `;
 
 const PHONE = (path, { on, who, readFails, speaks }) => `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Eskew Phone</title>
@@ -59,7 +83,9 @@ const $ = (i) => document.getElementById(i);
 // Who is signed in, said before their switch is read; a failed read says nothing more.
 const who = ${JSON.stringify(who)}, on = ${JSON.stringify(on)};
 // Signed out of, with the sign-in still there: the real page names nobody (lib/desktop-cases.ts).
-if (on !== null && !localStorage.ended && location.pathname !== "/login" && d && d.phonePerson) { d.phonePerson(who, null); if (!${JSON.stringify(!!readFails)}) setTimeout(() => d.phonePerson(who, on), 150); }
+let out = false;
+const sayWho = () => { if (out || on === null || localStorage.ended || location.pathname === "/login" || !d || !d.phonePerson) return; d.phonePerson(who, null); if (!${JSON.stringify(!!readFails)}) setTimeout(() => d.phonePerson(who, on), 150); };
+${speaks ? "" : "sayWho();"}
 // window.decide(true or false) is the page's own "Sign out anyway" and "Stay signed in".
 window.signOut = async (stuck) => {
   const page = new Promise((r) => { window.decide = (go) => { if (!go) d.staySignedIn(); r(go); }; });
@@ -87,8 +113,13 @@ window.ring = (toFront) => {
 };
 // A made-up call that is a real one to the browser: this page's tone goes out over WebRTC and comes back in, as a Twilio
 // call does, and plays. What comes out is counted by the sound card's own clock, so a gap of any length shows.
-window.line = async () => {
-  const c = new AudioContext(), tone = c.createOscillator(), mic = c.createMediaStreamDestination(); tone.connect(mic); tone.start();
+// A second sound clock counts what the caller has to send in that time, so when our side's sound stops, that one goes on: "heard" is the
+// one held against the other. The caller's tone itself comes from our clock: with the two apart, a test Mac whose sound stumbles makes
+// gaps of its own (Jan 2, sound-trial.js, without the app). And both let their sound out (the app runs with --mute-audio): a clock with
+// only silence to play falls to a third of its speed there after half a minute.
+window.line = async (how = {}) => { // how: only for sound-trial.js
+  const c = new AudioContext(), far = new AudioContext(), by = how.apart ? far : c, tone = by.createOscillator(), mic = by.createMediaStreamDestination(); tone.connect(mic); tone.start();
+  const sends = far.createOscillator(); sends.start();
   const out = new RTCPeerConnection(), back = new RTCPeerConnection(), track = mic.stream.getTracks()[0];
   out.onicecandidate = (e) => e.candidate && back.addIceCandidate(e.candidate); back.onicecandidate = (e) => e.candidate && out.addIceCandidate(e.candidate);
   const got = new Promise((r) => (back.ontrack = (e) => r(e.track)));
@@ -96,17 +127,21 @@ window.line = async () => {
   await out.setLocalDescription(await out.createOffer()); await back.setRemoteDescription(out.localDescription);
   await back.setLocalDescription(await back.createAnswer()); await out.setRemoteDescription(back.localDescription);
   const theirs = await got, stream = new MediaStream([theirs]), plays = new Audio(); plays.srcObject = stream; await plays.play();
-  const code = 'registerProcessor("ear", class extends AudioWorkletProcessor { constructor() { super(); this.all = this.quiet = this.run = this.worst = 0; this.port.onmessage = () => { this.port.postMessage([this.all, this.quiet, this.worst]); this.all = this.quiet = this.run = this.worst = 0; }; } process([i]) { const x = i[0]; let top = 0; if (x) for (const v of x) top = Math.max(top, Math.abs(v)); this.all += 128; if (top < 0.01) { this.quiet += 128; this.run += 128; this.worst = Math.max(this.worst, this.run); } else this.run = 0; return true; } })';
-  await c.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+  const code = 'registerProcessor("ear", class extends AudioWorkletProcessor { constructor() { super(); this.all = this.quiet = this.run = this.worst = 0; this.gaps = []; this.port.onmessage = () => { this.over(); this.port.postMessage([this.all, this.quiet, this.worst, this.gaps]); this.all = this.quiet = this.worst = 0; this.gaps = []; }; } over() { const ms = Math.round(this.run / sampleRate * 1000); if (ms > 20) this.gaps.push([Math.min(this.since, Date.now() - ms) /* a page that stood still makes up its silence in a few ms */, Date.now(), ms]); this.run = 0; } process([i], [o]) { const x = i[0]; if (' + !how.silent + ' && x) o[0].set(x); let top = 0; if (x) for (const v of x) top = Math.max(top, Math.abs(v)); this.all += 128; if (top < 0.01) { if (!this.run) this.since = Date.now(); this.quiet += 128; this.run += 128; this.worst = Math.max(this.worst, this.run); } else if (this.run) this.over(); return true; } })';
+  for (const x of [c, far]) await x.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+  window.call_ = { track, theirs, plays, ours: c, second: far }; // for the planted faults (prove-rules.js): what an app could do to a call
   const ear = new AudioWorkletNode(c, "ear"); c.createMediaStreamSource(stream).connect(ear); ear.connect(c.destination);
+  const mouth = new AudioWorkletNode(far, "ear"); sends.connect(mouth); mouth.connect(far.destination);
+  // What one of the two counted since the last time. Sound that stands still doesn't answer: then it counted nothing.
+  const count = (node) => new Promise((r) => { const t = setTimeout(() => r(null), 1500); node.port.onmessage = (e) => { clearTimeout(t); r(e.data); }; node.port.postMessage(0); });
   let beat = performance.now(), late = 0; setInterval(() => { const n = performance.now(); late = Math.max(late, n - beat); beat = n; }, 100);
   const stats = async () => { for (const s of (await back.getStats()).values()) if (s.type === "inbound-rtp") return s; };
-  let was = await stats(), from = performance.now(), muted = 0; track.onmute = theirs.onmute = () => muted++;
+  let was = await stats(), from = performance.now(), muted = 0, stopped = 0; track.onmute = theirs.onmute = () => muted++; plays.onpause = c.onstatechange = () => stopped++;
   // Everything since the last time it was asked.
   window.heard = async () => {
-    const [all, quiet, worst] = await new Promise((r) => { ear.port.onmessage = (e) => r(e.data); ear.port.postMessage(0); });
-    const now = await stats(), ms = performance.now() - from, r = { seconds: +(ms / 1000).toFixed(1), played: +(all / c.sampleRate / (ms / 1000)).toFixed(3), quietMs: Math.round(quiet / c.sampleRate * 1000), longestGapMs: Math.round(worst / c.sampleRate * 1000), packets: now.packetsReceived - was.packetsReceived, lost: now.packetsLost - was.packetsLost, madeUpMs: Math.round((now.concealedSamples - was.concealedSamples) / 48), slowestTimerMs: Math.round(late), line: out.connectionState + "/" + back.connectionState, tracks: track.readyState + "/" + theirs.readyState, muted, paused: plays.paused };
-    was = now; from = performance.now(); late = muted = 0; return r;
+    const end = performance.now(), [[all, quiet, worst, gaps], [said, hush]] = (await Promise.all([count(ear), count(mouth)])).map((x) => x ?? [0, 0, 0, []]);
+    const now = await stats(), ms = end - from, sent = (said - hush) / far.sampleRate, r = { seconds: +(ms / 1000).toFixed(1), sentS: +sent.toFixed(2), secondClock: +(sent / (ms / 1000)).toFixed(3), heard: sent ? +((all - quiet) / c.sampleRate / sent).toFixed(3) : 0, played: +(all / c.sampleRate / (ms / 1000)).toFixed(3), quietMs: Math.round(quiet / c.sampleRate * 1000), longestGapMs: Math.round(worst / c.sampleRate * 1000), gaps, packets: now.packetsReceived - was.packetsReceived, lost: now.packetsLost - was.packetsLost, madeUpMs: Math.round((now.concealedSamples - was.concealedSamples) / 48), slowestTimerMs: Math.round(late), line: out.connectionState + "/" + back.connectionState, tracks: track.readyState + "/" + theirs.readyState, muted, paused: plays.paused || stopped > 0 };
+    was = now; from = end; late = muted = stopped = 0; return r;
   };
   // On the line once sound has really come in: only then is there anything to count from.
   return new Promise((r) => { const t = setInterval(async () => { const s = back.connectionState === "connected" && (await stats()); if (!s || !s.packetsReceived) return; was ||= s; clearInterval(t); r("connected"); }, 50); setTimeout(() => r(back.connectionState + ", no sound"), 15000); });
@@ -155,12 +190,14 @@ const FORM = () => {
 };
 
 /** `state` steers the sites while a test runs. */
+exports.PHONE = PHONE; // sound-trial.js
 exports.start = async (cert, state) => {
   const listen = (handler) => new Promise((r) => { const s = https.createServer(cert, handler); s.listen(0, "127.0.0.1", () => r(s)); });
   const html = (res, body) => { res.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" }); res.end(body); };
   const phone = await listen((req, res) => {
     if (req.url.startsWith("/sign-in")) { state.who = new URL(req.url, "https://x").searchParams.get("who"); return res.writeHead(204).end(); }
     if (req.url.startsWith("/typed?")) { state.typed.push("phone:" + decodeURIComponent(req.url.slice(7))); return res.writeHead(204).end(); }
+    if (req.url === "/ran-out") return res.writeHead(302, { location: "/login" }).end(); // a screen of the app, asked for by nobody
     state.phoneLoads.push(req.url);
     if (state.phoneDown) return req.socket.destroy();
     // A page that loads "fine" and shows nothing at all.

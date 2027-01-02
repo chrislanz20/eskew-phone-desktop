@@ -2,22 +2,24 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src 'self' file:" />
     <title>Phone panel</title>
     <style>
+      @font-face { font-family: "Jost"; font-weight: 400 700; src: url(fonts/jost-latin.woff2) format("woff2"); } /* the case site's own */
       :root { --line: #dedad7; --ink: #241f1b; --soft: #6b625b; --brick: #771605; }
       * { box-sizing: border-box; }
-      html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; font: 13px/1.4 -apple-system, "Segoe UI", system-ui, sans-serif; color: var(--ink); user-select: none; cursor: default; }
+      html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; font: 15px/1.4 "Jost", -apple-system, "Segoe UI", system-ui, sans-serif; color: var(--ink); user-select: none; cursor: default; }
       /* 10px around it for the shadow (SHADE in src/one-window.ts). */
-      #card { position: absolute; inset: 10px; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 2px 9px rgba(36, 31, 27, 0.16); }
+      #card { position: absolute; inset: 10px; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 2px 9px rgba(36, 31, 27, 0.22); }
+      .only #top { display: none; } /* a call's card is all there is */
       button { font: inherit; font-weight: 500; color: inherit; background: none; border: 0; border-radius: 6px; height: 28px; padding: 0 9px; white-space: nowrap; }
       button:hover { background: #f0eeec; }
       button:focus-visible { outline: 2px solid var(--brick); outline-offset: -2px; }
       .grow { flex: 1; }
       /* The phone page lies over all but the top. */
       #top { height: 41px; display: flex; align-items: center; gap: 2px; padding: 0 6px 0 14px; }
-      #title { font-size: 14px; font-weight: 600; }
-      #wide { text-decoration: underline; text-underline-offset: 3px; color: var(--soft); }
+      #title { font-size: 17px; font-weight: 600; }
+      #wide { text-decoration: underline; text-underline-offset: 3px; color: var(--brick); }
       svg { width: 16px; height: 16px; display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
       #close { width: 30px; padding: 0 7px; }
     </style>
@@ -40,6 +42,7 @@
       document.addEventListener("keydown", (e) => e.key === "Escape" && window.shell.press("blank"));
       window.shell.onKeys(() => document.getElementById("close").focus());
       window.shell.onState((s) => {
+        document.body.className = s.card ? "only" : "";
         document.getElementById("title").textContent = s.title;
         document.querySelector('[data-id="calls-to-file"]').style.display = s.filing ? "" : "none";
       });

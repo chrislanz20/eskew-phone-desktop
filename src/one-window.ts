@@ -12,7 +12,7 @@ export const CASES_ORIGIN = "https://eskew-os.vercel.app";
 
 export const BAR_H = 40;
 /** The phone bar along the bottom, while Cases is on the screen. */
-export const LINE_H = 38;
+export const LINE_H = 50;
 export const PANEL_W = 400;
 /** The panel's own top: its name, "Open full page" and the X (assets/panel.html). */
 export const HEAD_H = 42;
@@ -21,7 +21,7 @@ export const ROUND = 10;
 export const SHADE = 10;
 const GAP = 12;
 const TALL = 720;
-const NOTE = { width: 320, height: 148 };
+const NOTE = { width: 360, height: 156, about: 22 };
 
 export type Panel = "closed" | "open" | "wide";
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -29,22 +29,29 @@ export type Rect = { x: number; y: number; width: number; height: number };
 /** Where everything sits. Cases never moves or changes size for the phone: the panel lies over it, just above
     the phone bar. A closed panel is parked just past the right edge at full size: never hidden, never resized,
     so the phone page keeps running exactly as if it were on screen. `frame` is the panel's own edge and top,
-    `note` the small card of a new text: each with its shadow. */
-export function layout(width: number, height: number, panel: Panel): { cases: Rect; phone: Rect; frame: Rect; note: Rect } {
+    `note` the small card of a new text: each with its shadow.
+    `card`: the open panel holds only the card of a call, that high, and has no top of its own.
+    `about`: the text's card has a line for the case.
+    `free`: the text's card lies on nothing of the open panel. */
+export function layout(width: number, height: number, panel: Panel, { card: only = null, about = false }: { card?: number | null; about?: boolean } = {}): { cases: Rect; phone: Rect; frame: Rect; note: Rect; free: boolean } {
   const under = Math.max(0, height - BAR_H), h = Math.max(0, under - LINE_H), floor = BAR_H + h - GAP;
-  const pw = Math.max(0, Math.min(PANEL_W, width - 2 * GAP - 2)), ph = Math.max(0, Math.min(TALL, h - 2 * GAP) - HEAD_H - 1);
-  const card = { x: width - GAP - pw - 2, y: floor - ph - HEAD_H - 1, width: pw + 2, height: ph + HEAD_H + 1 };
+  const top = panel === "open" && only !== null ? 1 : HEAD_H;
+  const pw = Math.max(0, Math.min(PANEL_W, width - 2 * GAP - 2)), ph = Math.max(0, Math.min(top === 1 ? only! : TALL - top - 1, h - 2 * GAP - top - 1));
+  const card = { x: width - GAP - pw - 2, y: floor - ph - top - 1, width: pw + 2, height: ph + top + 1 };
   const phone: Rect =
     panel === "wide"
       ? { x: 0, y: BAR_H, width, height: under }
-      : { x: panel === "open" ? card.x + 1 : width, y: card.y + HEAD_H, width: pw, height: ph };
-  const right = panel === "open" && card.x - GAP >= NOTE.width ? card.x : width; // beside the panel, never under it
+      : { x: panel === "open" ? card.x + 1 : width, y: card.y + top, width: pw, height: ph };
+  const beside = panel === "open" && card.x - GAP >= NOTE.width, tall = NOTE.height + (about ? NOTE.about : 0), nw = Math.min(NOTE.width, pw + 2);
+  // Beside the panel, never under it. No room there: above a call's card, whose Answer and Decline stay free.
+  const over = !beside && top === 1 && card.y - GAP - tall >= BAR_H;
   const grown = (r: Rect): Rect => ({ x: r.x - SHADE, y: r.y - SHADE, width: r.width + 2 * SHADE, height: r.height + 2 * SHADE });
   return {
     cases: { x: 0, y: BAR_H, width, height: h },
     phone,
     frame: grown(card),
-    note: grown({ x: right - GAP - NOTE.width, y: floor - NOTE.height, ...NOTE }),
+    note: grown({ x: (beside ? card.x : width) - GAP - nw, y: (over ? card.y - GAP : floor) - tall, width: nw, height: tall }),
+    free: panel !== "open" || beside || over,
   };
 }
 
@@ -79,6 +86,13 @@ export function isPhoneScreen(raw: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** The rest of the phone site that has nobody signed in: on these, and on any page that isn't the phone site's, whoever was
+    there before is signed out, however the page got there. */
+const NOBODY_IN = new Set([...PHONE_PUBLIC, "login", "auth", "install"]);
+export function isSignedInPhone(raw: string): boolean {
+  return isPhoneUrl(raw) && !NOBODY_IN.has(new URL(raw).pathname.split("/").find(Boolean)?.toLowerCase() ?? "");
 }
 
 export type Route =

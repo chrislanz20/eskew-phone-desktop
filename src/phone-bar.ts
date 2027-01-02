@@ -22,8 +22,12 @@ export interface Bar {
   call: BarCall | null;
   /** Something on the page waits for an answer: it must be seen. */
   asks: boolean;
+  /** So high is the card of a call that is all there is in the panel. null: there is none. undefined: an older page, that
+      has no such card. */
+  card?: number | null;
 }
-export interface NewText { name: string; words: string; number: string }
+/** A text has a number, a message from somebody here a chat. `about`: the case of whoever wrote. */
+export interface NewText { name: string; words: string; number: string; about?: string; chat?: string }
 
 export type Ask =
   /** `panel`: what somebody sees of it. `unasked`: it came up by itself or for a call, so what lies on the page then is
@@ -31,6 +35,9 @@ export type Ask =
   | { do: "panel"; panel: "closed" | "open" | "wide"; unasked: boolean; size: "closed" | "open" | "wide" }
   | { do: "go"; to: Tab }
   | { do: "thread"; number: string }
+  | { do: "chat"; chat: string }
+  /** Say again what is so. `call` is no call's: a page that doesn't know this one takes it for a press on a call that is over. */
+  | { do: "say"; call: "" }
   | { do: CallButton; call: string };
 
 const words = (x: unknown, max: number): string | null => (typeof x === "string" ? x.replace(/[\s\u0000-\u001f\u202a-\u202e\u2066-\u2069]+/g, " ").trim().slice(0, max) : null);
@@ -50,11 +57,14 @@ export function readBar(x: unknown): Bar | null {
     title: words(b.title, 40) || "Phone",
     call: c ? { id: c.id, name: words(c.name, 80) || "Caller", seconds: number(c.seconds), muted: c.muted === true, held: c.held === true, canTransfer: c.canTransfer === true, canNotes: c.canNotes === true } : null,
     asks: b.asks === true,
+    ...(b.card === undefined ? {} : { card: typeof b.card === "number" && b.card > 0 && b.card < 5000 ? Math.ceil(b.card) : null }),
   };
 }
 
 export function readText(x: unknown): NewText | null {
   const t = x as NewText | null;
-  const name = words(t?.name, 80), said = words(t?.words, 200), to = words(t?.number, 40);
-  return name && said && to && /\d/.test(to) ? { name, words: said, number: to } : null;
+  const name = words(t?.name, 80), said = words(t?.words, 200), to = words(t?.number, 40), about = words(t?.about, 120) || undefined;
+  if (!name || !said) return null;
+  if (typeof t?.chat === "string" && /^[\w-]{1,80}$/.test(t.chat)) return { name, words: said, number: "", chat: t.chat };
+  return to && /\d/.test(to) ? { name, words: said, number: to, ...(about ? { about } : {}) } : null;
 }

@@ -33,6 +33,7 @@ jobs:
     outputs:
       machines: ${{ steps.pick.outputs.machines }}
       all: ${{ steps.pick.outputs.all }}
+      again: ${{ steps.pick.outputs.again }}
     steps:
       - id: pick
         env:
@@ -42,15 +43,82 @@ jobs:
           node - >> "$GITHUB_OUTPUT" <<'JS'
           const only = (process.env.ONLY || "").trim(), want = (process.env.JOBS || "").split(/[\s,]+/).filter(Boolean);
           const shares = (size, of) => only ? [{ name: size, size }] : Array.from({ length: of }, (_, i) => ({ name: `${size}-${i + 1}`, size, part: `${i + 1}/${of}` }));
-          const all = [{ name: "starts", size: "starts" }, ...["100", "125", "150", "175", "200", "laptop100", "laptop125"].flatMap((s) => shares(s, 3)), ...[1, 2, 3, 4].map((i) => ({ name: `rules-${i}`, size: "rules", part: `${i}of4` }))];
-          const some = all.filter((m) => want.length ? want.includes(m.size) || want.includes(m.name) : !only || /\d$/.test(m.size));
-          if (!some.length) throw new Error("no such machine: " + want);
+          const all = [{ name: "starts", size: "starts" }, ...["100", "125", "150", "175", "200", "laptop100", "laptop125"].flatMap((s) => shares(s, 3)), ...[1, 2, 3, 4, 5, 6].map((i) => ({ name: `rules-${i}`, size: "rules", part: only || `${i}of6` }))];
+          const late = ["late-pages", "late-app"].filter((s) => want.includes(s)).flatMap((size) => [1, 2, 3].map((i) => ({ name: `${size}-${i}`, size }))); // only when asked for
+          // "again": one red test by itself, ten times in one job, with the same call beside it without the app (twin.js). Never part of a full run.
+          const A = { "again-moves": ["macos-latest", "a live call never notices that the phone moves"], "again-presses": ["macos-latest", "a call in the phone bar"], "new-mac-moves-1": ["macos-latest", "a live call never notices that the phone moves", "as it comes"], "new-mac-moves-2": ["macos-latest", "a live call never notices that the phone moves", "as it comes"], "new-mac-presses-1": ["macos-latest", "a call in the phone bar", "as it comes"], "new-mac-presses-2": ["macos-latest", "a call in the phone bar", "as it comes"], "faults-mac": ["macos-latest", "", "", "60,95,96,97,98,99,100,101,102,103,104,105"], "faults-mac-60": ["macos-latest", "", "", "60"], "faults-mac-busy": ["macos-latest", "", "busy", "101,102,103,104,105"], "faults-windows": ["windows-latest", "", "", "95,96,97,98,99,100,101,102,103,104,105"], "sound-trial-mac-1": ["macos-latest", "", "", "sound"], "sound-trial-mac-busy": ["macos-latest", "", "busy", "sound"], "sound-trial-windows": ["windows-latest", "", "", "sound"], "again-goback": ["windows-latest", "a switch counts, and nothing opens while it ends"], "again-card": ["windows-latest", "a new text waits for a call"], "again-moves-windows": ["windows-latest", "a live call never notices that the phone moves"], "again-presses-windows": ["windows-latest", "a call in the phone bar"] };
+          const again = Object.entries(A).filter(([n]) => want.includes(n) || want.includes("again") && n.startsWith("again") || ["new-mac", "sound-trial"].some((w) => want.includes(w) && n.startsWith(w))).map(([name, [os, only, rest, faults]]) => ({ name, os, only, rest: rest || "", faults: faults || "" }));
+          console.log("again=" + JSON.stringify(again));
+          const byHand = again.length || late.length;
+          const some = byHand ? late : all.filter((m) => want.length ? want.includes(m.size) || want.includes(m.name) : !only || /\d$/.test(m.size));
+          if (!some.length && !again.length) throw new Error("no such machine: " + want);
           console.log("machines=" + JSON.stringify(some));
           console.log("all=" + (some.length === all.length && !only));
           JS
 
+  again:
+    needs: pick
+    if: needs.pick.outputs.again != '[]'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.pick.outputs.again) }}
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - if: runner.os == 'macOS' && matrix.rest == ''
+        run: sudo mdutil -a -i off || true
+      - run: npm ci
+      - run: npm run build:ts
+      - name: A real mouse and keyboard, for planted fault 60
+        if: startsWith(matrix.faults, '60')
+        run: brew install cliclick && cliclick -V
+      - if: matrix.rest == ''
+        run: node test/one-window/rest.js
+      - name: This one stays busy, a third of its cores all the while
+        if: matrix.rest == 'busy'
+        shell: bash
+        run: |
+          nohup node -e 'const { Worker } = require("worker_threads"), n = Math.max(1, Math.round(require("os").cpus().length / 3)); for (let i = 0; i < n; i++) new Worker("for (;;);", { eval: true }); setInterval(() => {}, 1000)' > /dev/null 2>&1 &
+      - name: What the app could do to a call, one at a time
+        if: matrix.faults != ''
+        shell: bash
+        run: |
+          if [ "${{ matrix.faults }}" = sound ]; then node test/one-window/sound-trial.js 120; else node test/one-window/prove-rules.js "shots/faults" "${{ matrix.faults }}"; fi
+      - name: Ten times
+        if: matrix.faults == ''
+        shell: bash
+        env:
+          TWIN: "1"
+          ONLY: ${{ matrix.only }}
+        run: |
+          red=0
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            echo "TIME $i"; node test/one-window/run.js --out "shots/$i" --only "$ONLY" > one.txt 2>&1 && e=0 || e=$?
+            grep -E "FAIL |the machine, |MACHINE NOT READY|sound: heard|MEASURED AGAIN|ASKED AS BEFORE|[0-9]+ of [0-9]+ passed" one.txt | cut -c1-3000 || true
+            echo "TIME $i: exit $e"; [ $e = 0 ] || red=$((red + 1)); mv one.txt "shots/$i/said.txt"
+          done
+          echo "RED $red OF 10"; [ $red = 0 ] # green is ten times green
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            shots/**/*.txt
+            shots/**/*.log
+          retention-days: 7
+
   windows:
     needs: pick
+    if: needs.pick.outputs.machines != '[]'
     runs-on: windows-latest
     timeout-minutes: 65
     strategy:
@@ -115,6 +183,12 @@ jobs:
           some=(); [ -z "$PART" ] || some=(--part "$PART"); [ -z "$ONLY" ] || some=(--only "$ONLY")
           case "$SIZE" in
             starts) node test/one-window/run.js --app "$EXE" --out shots/starts --only "opens every time" --starts 40 ;;
+            # Where the time goes when a page comes late: in the app itself, opened 120 times, and without it; a witness outside both makes a new file all the while.
+            late-app|late-pages)
+              mkdir -p "shots/$NAME"; node test/one-window/late-read.js --witness "shots/$NAME/witness.txt" & w=$!
+              if [ "$SIZE" = late-app ]; then NETLOG=1 node test/one-window/run.js --app "$EXE" --out "shots/$NAME" --only "opens every time" --starts 120 || true
+              else node test/one-window/late-pages.js "shots/$NAME" 60; fi
+              kill $w; node test/one-window/late-read.js "shots/$NAME" "shots/$NAME/witness.txt" ;;
             rules) node test/one-window/prove-rules.js "shots/$NAME" "$PART" ;;
             *) node test/one-window/run.js --app "$EXE" --out "shots/$NAME" "${size[@]}" "${some[@]}" ;;
           esac
@@ -141,4 +215,4 @@ jobs:
           pattern: one-window-*
           path: shots
           merge-multiple: true
-      - run: node test/one-window/all-ran.js shots starts 100=100-1+100-2+100-3 125=125-1+125-2+125-3 150=150-1+150-2+150-3 175=175-1+175-2+175-3 200=200-1+200-2+200-3 laptop100=laptop100-1+laptop100-2+laptop100-3 laptop125=laptop125-1+laptop125-2+laptop125-3 rules=rules-1+rules-2+rules-3+rules-4
+      - run: node test/one-window/all-ran.js shots starts 100=100-1+100-2+100-3 125=125-1+125-2+125-3 150=150-1+150-2+150-3 175=175-1+175-2+175-3 200=200-1+200-2+200-3 laptop100=laptop100-1+laptop100-2+laptop100-3 laptop125=laptop125-1+laptop125-2+laptop125-3 rules=rules-1+rules-2+rules-3+rules-4+rules-5+rules-6
