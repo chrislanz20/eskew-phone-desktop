@@ -481,7 +481,7 @@ class Day {
   /** What the phone page says of itself now. */
   barSays() {
     this.line = this.call?.answered ? (this.line ||= `CA${++this.word}`) : null;
-    this.shell.heardBar?.({ status: { text: "Available", more: "", tone: "ok" }, counts: { calls: 0, texts: 2, voicemail: 0, chat: 0 }, at: this.one(["calls", "texts", "voicemail", "chat", "more", "call"]), title: "x", asks: this.r() < 0.1, call: this.line && { id: this.line, name: "Pat Sample", seconds: 5 } });
+    this.shell.heardBar?.({ status: { text: "Available", more: "", tone: "ok" }, counts: { calls: 0, texts: 2, voicemail: 0, chat: 0 }, at: this.one(["calls", "texts", "voicemail", "chat", "more", "call"]), title: "x", asks: this.r() < 0.1, call: this.line && { id: this.line, name: "Pat Sample", seconds: 5 } }, this.phone.getURL());
   }
   steps() {
     const typed = this.one(this.pages()), child = this.children.find((w) => !w.gone), c = this.cases?.gone ? null : this.cases;
@@ -523,7 +523,7 @@ class Day {
       back: () => this.goBack(typed), panel: () => this.shell.press("phone"), wide: () => this.shell.press(this.shell.isWide() ? "narrow" : "wide"), barCrash: () => this.shell.ready(),
       barSays: () => this.barSays(), barQuiet: () => this.shell.heardBar?.(null), item: () => this.shell.press("item", this.one(["calls", "texts", "voicemail", "chat", "more", "nowhere"])), barKeys: () => this.cmd("bar-keys", null, () => {}),
       callButton: () => this.shell.press(`call-${this.one(["mute", "hold", "transfer", "notes", "end", "call", "answer"])}`, this.r() < 0.7 ? this.line : "CA0"),
-      newText: () => this.shell.newText?.({ name: "Pat Sample", words: "Running late", number: "+13175550100" }), textReply: () => this.shell.press(this.one(["text-reply", "text-later"]), this.r() < 0.8 ? this.shell.note?.n : 0), blank: () => this.shell.press("blank"),
+      newText: () => this.shell.newText?.({ name: "Pat Sample", words: "Running late", number: "+13175550100" }, this.phone.getURL()), textReply: () => this.shell.press(this.one(["text-reply", "text-later"]), this.r() < 0.8 ? this.shell.note?.n : 0), blank: () => this.shell.press("blank"),
     };
   }
   /** What held a page up is gone: it does what waited, and Electron says that it answers again. */

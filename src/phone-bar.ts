@@ -36,6 +36,8 @@ export type Ask =
   | { do: "go"; to: Tab }
   | { do: "thread"; number: string }
   | { do: "chat"; chat: string }
+  /** Say again what is so. `call` is no call's: a page that doesn't know this one takes it for a press on a call that is over. */
+  | { do: "say"; call: "" }
   | { do: CallButton; call: string };
 
 const words = (x: unknown, max: number): string | null => (typeof x === "string" ? x.replace(/[\s\u0000-\u001f\u202a-\u202e\u2066-\u2069]+/g, " ").trim().slice(0, max) : null);

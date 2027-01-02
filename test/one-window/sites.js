@@ -24,6 +24,7 @@ let ticks;
 window.onCall = (on) => { clearInterval(ticks); tell({ call: on ? { id: "CA-one", name: "Pat Sample", seconds: 72, muted: false, held: false, canTransfer: true, canNotes: true } : null }); if (on) ticks = setInterval(() => { says.call.seconds++; tell({}); }, 1000); };
 window.nextCall = () => tell({ call: { id: "CA-two", name: "Robin Example", seconds: 1, muted: false, held: false, canTransfer: true, canNotes: true } });
 b.onAsk((a) => {
+  if (a.do === "say") return void (window.deaf || tell({})); // not for a person to see, so no test counts it
   heardAll.push(a.do === "panel" ? a.panel + (a.unasked ? " by itself" : "") : a.do + (a.to ? " " + a.to : "")); // in the order the real page hears it
   if (a.do === "panel") { unaskedNow = !!a.unasked; panelNow = a.panel; sizeNow = a.size; return; }
   asks.push(a);

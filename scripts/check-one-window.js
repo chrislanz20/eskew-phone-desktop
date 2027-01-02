@@ -181,6 +181,8 @@ assert(/ LEAVES_THE_KEYBOARD: Electron\.WebPreferences = \{ focusOnNavigation: f
 // scripts/check-cover.js presses every name under every cover; this finds a way around it.
 const { COMMANDS, NO_GATE, FROM_CASES } = require("../dist/commands.js");
 const read = (f) => fs.readFileSync(path.join(__dirname, "../src", f), "utf8").replace(/^\s*\/\/.*$/gm, "");
+// What the phone page says goes with where it says it (one-shell.ts counts).
+eq([/ipcRenderer\.send\("bar:say", bar, location\.href\)/, /ipcRenderer\.invoke\("bar:new-text", text, location\.href\)/].map((x) => x.test(read("phone-preload.ts"))), [true, true], "each word says where it was said");
 const asked = (body) => [...body.matchAll(/\b(?:one|this|current)\??\.(?:command|may)\("([^"]+)"|\b(?:press|may)\("([^"]+)"/g)].map((m) => m[1] || m[2]);
 const gated = (what, body) => {
   const names = asked(body);
@@ -203,7 +205,7 @@ const view = E.slice(E.indexOf("function oneWindowView"), E.indexOf("export func
 eq(items.length > 10, true, "the View menu was found");
 for (const i of items) if (!/role: "togglefullscreen"/.test(i)) gated(`the menu's ${i}`, i);
 // The right-click menu: ONE wrapper asks at the moment any item is pressed. No list of items that need it.
-eq(/items\.length === 0 \|\| !may\("menu"\)\) return;\s+const menu = Menu\.buildFromTemplate\(one \? items\.map\(askingFirst\(one\)\) : items\);\s+one\?\.up\?\.\(menu\);\s+menu\.popup/.test(E), true, "asked before it comes up, every item wrapped, and the window knows which menu is up");
+eq(/items\.length === 0 \|\| !may\("menu"\) \|\| one\?\.whose\?\.\(\) !== whose\) return;\s+const menu = Menu\.buildFromTemplate\(one \? items\.map\(askingFirst\(one\)\) : items\);\s+one\?\.up\?\.\(menu\);\s+menu\.popup/.test(E), true, "asked before it comes up, every item wrapped, and the window knows which menu is up");
 eq(/click: \(\) => \{\s+if \(!one\.may\("menu"\)\) return;\s+one\.used\(\);\s+act\(\);/.test(E) && !/\.\.\.item,[^}]*role/.test(E.slice(E.indexOf("function askingFirst"))), true, "and nothing of an item runs before it asked, the standard ones included");
 eq([E, S, M, T].map((x) => x.split(".popup(").length - 1).join(), "1,0,0,0", "one place where a menu comes up");
 // Cases leaves the screen: what a case page left open on it goes too, before anybody else can press it.
@@ -226,7 +228,7 @@ const from = S.indexOf("  private readonly does:"), to = S.indexOf("\n  };", fro
 const OWN = { // calls between the deeds themselves, and what is not a press
   reloadCases: 1, reloadPhone: 1, step: 1, // Reload, Back and Forward on whichever has the keyboard
   goBackFrom: 1, // a cover that crashed
-  askPhone: 2, // whether the panel is on the screen, and before that which screen they asked for (showPhone)
+  askPhone: 3, // to say again what is so, once somebody is signed in again; whether the panel is on the screen, and before that which screen they asked for (showPhone)
   dropNote: 8, // the card of a text: nobody is signed in to the phone, Cases leaves the screen, its time is up (with and without a fade), the mouse comes while it fades, it waited too long for a call, the bar under it goes, or it was never drawn
 };
 for (const deed of new Set([...deeds.matchAll(/this\.(?!deps|setPanel|isWide|panelNow|cardNow|notice|tell)(\w+)\(/g)].map((m) => m[1]))) {

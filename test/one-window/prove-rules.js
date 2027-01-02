@@ -98,6 +98,8 @@ const RULES = [
   ["86 a page that goes leaves a whole panel", "one-shell.js", /if \(this\.cardNow\(\) !== this\.placedCard && !this\.win\.isMinimized\(\)\)\s+return this\.place\(\);/, "", "a call's card in the corner", "the card of a call is open and the phone page crashes: the whole panel, with Close in sight"],
   ["87 a text's time starts when it is drawn", "one-shell.js", /if \(this\.noteUp && this\.noteDrew !== n\)/, "if (false)", "a new text waits for a call", "the next text is drawn two seconds late: its full 8 seconds start then"],
   ["88 a phone page without a person is signed out, however it got there", "one-shell.js", /if \(!this\.someoneIn\(\)\)\s+this\.nobodyIn\(\);\s+else if/, "if", "the phone's sign-in runs out", "a text is up under the mouse, the page moves to sign-in without a load: no word of it stays"],
+  ["89 what is said with nobody signed in is dropped for good", "one-shell.js", /said === null \|\| !this\.counts\(at\) \? null : /, "said === null ? null : ", "the phone's sign-in runs out", "the last person's page says one more thing at the sign-in page: it never comes back"],
+  ["90 whoever is in again is asked for their bar", "one-shell.js", /else if \(!this\.bar\)\s+this\.askPhone\(\{ do: "say", call: "" \}\);/, "", "the phone's sign-in runs out", "the next person's first word comes before the news that they are in: it is asked for again, and their bar is there"],
   // Last: without the rule the app closes and opens itself, and that copy is nobody's to stop.
   ["18 a crash mended long ago is over", "case-rules.js", /return f\.read \? "later" : "page";/, 'return "later";', "a crashed phone behind Cases", "the phone crashes with the panel closed, four times: back each time, and the app never closes itself"],
 ];

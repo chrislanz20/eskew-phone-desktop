@@ -202,9 +202,6 @@ export class OneShell {
   private noteTimer: NodeJS.Timeout | null = null;
   /** The phone page's last word for the phone bar. null = none: that page is loading, gone, signed out, or an older one. */
   private bar: Bar | null = null;
-  /** What a page without a person said for the bar. It counts only once the page is at a signed-in address: that news can come a
-      moment after the word. */
-  private early: unknown = null;
   private toldPanel: string | null = null;
   /** The height the panel keeps while a call's card is on its way (see CARD_MS). */
   private cardOnItsWay: number | null = null;
@@ -247,6 +244,8 @@ export class OneShell {
   private caseMenu: Menu | null = null;
   /** And the phone page's: its Copy holds the words it was opened on. */
   private phoneMenu: Menu | null = null;
+  /** One more each time nobody is signed in to the phone any more: what was begun before that is nobody's. */
+  private left = 0;
   private readonly phonePage: Page;
   private casesPage: Page | null = null;
   /** Somebody has used the phone page while it had the window to itself. */
@@ -1185,11 +1184,9 @@ export class OneShell {
   }
 
   /** The phone page says what is so: counts, its screen, its call. */
-  heardBar(said: unknown): void {
-    this.early = this.someoneIn() ? null : said;
-    if (this.early !== null) return; // the last person's page, on its way out
+  heardBar(said: unknown, at: unknown): void {
     const was = this.bar;
-    this.bar = said === null ? null : readBar(said);
+    this.bar = said === null || !this.counts(at) ? null : readBar(said); // with nobody in it is the last person's: dropped for good
     if (!this.bar || this.bar.card) this.waitForCard(null);
     else if (was?.card && (this.openForNow || this.openForCard)) this.waitForCard(was.card);
     this.push();
@@ -1243,9 +1240,9 @@ export class OneShell {
   /** A new text: a small card above the phone bar. true = the card is drawn and the person has it in front of them, or it
       waits for the call they have in front of them: the page needs no other notice for it. One card: with more than one
       it shows the newest, and how many more. */
-  async newText(said: unknown): Promise<boolean> {
+  async newText(said: unknown, at: unknown): Promise<boolean> {
     const text = readText(said);
-    if (!text || !this.someoneIn() || !this.hasLine() || this.lifted || this.locked || this.away()) return false;
+    if (!text || !this.counts(at) || !this.hasLine() || this.lifted || this.locked || this.away()) return false;
     const n = ++this.notices;
     this.note = { ...text, n, more: this.note ? this.note.more + 1 : 0 };
     this.noteBorn = Date.now();
@@ -1395,7 +1392,7 @@ export class OneShell {
 
   private setUpPhone(): void {
     const wc = this.phone.webContents;
-    attachContextMenu(this.win, wc, { may: (name) => this.may(name), inBrowser: (url) => browserLink("phone", url), used: () => this.usedByMenu(), up: (menu) => (this.phoneMenu = menu) });
+    attachContextMenu(this.win, wc, { may: (name) => this.may(name), inBrowser: (url) => browserLink("phone", url), used: () => this.usedByMenu(), up: (menu) => (this.phoneMenu = menu), whose: () => this.left });
     wc.on("focus", () => (this.lastFocused = "phone"));
     wc.setWindowOpenHandler(({ url }) => {
       this.followFromPhone(url);
@@ -1442,7 +1439,7 @@ export class OneShell {
 
   /** What the phone page said for the bar goes, and so does the height of its card: the panel is whole again, with its Close in sight. */
   private forget(): void {
-    this.bar = this.toldPanel = this.early = null;
+    this.bar = this.toldPanel = null;
     this.waitForCard(null);
   }
 
@@ -1450,12 +1447,18 @@ export class OneShell {
     return !this.phone.webContents.isDestroyed() && isSignedInPhone(this.phone.webContents.getURL());
   }
 
+  /** Does what the page says count? Somebody is signed in where it was said (`at`), and where the page is by now. */
+  private counts(at: unknown): boolean {
+    return isSignedInPhone(String(at)) && this.someoneIn();
+  }
+
   /** The phone page is at another address: a full load, a redirect, or a change without a load (that is how a sign-in that ran
       out gets to the sign-in page, and the page says nothing of it). */
   private phoneMoved(): void {
     if (this.win.isDestroyed()) return;
     if (!this.someoneIn()) this.nobodyIn();
-    else if (this.early !== null) this.heardBar(this.early);
+    // Somebody is in again. Their page may have said so a moment before this news of its address, and that was dropped: it says it again.
+    else if (!this.bar) this.askPhone({ do: "say", call: "" });
   }
 
   /** THE function for "nobody is signed in to the phone", however that came: the page said so (main.ts), or it is at an address
@@ -1463,6 +1466,9 @@ export class OneShell {
       (it goes on for as long as its page does), and Cases, which has a sign-in of its own and goes only when they press Sign out. */
   nobodyIn(): void {
     if (this.win.isDestroyed()) return;
+    this.left++;
+    this.signOutOver(); // a yes to Sign out now would sign out whoever is next
+    this.openForCard = false;
     this.forget();
     this.dropNote();
     this.phoneMenu?.closePopup();

@@ -177,6 +177,8 @@ export interface PageMenu {
   inBrowser: (url: string) => string | null;
   /** Something in it was pressed: that is using the page, like a key. */
   used: () => void;
+  /** Whose page it is. Another answer by the time the page is read: the words in it are the last person's. */
+  whose?: () => number;
   /** This one comes up now. */
   up?: (menu: Menu) => void;
 }
@@ -222,7 +224,7 @@ export function attachContextMenu(
 ): void {
   const may = one?.may ?? (() => true);
   wc.on("context-menu", async (_event, params) => {
-    const flags = params.editFlags;
+    const flags = params.editFlags, whose = one?.whose?.();
     const hasSelection = params.selectionText.trim().length > 0;
     const items: MenuItemConstructorOptions[] = [];
 
@@ -298,7 +300,7 @@ export function attachContextMenu(
     }
 
     // Looked at last: reading the page took a moment, and they may have signed out meanwhile.
-    if (items.length === 0 || !may("menu")) return;
+    if (items.length === 0 || !may("menu") || one?.whose?.() !== whose) return;
 
     const menu = Menu.buildFromTemplate(one ? items.map(askingFirst(one)) : items);
     one?.up?.(menu);
