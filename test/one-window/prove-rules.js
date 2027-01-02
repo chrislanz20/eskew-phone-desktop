@@ -162,7 +162,7 @@ const RULES = [
   ["102 our side's sound stops then and stays quiet", "one-shell.js", /this\.phone\.setBackgroundColor\(PAPER\);/, PARKED((to) => to.stop(0), "hides"), "a live call never notices that the phone moves", "20 times hidden and shown: no gap, nothing lost, the line stays", , "heard"],
   ["103 the clock that only counts runs slow", "one-shell.js", /this\.phone\.setBackgroundColor\(PAPER\);/, PARKED((to) => to.slow(), "hides"), "a live call never notices that the phone moves", NOT_READY],
   ["104 a call that is muted for a moment while nobody touches it, once", "one-shell.js", /this\.phone\.setBackgroundColor\(PAPER\);/, PARKED((to) => to.mute(300), "shown"), "a live call never notices that the phone moves", "15 seconds shown: no gap, nothing lost, the line stays", , "muted"],
-  ["105 the sound drops a moment after the panel closes", "one-shell.js", /this\.phone\.setBackgroundColor\(PAPER\);/, PARKED((to) => to.drop(400), "closes"), "a call in the phone bar", "after the panel closes, 2 seconds, three times: no gap, nothing lost, never muted", , "gap"],
+  ["105 the sound drops a moment after the panel closes", "one-shell.js", /this\.phone\.setBackgroundColor\(PAPER\);/, PARKED((to) => to.drop(400), "closes"), "a call in the phone bar", "after the panel closes, 6 seconds, three times: no gap, nothing lost, never muted", , "gap"],
   // Last: without the rule the app closes and opens itself, and that copy is nobody's to stop.
   ["18 a crash mended long ago is over", "case-rules.js", /return f\.read \? "later" : "page";/, 'return "later";', "a crashed phone behind Cases", "the phone crashes with the panel closed, four times: back each time, and the app never closes itself"],
 ];

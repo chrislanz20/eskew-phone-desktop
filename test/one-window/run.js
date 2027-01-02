@@ -966,6 +966,12 @@ const mustBeReady = (h, from, to) => {
   ok(`${outside.NOT_READY}`, false, `${outside.speeds(h)}; ${busy === null ? "nobody knows how many" : Math.round(busy * 100) + "%"} of the cores at work: ${JSON.stringify(h)}`);
   fs.writeFileSync(path.join(OUT, "results.json"), JSON.stringify(results, null, 1)); process.exit(3);
 };
+/** Two apps have just started, this one and the one beside it, and for some seconds they use every core of a test machine. The call begins when
+    that is over: 3 seconds in a row with less than 30% of the cores at work. Not within half a minute: then it begins all the same. */
+const atRest = async () => {
+  const from = Date.now(), calm = await until(() => { const now = Date.now(); return now - from > 3500 && [0, 1, 2].every((i) => (outside.busyIn(TRAIL, now - 1000 * (i + 2), now - 1000 * (i + 2)) ?? 1) < outside.AT_REST); }, 30000);
+  info(`the call begins after ${Math.round((Date.now() - from) / 1000)} s, the machine ${calm ? "at rest" : "still busy"}`);
+};
 /** One live call that is heard from its first sound to its last: hear() is everything since the time before, each stretch is held
     against every limit, and nothing is ever read and put aside. judge() says it of the stretches with that name. */
 const listen = (a, twin) => {
@@ -985,7 +991,7 @@ tests["a live call never notices that the phone moves"] = async function () {
   const tell = (m) => { info(m); fs.appendFileSync(path.join(OUT, "measured-again.txt"), m + "\n"); };
   try {
     await until(async () => (await a.cases()).seen, 15000); await settle(a);
-    const born = await a.in("phone", "born");
+    const born = await a.in("phone", "born"); await atRest();
     await a.in("phone", "ring(true)"); await sleep(300); await a.in("phone", "document.getElementById('answer').click(); 1");
     ok("a made-up call is on the line", (await a.in("phone", "line()")) === "connected");
     await sleep(2500);
@@ -1026,7 +1032,7 @@ tests["a live call never notices that the phone moves"] = async function () {
       await sleep(15000); await inSight(); await sleep(300);
     }));
     judge("15 seconds shown", stays.shown); for (const how of ["parked", "hidden"]) judge(`15 seconds ${how}`, stays[how], stays.shown);
-    const last = await measured("after the last move", () => sleep(3000), async () => {}); ok("after the last move, 3 seconds: no gap, nothing lost, the line stays", line(last), JSON.stringify(last)); // what comes late is heard too
+    const last = await measured("after the last move", () => sleep(6000), async () => {}); ok("after the last move, 6 seconds: no gap, nothing lost, the line stays", line(last), JSON.stringify(last)); // what comes late is heard too
     ok("and the page was never loaded again", (await a.in("phone", "born")) === born && (await a.in("phone", "what.textContent")) === "On a call");
     tell(`measured again: ${Object.entries(used).map(([k, n]) => `${k} ${n}`).join(", ") || "nothing"}`);
   } finally { clock.stop(); twin?.stop(); await a.stop(); }
@@ -1453,7 +1459,7 @@ tests["the phone's sign-in runs out"] = async function () {
 tests["a call in the phone bar"] = async function () {
   let a, twin, live;
   try {
-    a = await speaking("bar-call", [1280, 800]); twin = twinOf(a);
+    a = await speaking("bar-call", [1280, 800]); twin = twinOf(a); await atRest();
     const born = [await a.in("phone", "born"), await a.in("cases", "born")], asked = () => a.in("phone", "asks.splice(0).map((x) => x.do + (x.call || x.to || '')).join()");
     await a.in("phone", "ring(true)");
     ok("a ring: the phone page comes up by itself", await until(() => a.beside(), 3000) && (await line_(a)).status === "Ringing");
@@ -1529,10 +1535,10 @@ tests["a call in the phone bar"] = async function () {
       await sleep(6000); alone.push(await live.hear("left alone"));
       for (let i = 0; i < 20; i++) await a.click("bar", item(["texts", "texts", "voicemail", "chat", "more", "calls", "calls"][i % 7])); // some open it, some close it, some change its page
       await a.click("bar", item("chat")); if (await a.shut()) await a.click("bar", item("chat")); await a.click("panel", "#wide"); await a.click("bar", '[data-id="narrow"]'); await a.size(1180 + round * 40, 720); await a.click("panel", "#close");
-      busy.push(await live.hear(presses)); await sleep(2000); await live.hear("after the panel closes");
+      busy.push(await live.hear(presses)); await sleep(6000); await live.hear("after the panel closes"); // as long as the others: the clock of a Mac stumbles for 80 ms now and then, and that is 4% of 2 seconds
     }
     const share = (h) => h.madeUpMs / h.seconds / 1000;
-    await live.judge("left alone", ", 6 seconds, three times"); await live.judge(presses, ", in one live call"); await live.judge("after the panel closes", ", 2 seconds, three times");
+    await live.judge("left alone", ", 6 seconds, three times"); await live.judge(presses, ", in one live call"); await live.judge("after the panel closes", ", 6 seconds, three times");
     ok("and no more filled in than when nobody touches it", Math.min(...busy.map(share)) <= Math.max(...alone.map(share)) + 0.002, `${busy.map((h) => h.madeUpMs)} ms / left alone ${alone.map((h) => h.madeUpMs)} ms`);
     await a.main("main_().hide(); 1"); await sleep(1500); await a.main("main_().show(); 1"); await sleep(800); await a.main("main_().minimize(); 1"); await sleep(1500); await a.main("main_().restore(); 1"); await sleep(800); await a.front(); await sleep(1500);
     await live.hear("the window hidden, back, minimized and back"); await live.judge("the window hidden, back, minimized and back", " in the live call"); ok("and the call is still in the bar", (await line_(a)).call.length === 6); await asked();
