@@ -246,6 +246,8 @@ export class OneShell {
   private phoneMenu: Menu | null = null;
   /** One more each time nobody is signed in to the phone any more: what was begun before that is nobody's. */
   private left = 0;
+  /** The phone page's last word about who is signed in to it. null: nobody, or it has not said so yet (personIs). */
+  private person: string | null = null;
   private readonly phonePage: Page;
   private casesPage: Page | null = null;
   /** Somebody has used the phone page while it had the window to itself. */
@@ -1410,6 +1412,7 @@ export class OneShell {
       this.push();
     };
     const gone = (): void => {
+      this.person = null;
       this.forget();
       there(false);
       this.phoneMoved();
@@ -1417,6 +1420,7 @@ export class OneShell {
     wc.on("did-fail-load", (_e, code, _desc, _url, main) => main && code !== -3 && gone());
     wc.on("render-process-gone", gone);
     wc.on("did-navigate", (_e, url) => {
+      this.person = null; // another page, and it says itself who is in
       this.forget();
       there(isPhoneUrl(url));
       this.phoneMoved();
@@ -1443,11 +1447,29 @@ export class OneShell {
     this.waitForCard(null);
   }
 
+  // In what order the phone page speaks (its watchCases and PhoneBarLink). First load and reload: its facts, then the person.
+  // Sign-in: the person while still at /login, the address, its facts, the person again. Sign out: nobody, perhaps more facts, /login.
+  // A sign-in that runs out: only the address, no word about the person; so a signed-out address ends the person too, and so does a
+  // new page. Facts that come too early are dropped, and asked for once somebody is in.
+  /** THE rule for "somebody is signed in to the phone": the page's last word about it is a person, AND it is at an address that has one. */
   private someoneIn(): boolean {
-    return !this.phone.webContents.isDestroyed() && isSignedInPhone(this.phone.webContents.getURL());
+    return this.person !== null && !this.phone.webContents.isDestroyed() && isSignedInPhone(this.phone.webContents.getURL());
   }
 
-  /** Does what the page says count? Somebody is signed in where it was said (`at`), and where the page is by now. */
+  /** The phone page says who is signed in to it, or that nobody is (main.ts). */
+  personIs(person: string | null): void {
+    if (this.win.isDestroyed()) return;
+    if (person === null || (this.person !== null && this.person !== person)) this.nobodyIn();
+    this.person = person;
+    this.askAgain();
+  }
+
+  /** Somebody is in and there is no bar: what their page said before that was dropped, so it says it again. */
+  private askAgain(): void {
+    if (this.someoneIn() && !this.bar) this.askPhone({ do: "say", call: "" });
+  }
+
+  /** Does what the page says count? Somebody is signed in, and it was said at an address that has one (`at`). */
   private counts(at: unknown): boolean {
     return isSignedInPhone(String(at)) && this.someoneIn();
   }
@@ -1457,15 +1479,15 @@ export class OneShell {
   private phoneMoved(): void {
     if (this.win.isDestroyed()) return;
     if (!this.someoneIn()) this.nobodyIn();
-    // Somebody is in again. Their page may have said so a moment before this news of its address, and that was dropped: it says it again.
-    else if (!this.bar) this.askPhone({ do: "say", call: "" });
+    else this.askAgain();
   }
 
-  /** THE function for "nobody is signed in to the phone", however that came: the page said so (main.ts), or it is at an address
+  /** THE function for "nobody is signed in to the phone", however that came: the page said so, or it is at an address
       without a person. Nothing of theirs stays on the screen, and nothing lies over the panel's own buttons. Not touched: a call
       (it goes on for as long as its page does), and Cases, which has a sign-in of its own and goes only when they press Sign out. */
-  nobodyIn(): void {
+  private nobodyIn(): void {
     if (this.win.isDestroyed()) return;
+    this.person = null;
     this.left++;
     this.signOutOver(); // a yes to Sign out now would sign out whoever is next
     this.openForCard = false;

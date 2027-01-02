@@ -1379,15 +1379,18 @@ tests["the phone's sign-in runs out"] = async function () {
       if (how === "without a load") ok("and the call goes on", (await a.in("phone", "sound()")).state === "running");
       await a.in("phone", "document.getElementById('end').click(); 1").catch(() => {}); await back();
     }
-    // Nobody is in, and the last person's page still says something: a call, with a name and a card. That is dropped for good. Whoever
-    // is in next, without a load, has a bar of their own: also when their page said so before the app heard that somebody is in.
-    const move = (to) => a.in("phone", `history.pushState(null, '', '${to}'); 1`), pats = `{ id: "CA-old", name: "Pat Sample", seconds: 9, muted: false, held: false, canTransfer: true, canNotes: true }`;
-    const pat = async (ms) => { let seen = false; for (const end = Date.now() + ms; Date.now() < end; await sleep(60)) seen ||= (await line_(a)).call.length > 0 || /Pat Sample/.test(await a.in("bar", "document.body.textContent + document.getElementById('who').title")); return seen; };
-    await a.in("phone", "window.deaf = true; 1"); await move("/login"); await until(async () => !(await line_(a)).items.length, 2000); await a.in("phone", `tell({ at: "call", title: "On a call", card: 520, call: ${pats} }); 1`); await sleep(300);
-    await move("/calls"); const came = await pat(1500); ok("the last person's page says one more thing at the sign-in page: it never comes back", !came && !(await line_(a)).items.length && !(await high(520)), `${came} ${await onIt()}`);
-    await a.in("phone", `tell({ at: "calls", title: "Calls", card: null, call: null }); 1`); ok("and what the page says after that counts", !!(await until(async () => (await line_(a)).items.length === 5, 2000)) && !(await pat(300)), await onIt());
-    await move("/login"); await until(async () => !(await line_(a)).items.length, 2000); await a.in("phone", `window.deaf = false; tell({ counts: { calls: 7, texts: 0, voicemail: 0, chat: 0 } }); 1`); await sleep(300); const none = !(await line_(a)).items.length;
-    await move("/calls"); ok("the next person's first word comes before the news that they are in: it is asked for again, and their bar is there", none && !!(await until(async () => (await line_(a)).counts.split(",")[0] === "7", 2000)) && !(await pat(300)), `${none} ${await onIt()}`);
+    // Nobody is in, and the last person's page still says something: a call, with a name and a card. That is dropped for good, though the
+    // page answers each time it is asked, and an address of the app alone is nobody. Whoever is in next has a bar of their own: what
+    // their page said before the app heard who is in is asked for again.
+    const move = (to) => a.in("phone", `history.pushState(null, '', '${to}'); 1`), pats = `Object.assign(says, { at: "call", title: "On a call", card: 520, call: { id: "CA-old", name: "Pat Sample", seconds: 9, muted: false, held: false, canTransfer: true, canNotes: true } }), eskewPhoneBar.say(says), 1`;
+    const none = async () => !(await line_(a)).items.length, clean = `Object.assign(says, { at: "calls", title: "Calls", card: null, call: null, counts: { calls: 7, texts: 0, voicemail: 0, chat: 0 } }), 1`;
+    const pat = async (ms) => { let seen = false; for (const end = Date.now() + ms; Date.now() < end; await sleep(60)) seen ||= (await line_(a)).call.length > 0 || (await high(520)) || /Pat Sample/.test(await a.in("bar", "document.body.textContent + document.getElementById('who').title")); return seen; };
+    const theirs = async () => !!(await until(async () => (await line_(a)).counts.split(",")[0] === "7", 3000)) && !(await pat(300));
+    await move("/login"); await until(none, 2000); await a.in("phone", pats); await sleep(300); await move("/calls");
+    const came = await pat(1500); ok("the last person's page says one more thing at the sign-in page: no word of it, also not when the address has somebody again", !came && (await none()), `${came} ${await onIt()}`);
+    await move("/login"); await sleep(300); await a.in("phone", clean); await a.in("phone", "comeBack(); 1"); ok("the next person's first words come before the news that they are in: they are asked for again, and their bar is there", await theirs(), await onIt());
+    await a.in("phone", `d.phonePerson(null, null); ${pats}`); const still = await pat(1500); ok("the page says that nobody is in, and then one more thing, still at the same address: no word of it", !still && (await none()) && (await at()) === "/calls", `${still} ${await onIt()}`);
+    await a.in("phone", `${clean}; d.phonePerson("ana", true); 1`); ok("and the bar is there once it names somebody", await theirs(), await onIt());
     await a.quit();
   } finally { state.speaks = false; await a?.stop(); }
 };

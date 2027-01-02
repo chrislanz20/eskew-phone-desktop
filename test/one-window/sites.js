@@ -9,7 +9,18 @@ const SPEAKS = String.raw`
 const b = window.eskewPhoneBar; window.asks = []; window.heardAll = []; window.panelNow = null; window.sizeNow = null;
 window.says = { status: { text: "Available", more: "Calls ring here.", tone: "ok" }, counts: { calls: 1, texts: 3, voicemail: 0, chat: 2 }, at: "calls", title: "Calls", call: null, asks: false };
 const names = { calls: "Calls", texts: "Texts", voicemail: "Voicemail", chat: "Chat", more: "More" };
-window.tell = (x) => { Object.assign(says, x); b.say(says); };
+// The order of the real page (src/one-shell.ts someoneIn): its screens come at every address but the sign-in page, say their facts and
+// then who is in. They go at the sign-in page with a last null, and nobody answers there. A sign-in that ran out names nobody after it.
+let there = false;
+window.tell = (x) => { Object.assign(says, x); if (there) b.say(says); };
+const comeOrGo = () => {
+  if (there === (location.pathname !== "/login")) return;
+  there = !there; if (there) { tell({}); return void setTimeout(sayWho, 30); }
+  out = true; b.say(null); clearInterval(ticks); Object.assign(says, { at: "calls", title: "Calls", call: null, asks: false }, "card" in says ? { card: null } : {});
+};
+for (const k of ["pushState", "replaceState"]) { const does = history[k]; history[k] = function (...x) { does.apply(this, x); comeOrGo(); }; }
+// The form of the sign-in page, without a load: who it is, then the address.
+window.comeBack = () => { out = false; d.phonePerson(who, null); history.pushState(null, "", "/calls"); };
 window.textComes = (name, words, number, about) => { says.counts.texts++; tell({}); return b.newText({ name, words, number: number || "+13175550100", about }); };
 // The page that has a card for a call says how high it is, each time it changes. The ringing one goes before the call's own comes.
 let cardsOn = false, unaskedNow = false; window.line_on = () => says.call !== null && says.call.id === "CA-one";
@@ -24,9 +35,10 @@ let ticks;
 window.onCall = (on) => { clearInterval(ticks); tell({ call: on ? { id: "CA-one", name: "Pat Sample", seconds: 72, muted: false, held: false, canTransfer: true, canNotes: true } : null }); if (on) ticks = setInterval(() => { says.call.seconds++; tell({}); }, 1000); };
 window.nextCall = () => tell({ call: { id: "CA-two", name: "Robin Example", seconds: 1, muted: false, held: false, canTransfer: true, canNotes: true } });
 b.onAsk((a) => {
-  if (a.do === "say") return void (window.deaf || tell({})); // not for a person to see, so no test counts it
+  if (a.do === "say") return tell({}); // not for a person to see, so no test counts it
   heardAll.push(a.do === "panel" ? a.panel + (a.unasked ? " by itself" : "") : a.do + (a.to ? " " + a.to : "")); // in the order the real page hears it
   if (a.do === "panel") { unaskedNow = !!a.unasked; panelNow = a.panel; sizeNow = a.size; return; }
+  if (!there) return;
   asks.push(a);
   if (a.do === "go") tell({ at: a.to, title: names[a.to] });
   if (cardsOn && (a.do === "notes" || a.do === "call")) tell({ at: "call", title: "On a call" });
@@ -38,7 +50,7 @@ b.onAsk((a) => {
 });
 $("answer").addEventListener("click", () => onCall(true));
 $("end").addEventListener("click", () => onCall(false));
-if (location.pathname !== "/login") tell({});
+comeOrGo();
 `;
 
 const PHONE = (path, { on, who, readFails, speaks }) => `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Eskew Phone</title>
@@ -71,7 +83,9 @@ const $ = (i) => document.getElementById(i);
 // Who is signed in, said before their switch is read; a failed read says nothing more.
 const who = ${JSON.stringify(who)}, on = ${JSON.stringify(on)};
 // Signed out of, with the sign-in still there: the real page names nobody (lib/desktop-cases.ts).
-if (on !== null && !localStorage.ended && location.pathname !== "/login" && d && d.phonePerson) { d.phonePerson(who, null); if (!${JSON.stringify(!!readFails)}) setTimeout(() => d.phonePerson(who, on), 150); }
+let out = false;
+const sayWho = () => { if (out || on === null || localStorage.ended || location.pathname === "/login" || !d || !d.phonePerson) return; d.phonePerson(who, null); if (!${JSON.stringify(!!readFails)}) setTimeout(() => d.phonePerson(who, on), 150); };
+${speaks ? "" : "sayWho();"}
 // window.decide(true or false) is the page's own "Sign out anyway" and "Stay signed in".
 window.signOut = async (stuck) => {
   const page = new Promise((r) => { window.decide = (go) => { if (!go) d.staySignedIn(); r(go); }; });

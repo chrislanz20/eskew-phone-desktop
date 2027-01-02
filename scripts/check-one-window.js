@@ -183,6 +183,7 @@ const { COMMANDS, NO_GATE, FROM_CASES } = require("../dist/commands.js");
 const read = (f) => fs.readFileSync(path.join(__dirname, "../src", f), "utf8").replace(/^\s*\/\/.*$/gm, "");
 // What the phone page says goes with where it says it (one-shell.ts counts).
 eq([/ipcRenderer\.send\("bar:say", bar, location\.href\)/, /ipcRenderer\.invoke\("bar:new-text", text, location\.href\)/].map((x) => x.test(read("phone-preload.ts"))), [true, true], "each word says where it was said");
+eq(/one\?\.personIs\(person\);\s+setOwner\(/.test(read("main.ts")), true, "the phone's side hears each word about the person");
 const asked = (body) => [...body.matchAll(/\b(?:one|this|current)\??\.(?:command|may)\("([^"]+)"|\b(?:press|may)\("([^"]+)"/g)].map((m) => m[1] || m[2]);
 const gated = (what, body) => {
   const names = asked(body);
