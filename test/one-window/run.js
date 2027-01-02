@@ -1246,7 +1246,7 @@ tests["a new text waits for a call"] = async function () {
     /** For so long, looked at again and again: does the text's card lie on the phone, even for a moment? Both are read in one go:
         read one after the other, the panel may have moved in between, and then it only looks as if they lie on each other. */
     const both = () => a.main(`(() => { const all = main_().contentView.children, page = (v) => v.webContents.getURL(), n = all.find((v) => page(v).includes("note.html")); return [n && n.on_ ? n.getBounds() : null, all.filter((v) => !/(cover|panel|note)\\.html/.test(page(v)))[1].getBounds()]; })()`);
-    const covers = async (ms) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(40)) { const [n, p] = await both(); if (n && n.x < p.x + p.width && p.x < n.x + n.width && n.y < p.y + p.height && p.y < n.y + n.height) return JSON.stringify([n, p]); } return ""; };
+    const covers = async (ms) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(40)) { const [n, p] = await both(); if (n && n.x < p.x + p.width && p.x < n.x + n.width && n.y < p.y + p.height && p.y < n.y + n.height) return JSON.stringify([n, p, (await a.bounds()).content]); } return ""; };
     const rings = async () => { await a.in("phone", "ring(true); 1"); return until(() => high(300), 3000); }, over = async () => { await a.in("phone", "document.getElementById('end').click(); 1"); };
 
     let was = Number(await count()), front = await a.main("main_().isFocused()"); await rings();
@@ -1277,6 +1277,18 @@ tests["a new text waits for a call"] = async function () {
     await text("Pat Sample", "Comes up under the mouse"); await until(() => noteUp(a), 2000); await on(true); await sleep(9500);
     if (await a.main("main_().isFocused()")) ok("a card that comes up under a mouse that never moves waits", !!(await noteUp(a))); await on(false); ok("and goes when the mouse is gone", await until(async () => !(await noteUp(a)), 5000));
 
+    // Held by the mouse, its own page is gone, and the mouse leaves before it is back.
+    await text("Pat Sample", "Its page is gone"); await until(() => noteUp(a), 2000); await sleep(300); await enters(true); await sleep(300);
+    await a.in("note", "window.old_ = 1"); a.main(`main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")).webContents.forcefullyCrashRenderer(); 1`).catch(() => {});
+    const again = await until(async () => (await a.in("note", "window.old_ ? '' : document.getElementById('words').textContent").catch(() => "")) === "Its page is gone", 3000);
+    ok("the mouse is on a card, its page is gone and back, and the mouse is not there any more: the card goes too", again && await until(async () => !(await noteUp(a)), 7000), `back: ${again}`);
+
+    // One card is closed, and the next one is never drawn.
+    await text("Pat Sample", "Only Pat's words", "Sample, Pat: OWI"); await until(() => noteUp(a), 2000); await later(); await until(async () => !(await noteUp(a)), 2000);
+    const NOTE = `main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")).webContents`; await a.main(`(${NOTE}.send = () => {}, 1)`);
+    const undrawn = text("Robin Example", "Never drawn"), empty = await until(() => noteUp(a), 2000), left = await a.in("note", "['name', 'about', 'words'].map((x) => document.getElementById(x).textContent).join('')");
+    ok("the next card can't be drawn: nothing of the one before is on it", !!empty && left === "", left); await undrawn; await a.main(`(delete ${NOTE}.send, 1)`); await until(async () => !(await noteUp(a)), 5000);
+
     // Held open for long it says how old it is.
     const since = () => a.in("note", "document.getElementById('age').textContent").catch(() => ""), later_ = (min) => a.in("note", `window.now_ ||= Date.now; Date.now = () => now_() + ${min} * 60000; 1`);
     await text("Pat Sample", "Read for a long time"); await until(() => noteUp(a), 2000); await sleep(300); await enters(true); const ages = [await since()];
@@ -1295,6 +1307,12 @@ tests["a new text waits for a call"] = async function () {
     await a.main("(still_ = true, 1)"); await text("Pat Sample", "Nothing moves here"); await until(() => noteUp(a), 2000);
     const faded = a.main(`new Promise((done) => { const v = main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")), w = v.webContents, was = w.send; w.send = function (c, s) { was.call(w, c, s); if (s && !s.fades) return; delete w.send; setTimeout(() => done(s ? "it fades" : String(v.on_)), 0); }; setTimeout(() => done("still there"), 12000); })`);
     gone = await faded; ok("with no animations it closes at once, and no empty window stays", gone === "false", gone);
+
+    // Minimized, and somebody signs out and in.
+    await text("Pat Sample", "Not for the next person"); const up = await until(() => noteUp(a), 2000); await a.main("main_().minimize(); 1");
+    a.in("phone", "signOut()").catch(() => {}); await until(async () => (await a.in("phone", "location.pathname").catch(() => "")) === "/login"); await sleep(300); const stays = await noteUp(a);
+    await a.main("main_().restore(); 1"); await a.in("phone", "signIn('ana')").catch(() => {}); await until(async () => (await a.cases()).seen, 12000);
+    ok("a card is up, the window is minimized, sign out: the card is gone, also when the window is back", !!up && !stays && !(await noteUp(a)), JSON.stringify(stays));
     await a.quit();
   } finally { state.speaks = false; await a?.stop(); }
 };

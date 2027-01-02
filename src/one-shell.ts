@@ -325,9 +325,10 @@ export class OneShell {
       this.closeWhenLeftAlone();
     } else {
       this.lastFocused = "phone";
-      // A question or a file name from a case is not for the next person.
+      // A question, a file name from a case or somebody's text is not for the next person. (Minimized, place() looks at no card.)
       this.stop();
       this.info = null;
+      this.dropNote();
       for (const n of this.savedNotes.splice(0)) n.close();
     }
     this.place();
@@ -400,11 +401,15 @@ export class OneShell {
 
   // ---- Placing ------------------------------------------------------------
 
+  /** The size that the panel was placed for. The text's card goes by it too: asked again a moment later Windows can name another one,
+      and then the card came to lie on Answer. */
+  private placedFor: number[] = [0, 0];
+
   private place(): void {
     if (this.win.isDestroyed()) return;
     // Minimized, Windows says the window is a few dots big. "restore" places it.
     if (this.win.isMinimized()) return this.push();
-    const [w, h] = this.win.getContentSize();
+    const [w, h] = this.placedFor = this.win.getContentSize();
     const at = this.seats(w, h);
     this.cases?.setBounds(at.cases);
     const open = this.panelNow() === "open" && !this.lifted;
@@ -1245,6 +1250,10 @@ export class OneShell {
       e.preventDefault();
       this.dropNote();
     });
+    // What held it open is gone with the page: it was never told that the mouse left.
+    v.webContents.on("render-process-gone", () => {
+      if (this.noteUp && !this.noteTimer) this.fadeNote(HELD_MS);
+    });
     return v;
   }
 
@@ -1253,7 +1262,7 @@ export class OneShell {
   private seatNote(): void {
     if (!this.note || this.win.isDestroyed() || this.win.isMinimized()) return;
     if (!this.hasLine() || this.lifted) return this.dropNote();
-    const v = this.noteView!, [w, h] = this.win.getContentSize(), at = this.seats(w, h);
+    const v = this.noteView!, [w, h] = this.placedFor, at = this.seats(w, h);
     if (!at.free && (this.cardNow() !== null || this.deps.phoneCall() !== null)) {
       for (const u of this.undrawn.splice(0)) u.tell(true);
       return this.hideNote();

@@ -65,7 +65,10 @@
       window.shell.onState((s) => {
         born = s ? s.born : 0;
         document.body.className = s && s.fades ? "fades" : "";
-        if (!s) return void (mouse = keys = false);
+        if (!s) {
+          for (const id of ["name", "about", "words"]) $(id).textContent = ""; // the next card may come up before it is drawn: never with these
+          return void (mouse = keys = false);
+        }
         age();
         const other = n !== s.n;
         n = s.n;
