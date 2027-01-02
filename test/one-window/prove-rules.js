@@ -26,7 +26,7 @@ const parked = (view, harm, when) => {
   // Our side's own sound stands still: nothing of it is a gap, for nothing counts then. ms 0: it stays so.
   const stop = (ms) => view.webContents.executeJavaScript("call_.ours.suspend(); " + (ms ? "setTimeout(() => call_.ours.resume(), " + ms + "); " : "") + "1");
   // The second clock, which only counts, at about half its speed: not a word about the call can be believed then.
-  const slow = () => view.webContents.executeJavaScript("let on = true; setInterval(() => (on = !on) ? call_.second.resume() : call_.second.suspend(), 100); 1");
+  const slow = () => view.webContents.executeJavaScript("{ let goes = true; setInterval(() => (goes = !goes) ? call_.second.resume() : call_.second.suspend(), 100); } 1");
   const to = { still, network, page, mute, stop, slow };
   if (when === "starts") { const look = setInterval(() => !view.webContents || view.webContents.isDestroyed() ? clearInterval(look) : view.webContents.executeJavaScript("!!window.call_").then((on) => { if (on && !done) { done = true; clearInterval(look); setTimeout(() => harm(to), 4000); } }, () => {}), 250); return; }
   if (when === "hides") {
