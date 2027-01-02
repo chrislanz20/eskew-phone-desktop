@@ -184,9 +184,11 @@
         $("status").querySelector(".dot").className = "dot " + (busy || bar.status.tone === "ok" ? "ok" : "");
         if (!call) return;
         $("name").textContent = call.name;
-        $("who").title = `Show the call with ${call.name}`; // all of it: the bar may cut it
+        // All of the name, the bar may cut it. And what the press does: it closes the call's card when that is open.
+        const opens = `${s.card && bar.at === "call" ? "Hide" : "Show"} the call with ${call.name}`;
+        $("who").title = opens;
         $("time").textContent = time(call.seconds);
-        $("who").setAttribute("aria-label", `Show the call with ${call.name}, ${time(call.seconds)}`);
+        $("who").setAttribute("aria-label", `${opens}, ${time(call.seconds)}`);
         $("call-mute").textContent = call.muted ? "Unmute" : "Mute";
         $("call-mute").setAttribute("aria-pressed", call.muted);
         $("call-mute").disabled = call.held;

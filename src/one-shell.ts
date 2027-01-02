@@ -193,6 +193,9 @@ export class OneShell {
   private noteFades = false;
   /** It never fades before this: the full NOTE_MS of the text that it shows. */
   private noteUntil = 0;
+  /** Which one (`n`) the card's page has said it drew. Another number than the note's: nobody knows what is on it. */
+  private noteDrew = 0;
+  private drawTimer: NodeJS.Timeout | null = null;
   /** New texts whose card isn't drawn yet: the page waits to hear whether it is. */
   private undrawn: { n: number; tell: (drawn: boolean) => void }[] = [];
   private noteTimer: NodeJS.Timeout | null = null;
@@ -1236,13 +1239,11 @@ export class OneShell {
     this.noteView ??= this.textCard();
     this.noteUntil = Date.now() + NOTE_MS;
     if (this.noteUp) this.fadeNote();
-    this.place();
-    if (!this.noteUp) return this.win.isFocused();
     const drawn = await new Promise<boolean>((tell) => {
       this.undrawn.push({ n, tell });
-      setTimeout(() => tell(false), DRAWN_MS);
+      this.mustDraw(true);
+      this.place();
     });
-    if (!drawn && this.note?.n === n) this.dropNote(); // an empty card is no use to anybody
     return drawn && !this.win.isDestroyed() && this.win.isFocused();
   }
 
@@ -1256,13 +1257,18 @@ export class OneShell {
     });
     // What held it open is gone with the page: it was never told that the mouse left.
     v.webContents.on("render-process-gone", () => {
-      if (this.noteUp && !this.noteTimer) this.fadeNote();
+      this.undraw();
+      if (!this.noteUp) return;
+      this.mustDraw();
+      if (!this.noteTimer) this.fadeNote();
     });
     return v;
   }
 
   /** THE rule for the card of a text or a chat, asked each time anything moves: while a call rings, or has its card up, it
-      never lies over the panel. No room beside it or above it: it waits, and comes after the call if it is still new. */
+      never lies over the panel. No room beside it or above it: it waits, and comes after the call if it is still new.
+      This is the ONE place where it goes up, and only once its page has said that it drew THIS text: what the page shows before
+      that can be another person's (mustDraw). */
   private seatNote(): void {
     if (!this.note || this.win.isDestroyed() || this.win.isMinimized()) return;
     if (!this.hasLine() || this.lifted) return this.dropNote();
@@ -1274,11 +1280,30 @@ export class OneShell {
     v.setBounds(at.note);
     if (this.noteUp || this.locked || this.away()) return;
     if (Date.now() - this.noteBorn > FRESH_MS) return this.dropNote();
+    if (this.noteDrew !== this.note.n) return this.mustDraw();
     this.noteUp = true;
     this.win.contentView.addChildView(v); // on top, also of a phone page that was out of the window meanwhile
     this.noteUntil = Date.now() + NOTE_MS;
     this.fadeNote();
     v.setVisible(true);
+  }
+
+  /** The card's page has three seconds to say that it drew this text, up already or not. No word: no card, only the count on the bar. */
+  private mustDraw(anew = false): void {
+    if (this.drawTimer && !anew) return;
+    this.stopDraw();
+    this.drawTimer = setTimeout(() => this.dropNote(), DRAWN_MS);
+    this.showNote();
+  }
+
+  private stopDraw(): void {
+    if (this.drawTimer) clearTimeout(this.drawTimer);
+    this.drawTimer = null;
+  }
+
+  /** Its page is empty again. The same text gets a new number, so a word still on its way about the old one counts for nothing. */
+  private undraw(): void {
+    if (this.note) this.note.n = ++this.notices;
   }
 
   private stopNote(): void {
@@ -1323,7 +1348,10 @@ export class OneShell {
   /** The card says which text it shows now. Those before it are the "and 1 more". */
   private noteDrawn(n: unknown): void {
     if (typeof n !== "number" || this.note?.n !== n) return;
-    for (const w of this.undrawn.splice(0)) w.tell(w.n <= n);
+    this.noteDrew = n;
+    this.stopDraw();
+    this.seatNote();
+    for (const w of this.undrawn.splice(0)) w.tell(w.n <= n && this.noteUp);
   }
 
   private dropNote(): void {
@@ -1335,8 +1363,10 @@ export class OneShell {
 
   private hideNote(): void {
     this.stopNote();
+    this.stopDraw();
     if (!this.noteUp) return;
     this.noteUp = false;
+    this.undraw();
     const v = this.noteView!, hadKeys = v.webContents.isFocused();
     v.setVisible(false);
     this.draw(v, null); // gone from under the mouse: when it is back, that is asked anew
@@ -2039,7 +2069,7 @@ export class OneShell {
 
   /** Take everything down with the window. */
   dispose(): void {
-    for (const t of [this.loadTimer, this.signinTimer, this.infoTimer, this.aloneTimer, this.noteTimer, this.cardTimer]) if (t) clearTimeout(t);
+    for (const t of [this.loadTimer, this.signinTimer, this.infoTimer, this.aloneTimer, this.noteTimer, this.drawTimer, this.cardTimer]) if (t) clearTimeout(t);
     if (this.callTimer) clearInterval(this.callTimer);
     this.lifted?.destroy();
     this.dropCases();

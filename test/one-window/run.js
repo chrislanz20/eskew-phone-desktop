@@ -1175,6 +1175,10 @@ tests["a call's card in the corner"] = async function () {
     ok("the card of the call is there now", await until(() => high(520), 3000), await where()); await a.shot("93-call-card-1512");
     ok("Notes is green: its card is open", (await notes()) === "true rgb(23, 79, 47)", await notes());
     ok("nobody touches it: it goes, and the call stays in the bar", (await until(() => a.shut(), 9000)) && (await line_(a)).call.length === 6 && (await notes()).startsWith("false"), await notes());
+    // The name in the bar says what a press on it does now, to see and to hear.
+    const press = () => a.in("bar", "(() => { const w = document.getElementById('who'); return [w.title, w.getAttribute('aria-label').replace(/, [0-9:]+$/, '')].join('|'); })()"), says = async (word) => { const l = `${word} the call with Pat Sample`; return !!(await until(async () => (await press()) === `${l}|${l}`, 2000)); };
+    const shut = await says("Show"); await a.click("bar", "#who"); await until(() => high(520), 3000); const opened = await says("Hide"); await a.click("bar", "#who"); const closes = !!(await until(() => a.shut(), 3000));
+    ok("the caller's name says what a press does: Show the call, and Hide the call while it is open", shut && opened && closes && (await says("Show")), `${shut} ${opened} ${closes} ${await press()}`);
     await asked();
 
     // Notes opens and closes it. Who works on it keeps it.
@@ -1290,8 +1294,17 @@ tests["a new text waits for a call"] = async function () {
     // One card is closed, and the next one is never drawn.
     await text("Pat Sample", "Only Pat's words", "Sample, Pat: OWI"); await until(() => noteUp(a), 2000); await later(); await until(async () => !(await noteUp(a)), 2000);
     const NOTE = `main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")).webContents`; await a.main(`(${NOTE}.send = () => {}, 1)`);
-    const undrawn = text("Robin Example", "Never drawn"), empty = await until(() => noteUp(a), 2000), left = await a.in("note", "['kind', 'age', 'name', 'about', 'words'].map((x) => document.getElementById(x).textContent).join('') + (document.getElementById('reply').getAttribute('aria-label') || '')");
-    ok("the next card can't be drawn: nothing of the one before is on it", !!empty && left === "", left); await undrawn; await a.main(`(delete ${NOTE}.send, 1)`); await until(async () => !(await noteUp(a)), 5000);
+    const undrawn = text("Robin Example", "Never drawn"), empty = await until(() => noteUp(a), 1500), left = await a.in("note", "['kind', 'age', 'name', 'about', 'words'].map((x) => document.getElementById(x).textContent).join('') + (document.getElementById('reply').getAttribute('aria-label') || '')");
+    ok("the next card can't be drawn: nothing of the one before is on it", !empty && left === "", `${!!empty} ${left}`); await undrawn; await a.main(`(delete ${NOTE}.send, 1)`); await until(async () => !(await noteUp(a)), 5000);
+
+    // A card goes up only with its own words on it, also one that waited for a call.
+    const draws = (yes) => a.main(yes ? `(delete ${NOTE}.send, 1)` : `(${NOTE}.send = () => {}, 1)`);
+    await a.size(768, 580); await a.front(); was = Number(await count()); await rings(); await text("Pat Sample", "Pat's own words", "Sample, Pat: OWI"); await sleep(500); await draws(false); await text("Robin Example", "Robin's own words"); await over();
+    let wrong = await until(() => noteUp(a), 4500); ok("a text waits for a call, the next one can't be drawn, the call ends: no card with the first one's words", !wrong && Number(await count()) === was + 2, `${!!wrong} ${await shows()} ${await count()}`); await draws(true);
+    await text("Pat Sample", "Makes room", "Sample, Pat: OWI"); const room = await until(() => noteUp(a), 2000); await draws(false); await rings(); await sleep(300); await over();
+    wrong = await until(() => noteUp(a), 4500); ok("a card makes room for a call and can't be drawn after it: it doesn't come back", !!room && !wrong, `${!!room} ${!!wrong}`); await draws(true); await a.size(1280, 800); await a.front();
+    await text("Pat Sample", "Up and held"); await until(() => noteUp(a), 2000); await sleep(300); await enters(true); await draws(false); text("Robin Example", "Never on it").catch(() => {});
+    ok("a card is up under the mouse and the next text can't be drawn: it goes", await until(async () => !(await noteUp(a)), 5000)); await draws(true); await sleep(300);
 
     // Held open for long it says how old it is.
     const since = () => a.in("note", "document.getElementById('age').textContent").catch(() => ""), later_ = (min) => a.in("note", `window.now_ ||= Date.now; Date.now = () => now_() + ${min} * 60000; 1`);

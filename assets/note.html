@@ -66,7 +66,7 @@
         born = s ? s.born : 0;
         document.body.className = s && s.fades ? "fades" : "";
         if (!s) {
-          // The next card may come up before it is drawn: with nothing of this one, to see or to hear.
+          // Nothing of it is left on the page, to see or to hear. (The next one goes up only once it is drawn: seatNote.)
           for (const id of ["kind", "age", "name", "about", "words"]) $(id).textContent = "";
           $("reply").removeAttribute("aria-label");
           return void (mouse = keys = false);
