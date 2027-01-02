@@ -86,6 +86,7 @@ const RULES = [
   ["74 End is always whole", "../assets/shell.html", /@media \(max-width: 1060px\)/, "@media (max-width: 1px)", "a call in the phone bar", "the fullest bar at 900, 960, 1024 and 1366 wide, and down to 640: End is whole and its very edge works, and the name can be read"],
   ["75 a card held open says how old it is", "../assets/note.html", /setInterval\(\(\) => born && age\(\), 5000\);/, "", "a new text waits for a call", "the mouse holds a card open: it stays, and says how old it is by then"],
   ["76 a card that fades goes on fading", "one-shell.js", /this\.showNote\(\);(?=\s+this\.win\.webContents\.send)/, "if (this.noteView) this.draw(this.noteView, this.note);", "a new text waits for a call", "the bar changes while a card fades: it goes on fading, never bright again"],
+  ["77 the panel is not left as high as a card", "one-shell.js", /if \(was !== next \|\| this\.cardNow\(\) !== high\)/, "if (was !== next)", "a call's card in the corner", "the caller hangs up and Texts is pressed at once: the whole panel, not the height of the card that was there"],
   // Last: without the rule the app closes and opens itself, and that copy is nobody's to stop.
   ["18 a crash mended long ago is over", "case-rules.js", /return f\.read \? "later" : "page";/, 'return "later";', "a crashed phone behind Cases", "the phone crashes with the panel closed, four times: back each time, and the app never closes itself"],
 ];

@@ -516,7 +516,7 @@ export class OneShell {
 
   /** `why`: nobody asked for the page that lies there. Said with it, never a moment later: the page marks what is seen as read. */
   setPanel(next: Panel, opts: { focus?: boolean; why?: "by itself" | "for a call" } = {}): void {
-    const was = this.panel;
+    const was = this.panel, high = this.cardNow();
     if (next === "wide" && was !== "wide") this.before = this.openForNow ? "closed" : was;
     this.panel = next;
     this.openForNow = opts.why === "by itself";
@@ -530,7 +530,7 @@ export class OneShell {
       this.phone.webContents.focus();
     }
     this.keysOnScreen();
-    if (was !== next) this.place();
+    if (was !== next || this.cardNow() !== high) this.place(); // open as it was, but no longer just as high as a card
     else this.tellPanel();
   }
 
