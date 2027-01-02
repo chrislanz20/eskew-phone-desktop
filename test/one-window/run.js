@@ -21,7 +21,7 @@ const EXE = arg("app", null);
 const SCALE = arg("scale", null);
 const ONLY = arg("only", null);
 const [PART, PARTS] = arg("part", "1/1").split("/").map(Number); // one share of the list, so several machines run it side by side; "layout" opens the app the next ones use
-const STARTS = Number(arg("starts", 5));
+const STARTS = Number(arg("starts", 5)); let STARTING = false; // "opens every time" is on
 const WIN = process.platform === "win32";
 fs.mkdirSync(OUT, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -95,6 +95,10 @@ class App {
       return e.app.isReady() && !!main_(); })()`), 20000);
     if (this.gone) throw new Error(`the app died as it opened, code ${this.code}`);
     if (!ready) throw new Error("the app did not get ready: " + (lastError?.message ?? "not yet"));
+    // Windows makes each session's cookie file when it is first asked for, and no page comes before that. On these test machines any new
+    // file now and then takes 4 to 14 seconds, another program's too (late-read.js, Jan 2: 18 of 18 late pages, with and without the
+    // app). So the files are there before a step counts its seconds. "opens every time" still counts all of it.
+    if (!STARTING) await this.main(`Promise.all(["persist:eskewphone", "persist:eskewos"].map((p) => E.session.fromPartition(p).cookies.get({}))).then(() => 1)`).catch(() => {});
     if (size) await this.sized(size); // null: as the app itself opens
     await this.front();
     return this;
@@ -815,6 +819,7 @@ const tests = {
   },
 
   async "opens every time"() {
+    STARTING = true;
     const slow = [];
     for (let i = 1; i <= STARTS; i++) {
       state.on = true;
@@ -834,6 +839,7 @@ const tests = {
       } catch (e) { slow.push(`${i}: ${e.message.split("\n")[0]}, exit ${await Promise.race([apps[apps.length - 1].exited, sleep(1000).then(() => "still open")])}`); }
       info(`start ${i}: window ${shown} ms, cases ${up} ms`);
     }
+    STARTING = false;
     ok(`opened ${STARTS} times: the window and Cases came up every time`, slow.length === 0, slow.join(" | "));
   },
 
