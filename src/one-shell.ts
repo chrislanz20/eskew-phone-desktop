@@ -65,7 +65,8 @@ const PAPER = "#f6f6f6"; // the case site's own page colour
 const LOAD_TIMEOUT_MS = 25000;
 /** How long the card of a new text stays. The count on the bar stays. */
 export const NOTE_MS = 8000;
-/** And how long it fades (assets/note.html). Under the mouse or the keyboard it waits, and then so long again. */
+/** And how long it fades (assets/note.html). Under the mouse or the keyboard it waits, and then so long again, or the rest of its
+    NOTE_MS when that is more. */
 export const FADE_MS = 300, HELD_MS = 3000;
 /** While a call has the room, it waits. After so long it isn't "Just now" any more: then only the count on the bar tells of it. */
 const FRESH_MS = 60000;
@@ -190,6 +191,8 @@ export class OneShell {
   private noteBorn = 0;
   private noteUp = false;
   private noteFades = false;
+  /** It never fades before this: the full NOTE_MS of the text that it shows. */
+  private noteUntil = 0;
   /** New texts whose card isn't drawn yet: the page waits to hear whether it is. */
   private undrawn: { n: number; tell: (drawn: boolean) => void }[] = [];
   private noteTimer: NodeJS.Timeout | null = null;
@@ -1231,7 +1234,8 @@ export class OneShell {
     this.note = { ...text, n, more: this.note ? this.note.more + 1 : 0 };
     this.noteBorn = Date.now();
     this.noteView ??= this.textCard();
-    if (this.noteUp) this.fadeNote(NOTE_MS);
+    this.noteUntil = Date.now() + NOTE_MS;
+    if (this.noteUp) this.fadeNote();
     this.place();
     if (!this.noteUp) return this.win.isFocused();
     const drawn = await new Promise<boolean>((tell) => {
@@ -1252,7 +1256,7 @@ export class OneShell {
     });
     // What held it open is gone with the page: it was never told that the mouse left.
     v.webContents.on("render-process-gone", () => {
-      if (this.noteUp && !this.noteTimer) this.fadeNote(HELD_MS);
+      if (this.noteUp && !this.noteTimer) this.fadeNote();
     });
     return v;
   }
@@ -1272,7 +1276,8 @@ export class OneShell {
     if (Date.now() - this.noteBorn > FRESH_MS) return this.dropNote();
     this.noteUp = true;
     this.win.contentView.addChildView(v); // on top, also of a phone page that was out of the window meanwhile
-    this.fadeNote(NOTE_MS);
+    this.noteUntil = Date.now() + NOTE_MS;
+    this.fadeNote();
     v.setVisible(true);
   }
 
@@ -1282,17 +1287,17 @@ export class OneShell {
     this.noteFades = false;
   }
 
-  /** So long from now it fades, and is gone. Not under the mouse, and the mouse may lie there without ever having moved. */
-  private fadeNote(ms: number): void {
+  /** Its time over it fades, and is gone. Not under the mouse, and the mouse may lie there without ever having moved. */
+  private fadeNote(): void {
     this.stopNote();
     this.noteTimer = setTimeout(() => {
       if (!this.note) return;
-      if (this.mouseOnNote()) return this.fadeNote(HELD_MS);
+      if (this.mouseOnNote()) return this.fadeNote();
       if (systemPreferences.getAnimationSettings().prefersReducedMotion) return this.dropNote(); // nothing fades then
       this.noteFades = true;
       this.showNote();
       this.noteTimer = setTimeout(() => this.dropNote(), FADE_MS);
-    }, ms);
+    }, Math.max(HELD_MS, this.noteUntil - Date.now()));
   }
 
   /** The ONE place that draws the card: what it says, since when, and whether it fades just now. A draw in the middle of a
@@ -1310,7 +1315,7 @@ export class OneShell {
   /** The mouse or the keyboard is on the card: it waits for them. */
   private holdNote(n: unknown, holds: boolean): void {
     if (!this.note || this.note.n !== n || !this.noteUp) return;
-    if (!holds) return this.fadeNote(HELD_MS);
+    if (!holds) return this.fadeNote();
     this.stopNote();
     this.showNote();
   }

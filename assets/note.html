@@ -66,7 +66,9 @@
         born = s ? s.born : 0;
         document.body.className = s && s.fades ? "fades" : "";
         if (!s) {
-          for (const id of ["name", "about", "words"]) $(id).textContent = ""; // the next card may come up before it is drawn: never with these
+          // The next card may come up before it is drawn: with nothing of this one, to see or to hear.
+          for (const id of ["kind", "age", "name", "about", "words"]) $(id).textContent = "";
+          $("reply").removeAttribute("aria-label");
           return void (mouse = keys = false);
         }
         age();

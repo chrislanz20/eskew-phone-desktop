@@ -1277,23 +1277,27 @@ tests["a new text waits for a call"] = async function () {
     await text("Pat Sample", "Comes up under the mouse"); await until(() => noteUp(a), 2000); await on(true); await sleep(9500);
     if (await a.main("main_().isFocused()")) ok("a card that comes up under a mouse that never moves waits", !!(await noteUp(a))); await on(false); ok("and goes when the mouse is gone", await until(async () => !(await noteUp(a)), 5000));
 
+    // Only passed over by the mouse.
+    await text("Pat Sample", "Passed over"); await until(() => noteUp(a), 2000); const shown = Date.now(); await sleep(300); await enters(true); await sleep(200); await enters(false);
+    await sleep(shown + 6500 - Date.now()); const still = !!(await noteUp(a)); ok("the mouse goes over a new card and away again: it still has its full 8 seconds", still && await until(async () => !(await noteUp(a)), 5000), `still there after 6.5 s: ${still}`);
+
     // Held by the mouse, its own page is gone, and the mouse leaves before it is back.
     await text("Pat Sample", "Its page is gone"); await until(() => noteUp(a), 2000); await sleep(300); await enters(true); await sleep(300);
     await a.in("note", "window.old_ = 1"); a.main(`main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")).webContents.forcefullyCrashRenderer(); 1`).catch(() => {});
     const again = await until(async () => (await a.in("note", "window.old_ ? '' : document.getElementById('words').textContent").catch(() => "")) === "Its page is gone", 3000);
-    ok("the mouse is on a card, its page is gone and back, and the mouse is not there any more: the card goes too", again && await until(async () => !(await noteUp(a)), 7000), `back: ${again}`);
+    ok("the mouse is on a card, its page is gone and back, and the mouse is not there any more: the card goes too", again && await until(async () => !(await noteUp(a)), 11000), `back: ${again}`);
 
     // One card is closed, and the next one is never drawn.
     await text("Pat Sample", "Only Pat's words", "Sample, Pat: OWI"); await until(() => noteUp(a), 2000); await later(); await until(async () => !(await noteUp(a)), 2000);
     const NOTE = `main_().contentView.children.find((v) => v.webContents.getURL().includes("note.html")).webContents`; await a.main(`(${NOTE}.send = () => {}, 1)`);
-    const undrawn = text("Robin Example", "Never drawn"), empty = await until(() => noteUp(a), 2000), left = await a.in("note", "['name', 'about', 'words'].map((x) => document.getElementById(x).textContent).join('')");
+    const undrawn = text("Robin Example", "Never drawn"), empty = await until(() => noteUp(a), 2000), left = await a.in("note", "['kind', 'age', 'name', 'about', 'words'].map((x) => document.getElementById(x).textContent).join('') + (document.getElementById('reply').getAttribute('aria-label') || '')");
     ok("the next card can't be drawn: nothing of the one before is on it", !!empty && left === "", left); await undrawn; await a.main(`(delete ${NOTE}.send, 1)`); await until(async () => !(await noteUp(a)), 5000);
 
     // Held open for long it says how old it is.
     const since = () => a.in("note", "document.getElementById('age').textContent").catch(() => ""), later_ = (min) => a.in("note", `window.now_ ||= Date.now; Date.now = () => now_() + ${min} * 60000; 1`);
     await text("Pat Sample", "Read for a long time"); await until(() => noteUp(a), 2000); await sleep(300); await enters(true); const ages = [await since()];
     for (const min of [1.1, 10.1, 125]) { await later_(min); const was = ages[ages.length - 1]; await until(async () => (await since()) !== was, 7000); ages.push(await since()); }
-    ok("the mouse holds a card open: it stays, and says how old it is by then", !!(await noteUp(a)) && ages.join() === "Just now,1 minute ago,10 minutes ago,2 hours ago", ages.join()); await later_(0); await enters(false); await until(async () => !(await noteUp(a)), 5000);
+    ok("the mouse holds a card open: it stays, and says how old it is by then", !!(await noteUp(a)) && ages.join() === "Just now,1 minute ago,10 minutes ago,2 hours ago", ages.join()); await later_(0); await enters(false); await until(async () => !(await noteUp(a)), 10000);
 
     // The bar changes in the middle of the fade (a call's clock does, each second): the card goes on fading.
     await text("Pat Sample", "Fades while the clock runs"); await until(() => noteUp(a), 2000);
