@@ -1202,6 +1202,19 @@ tests["a call's card in the corner"] = async function () {
     await a.in("phone", "ring(true); 1"); await sleep(600); ok("it rings with Texts open: the panel stays as it is", (await a.bounds()).views[1].height === b.views[1].height && (await top()));
     await a.in("phone", "document.getElementById('end').click(); 1"); await sleep(1500); ok("and stays open after it: it is theirs", await a.beside()); await a.click("panel", "#close"); await until(() => a.shut(), 3000); await asked();
 
+    // The caller is gone, and Texts is pressed before the empty card has closed. Both pressed from inside the app: it has to be within 200 ms.
+    await a.in("phone", "ring(true); 1"); await until(() => high(300), 3000);
+    const [card, taken] = await a.main(`(async () => {
+      const v = () => main_().contentView.children.find((x) => x.webContents === page("https://eskewphone.info")).getBounds();
+      await page("https://eskewphone.info").mainFrame.executeJavaScript("document.getElementById('end').click(); 1"); const t = Date.now();
+      await new Promise((r) => setTimeout(r, 60)); const was = v();
+      await main_().webContents.mainFrame.executeJavaScript(${JSON.stringify(`document.querySelector('${item("texts")}').click(); 1`)});
+      return [was, Date.now() - t];
+    })()`); await sleep(500);
+    info(`the call was over, Texts ${taken} ms later, the card still ${card.height} high`);
+    ok("the caller hangs up and Texts is pressed at once: the whole panel, not the height of the card that was there", card.width === 400 && card.x < b.content[0] && (await a.bounds()).views[1].height === b.views[1].height && (await top()), await where());
+    await a.click("panel", "#close"); await until(() => a.shut(), 3000); await asked();
+
     // Somebody here writes. (In a small window the text from before waited for the call's card, and is up now: let it go first.)
     await until(async () => !(await noteUp(a)), 15000);
     await a.in("phone", `eskewPhoneBar.newText({ name: "Ana Example", words: "Can you take the next one?", number: "", chat: "c-7" })`); await until(() => noteUp(a), 2000); await sleep(200);
